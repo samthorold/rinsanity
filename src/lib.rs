@@ -30,7 +30,10 @@ impl Layer {
     /// A full-value layer over an asset: attachment 0, limit equal to the
     /// asset's sum insured.
     pub fn full_value(sum_insured: f64) -> Self {
-        Layer { attachment: 0.0, limit: sum_insured }
+        Layer {
+            attachment: 0.0,
+            limit: sum_insured,
+        }
     }
 
     /// The insured loss this layer bears for a given ground-up loss:
@@ -63,7 +66,10 @@ impl Tower {
     /// The insured loss each layer bears for a given ground-up loss, in tower
     /// order. Each layer is independent: GUL flows up via [`Layer::insured_loss`].
     pub fn insured_losses(&self, ground_up_loss: f64) -> Vec<f64> {
-        self.layers.iter().map(|layer| layer.insured_loss(ground_up_loss)).collect()
+        self.layers
+            .iter()
+            .map(|layer| layer.insured_loss(ground_up_loss))
+            .collect()
     }
 
     /// The tower's total insured loss across all its layers for a given
@@ -127,7 +133,11 @@ impl Asset {
     /// applies to it unmodified. The homogeneous case, and what every fixture in
     /// the risk-pooling diagnostic is built from.
     pub fn new(sum_insured: f64, territory: Territory) -> Self {
-        Asset { sum_insured, territory, loss_proneness: 1.0 }
+        Asset {
+            sum_insured,
+            territory,
+            loss_proneness: 1.0,
+        }
     }
 }
 
@@ -154,7 +164,8 @@ impl AttritionalPeril {
         // it: expected burning cost is linear in proneness, and a proneness of 1
         // leaves the market peril untouched. Both draws are taken whatever the
         // proneness, so the stream stays aligned across assets.
-        let occurrence_probability = (self.occurrence_probability * asset.loss_proneness).clamp(0.0, 1.0);
+        let occurrence_probability =
+            (self.occurrence_probability * asset.loss_proneness).clamp(0.0, 1.0);
         let occurs = rng.uniform() < occurrence_probability;
         let severity = rng.uniform(); // drawn regardless, to keep the stream aligned
         if occurs {
@@ -298,7 +309,11 @@ pub fn catastrophe_aggregate_samples(
 /// limit = sum insured) — a degenerate tower of one on a panel of one. Because
 /// the layer is full-value and `GUL ≤ sum_insured`, each asset's insured loss
 /// equals its ground-up loss, and the aggregate is their sum.
-pub fn aggregate_attritional_loss(assets: &[Asset], peril: &AttritionalPeril, rng: &mut Rng) -> f64 {
+pub fn aggregate_attritional_loss(
+    assets: &[Asset],
+    peril: &AttritionalPeril,
+    rng: &mut Rng,
+) -> f64 {
     assets
         .iter()
         .map(|asset| {
@@ -444,7 +459,10 @@ impl Syndicate {
     pub fn settle(&mut self, claim_share: f64) -> Settlement {
         let settled = claim_share.min(self.capital).max(0.0);
         self.capital -= settled;
-        Settlement { settled, shortfall: claim_share - settled }
+        Settlement {
+            settled,
+            shortfall: claim_share - settled,
+        }
     }
 
     /// Credit premium income to capital. The balance has no ceiling; this is the
@@ -485,7 +503,11 @@ impl Panel {
     /// shortlist order is preserved.
     pub fn subscribe(syndicates: &[SyndicateId], placed_portion: f64) -> Self {
         let n = syndicates.len();
-        let share = if n == 0 { 0.0 } else { placed_portion / n as f64 };
+        let share = if n == 0 {
+            0.0
+        } else {
+            placed_portion / n as f64
+        };
         let entries = syndicates
             .iter()
             .map(|&syndicate| PanelEntry { syndicate, share })
@@ -647,7 +669,10 @@ impl ReinstatementTerms {
     /// A layer with no reinstatement: one limit for the term, no reinstatement
     /// premium ever charged.
     pub fn none() -> Self {
-        ReinstatementTerms { count: 0, factor: 0.0 }
+        ReinstatementTerms {
+            count: 0,
+            factor: 0.0,
+        }
     }
 
     /// The expected reinstatement premium per unit of original premium, given the
@@ -705,7 +730,15 @@ impl ReinstatementLayer {
         inception: f64,
         expiry: f64,
     ) -> Self {
-        ReinstatementLayer { layer, panel, terms, premium, inception, expiry, consumed: 0.0 }
+        ReinstatementLayer {
+            layer,
+            panel,
+            terms,
+            premium,
+            inception,
+            expiry,
+            consumed: 0.0,
+        }
     }
 
     /// Whether the layer is on risk at `date`: `inception ≤ date < expiry`.
@@ -784,7 +817,9 @@ impl ReinstatementLayer {
     ) -> Vec<EventSettlement> {
         events
             .iter()
-            .map(|event| self.absorb_event(event.damage_fraction * exposure, event.time, syndicates))
+            .map(|event| {
+                self.absorb_event(event.damage_fraction * exposure, event.time, syndicates)
+            })
             .collect()
     }
 }
@@ -969,7 +1004,15 @@ impl TailSample {
                 active.push(trial as u32);
             }
         }
-        TailSample { zones: zones.to_vec(), trials, offsets, events, totals, active, active_in }
+        TailSample {
+            zones: zones.to_vec(),
+            trials,
+            offsets,
+            events,
+            totals,
+            active,
+            active_in,
+        }
     }
 
     /// How many believed years the sample holds.
@@ -1001,7 +1044,10 @@ impl TailSample {
     /// independent draws. A zone the sample was not drawn over contributes nothing.
     fn aggregate(&self, trial: usize, columns: &[(usize, f64)]) -> f64 {
         let row = trial * self.zones.len();
-        columns.iter().map(|&(column, exposure)| self.totals[row + column] * exposure).sum()
+        columns
+            .iter()
+            .map(|&(column, exposure)| self.totals[row + column] * exposure)
+            .sum()
     }
 
     /// A book's zones as `(sample column, net exposure)` pairs, resolved once so
@@ -1043,7 +1089,12 @@ impl TailSample {
 
     /// The return-period quantile of the believed years' aggregate loss over a
     /// book already resolved to `(sample column, net exposure)` pairs.
-    fn quantile_over(&self, columns: &[(usize, f64)], treaty: Option<&Layer>, return_period: f64) -> f64 {
+    fn quantile_over(
+        &self,
+        columns: &[(usize, f64)],
+        treaty: Option<&Layer>,
+        return_period: f64,
+    ) -> f64 {
         let mut rank = TailRank::new(self.trials, return_period);
         for &t in &self.active {
             let gross = self.aggregate(t as usize, columns);
@@ -1057,7 +1108,12 @@ impl TailSample {
 
     /// The **portfolio tail measure** read off this sample — see
     /// [`net_portfolio_tail_loss`], of which this is the estimator.
-    pub fn net_portfolio_tail_loss(&self, book: &NetBook, treaty: Option<&Layer>, return_period: f64) -> f64 {
+    pub fn net_portfolio_tail_loss(
+        &self,
+        book: &NetBook,
+        treaty: Option<&Layer>,
+        return_period: f64,
+    ) -> f64 {
         let zones = book.zones();
         if zones.is_empty() || self.trials == 0 {
             return 0.0;
@@ -1069,7 +1125,12 @@ impl TailSample {
     /// [`marginal_capital`], of which this is the estimator. With and without the
     /// candidate are read off the same believed years, so the difference is the
     /// layer's contribution and not Monte-Carlo noise.
-    pub fn marginal_capital(&self, book: &NetBook, risk: &LayerExposure, return_period: f64) -> f64 {
+    pub fn marginal_capital(
+        &self,
+        book: &NetBook,
+        risk: &LayerExposure,
+        return_period: f64,
+    ) -> f64 {
         if self.trials == 0 {
             return 0.0;
         }
@@ -1222,7 +1283,11 @@ pub fn net_portfolio_tail_loss(
     // from the read is what lets a caller that prices many quotes against one
     // year's beliefs draw ONCE (see [`TailSample`]); reading a single measure off
     // its own fresh draw is the same computation, draw for draw.
-    TailSample::draw(model, &zones, trials, rng).net_portfolio_tail_loss(book, treaty, return_period)
+    TailSample::draw(model, &zones, trials, rng).net_portfolio_tail_loss(
+        book,
+        treaty,
+        return_period,
+    )
 }
 
 /// An **outward reinsurance treaty**: an excess-of-loss layer on a *primary's
@@ -1622,12 +1687,18 @@ struct TailRank {
 impl TailRank {
     fn new(trials: usize, return_period: f64) -> Self {
         if trials == 0 {
-            return TailRank { m: 0, largest: Vec::new() };
+            return TailRank {
+                m: 0,
+                largest: Vec::new(),
+            };
         }
         let rank = ((trials as f64) * (1.0 - 1.0 / return_period)).ceil() as usize;
         let index = rank.saturating_sub(1).min(trials - 1);
         let m = trials - index;
-        TailRank { m, largest: Vec::with_capacity(m) }
+        TailRank {
+            m,
+            largest: Vec::with_capacity(m),
+        }
     }
 
     fn observe(&mut self, value: f64) {
@@ -1722,7 +1793,11 @@ pub struct BookExperience {
 impl BookExperience {
     /// A syndicate that has written nothing: no volume, so [`credibility`] is
     /// zero and it prices wholly off the benchmark.
-    pub const NONE: BookExperience = BookExperience { exposure_years: 0.0, expected: 0.0, incurred: 0.0 };
+    pub const NONE: BookExperience = BookExperience {
+        exposure_years: 0.0,
+        expected: 0.0,
+        incurred: 0.0,
+    };
 
     /// Record a subscription written: the `share` of a layer taken, and what that
     /// share was expected to burn attritionally at the benchmark over the year.
@@ -1853,7 +1928,14 @@ pub fn technical_premium(
     // Model-anchored, and deliberately outside the modifier: a cat loss cost is
     // never experience-updated, so no loss record moves it.
     let catastrophe = catastrophe_elf(&risk.layer, risk.exposure, model, params.tail_trials, rng);
-    let marginal = marginal_capital(book, risk, model, params.return_period, params.tail_trials, rng);
+    let marginal = marginal_capital(
+        book,
+        risk,
+        model,
+        params.return_period,
+        params.tail_trials,
+        rng,
+    );
     let reinstatement_fraction = expected_reinstatement_fraction(
         &risk.layer,
         risk.exposure,
@@ -1862,7 +1944,14 @@ pub fn technical_premium(
         params.tail_trials,
         rng,
     );
-    compose_technical_premium(risk, params, attritional, catastrophe, marginal, reinstatement_fraction)
+    compose_technical_premium(
+        risk,
+        params,
+        attritional,
+        catastrophe,
+        marginal,
+        reinstatement_fraction,
+    )
 }
 
 /// [`technical_premium`] read off believed years already drawn — see
@@ -1887,9 +1976,20 @@ pub fn technical_premium_from(
         );
     let catastrophe = sample.catastrophe_elf(&risk.layer, risk.exposure, risk.territory);
     let marginal = sample.marginal_capital(book, risk, params.return_period);
-    let reinstatement_fraction =
-        sample.expected_reinstatement_fraction(&risk.layer, risk.exposure, &risk.reinstatement, risk.territory);
-    compose_technical_premium(risk, params, attritional, catastrophe, marginal, reinstatement_fraction)
+    let reinstatement_fraction = sample.expected_reinstatement_fraction(
+        &risk.layer,
+        risk.exposure,
+        &risk.reinstatement,
+        risk.territory,
+    );
+    compose_technical_premium(
+        risk,
+        params,
+        attritional,
+        catastrophe,
+        marginal,
+        reinstatement_fraction,
+    )
 }
 
 /// Assemble a [`TechnicalPremium`] from the four quantities a quote is built out
@@ -1914,7 +2014,8 @@ fn compose_technical_premium(
     // credits the base price — a layer carrying reinstatements quotes below an
     // otherwise-identical layer that does not.
     let base_premium = atp + cost_of_capital;
-    let expected_reinstatement_credit = risk.reinstatement.premium_loading(reinstatement_fraction) * base_premium;
+    let expected_reinstatement_credit =
+        risk.reinstatement.premium_loading(reinstatement_fraction) * base_premium;
     TechnicalPremium {
         attritional_elf: attritional,
         catastrophe_elf: catastrophe,
@@ -1982,7 +2083,10 @@ impl RelationshipOutcome {
 impl Broker {
     /// A broker with the given starting relationship scores and update inertia.
     pub fn new(relationships: Vec<f64>, inertia: f64) -> Self {
-        Broker { relationships, inertia }
+        Broker {
+            relationships,
+            inertia,
+        }
     }
 
     /// The broker's relationship score with a syndicate. Syndicates beyond the
@@ -2019,14 +2123,24 @@ impl Broker {
     /// input**: routing does relationship-driven shortlisting and lead
     /// designation only; which quote wins is the insured's separate clearing
     /// decision, so routing stickiness (#5) never entangles with price selection.
-    pub fn shortlist(&self, capable: &[SyndicateId], size: usize, rng: &mut Rng) -> Vec<SyndicateId> {
+    pub fn shortlist(
+        &self,
+        capable: &[SyndicateId],
+        size: usize,
+        rng: &mut Rng,
+    ) -> Vec<SyndicateId> {
         // A small floor relative to the strongest relationship: a zero-score
         // entrant keeps a slim, non-zero chance of inclusion against incumbents.
-        let max_rel = capable.iter().map(|&s| self.relationship(s)).fold(0.0_f64, f64::max);
+        let max_rel = capable
+            .iter()
+            .map(|&s| self.relationship(s))
+            .fold(0.0_f64, f64::max);
         let floor = 0.01 * max_rel.max(1.0);
 
-        let mut pool: Vec<(SyndicateId, f64)> =
-            capable.iter().map(|&s| (s, self.relationship(s) + floor)).collect();
+        let mut pool: Vec<(SyndicateId, f64)> = capable
+            .iter()
+            .map(|&s| (s, self.relationship(s) + floor))
+            .collect();
         let mut chosen: Vec<SyndicateId> = Vec::new();
         while chosen.len() < size && !pool.is_empty() {
             let total: f64 = pool.iter().map(|(_, w)| w).sum();
@@ -2114,7 +2228,8 @@ pub fn headroom_target(headroom: f64) -> f64 {
 /// never be negative).
 pub fn updated_avt(current: f64, headroom: f64, realised_win_rate: f64, params: &AvtParams) -> f64 {
     let headroom_channel = params.headroom_responsiveness * (headroom_target(headroom) - current);
-    let feedback_channel = params.feedback_responsiveness * (realised_win_rate - params.share_appetite);
+    let feedback_channel =
+        params.feedback_responsiveness * (realised_win_rate - params.share_appetite);
     (current + headroom_channel + feedback_channel).max(0.0)
 }
 
@@ -2132,7 +2247,10 @@ pub struct Quote {
 /// the lead's quote can never be a reaction to a rival's. Followers also start
 /// from their own blind quote before anchoring (see [`anchored_quote`]).
 pub fn blind_quote(syndicate: SyndicateId, technical_premium: f64, ask_multiplier: f64) -> Quote {
-    Quote { syndicate, price: technical_premium * ask_multiplier }
+    Quote {
+        syndicate,
+        price: technical_premium * ask_multiplier,
+    }
 }
 
 /// The **derived follower weight** `w ∈ [0, 1]` a follower places on the lead's
@@ -2144,7 +2262,11 @@ pub fn blind_quote(syndicate: SyndicateId, technical_premium: f64, ask_multiplie
 /// (`lead_reputation`), and is scaled by the follower's per-syndicate **herding
 /// susceptibility** (a genome parameter). `own_confidence` and `lead_reputation`
 /// are expected in `[0, 1]`; the product is clamped into `[0, 1]`.
-pub fn follower_weight(own_confidence: f64, lead_reputation: f64, herding_susceptibility: f64) -> f64 {
+pub fn follower_weight(
+    own_confidence: f64,
+    lead_reputation: f64,
+    herding_susceptibility: f64,
+) -> f64 {
     (herding_susceptibility * (1.0 - own_confidence) * lead_reputation).clamp(0.0, 1.0)
 }
 
@@ -2282,7 +2404,10 @@ pub fn form_panel(lead: SubscriptionOffer, followers: &[SubscriptionOffer]) -> P
         if take <= 0.0 {
             return;
         }
-        entries.push(PanelEntry { syndicate: offer.syndicate, share: take });
+        entries.push(PanelEntry {
+            syndicate: offer.syndicate,
+            share: take,
+        });
         *placed += take;
     };
 
@@ -2350,7 +2475,10 @@ pub struct TowerLayerOffer {
 pub enum TowerPurchase {
     /// The bands bound (a subset of those offered when restructured) and the
     /// total premium paid.
-    Bound { layers: Vec<Layer>, total_price: f64 },
+    Bound {
+        layers: Vec<Layer>,
+        total_price: f64,
+    },
     /// No band was affordable within WTP — the insured self-insures entirely.
     Declined,
 }
@@ -2374,8 +2502,15 @@ pub fn restructure_tower(offers: &[TowerLayerOffer], wtp: f64) -> TowerPurchase 
         if total <= wtp {
             let mut layers: Vec<Layer> = kept.iter().map(|o| o.layer).collect();
             // Restore tower order (ascending attachment) for the bound layers.
-            layers.sort_by(|a, b| a.attachment.partial_cmp(&b.attachment).expect("attachments are finite"));
-            return TowerPurchase::Bound { layers, total_price: total };
+            layers.sort_by(|a, b| {
+                a.attachment
+                    .partial_cmp(&b.attachment)
+                    .expect("attachments are finite")
+            });
+            return TowerPurchase::Bound {
+                layers,
+                total_price: total,
+            };
         }
         kept.pop(); // drop the worst value-for-money band and retry
     }
@@ -2418,7 +2553,11 @@ pub struct LossRecord {
 impl LossRecord {
     /// A risk the market has never seen: no record at all, so it is **unrated**
     /// (modifier 1.0) whatever credibility the quoting syndicate carries.
-    pub const UNRATED: LossRecord = LossRecord { years: 0.0, losses: 0.0, expected_losses: 0.0 };
+    pub const UNRATED: LossRecord = LossRecord {
+        years: 0.0,
+        losses: 0.0,
+        expected_losses: 0.0,
+    };
 
     /// Add one exposure-year to the record: the ground-up **attritional** loss the
     /// asset actually suffered, against the market-mean expectation for an asset
@@ -2687,13 +2826,18 @@ impl SyndicateAgent {
         });
 
         let true_outstanding = ibnr_outstanding(paid);
-        let mut account = UnderwritingYearAccount::open(year, true_outstanding, self.genome.reserving_bias);
+        let mut account =
+            UnderwritingYearAccount::open(year, true_outstanding, self.genome.reserving_bias);
         let booking = account.booked_reserve() - true_outstanding;
         self.losses += booking;
         account.result = self.premium - (paid + booking) + income;
         self.accounts.push(account);
 
-        ReservingRoll { development, booking, closed }
+        ReservingRoll {
+            development,
+            booking,
+            closed,
+        }
     }
 
     fn reset_year(&mut self) {
@@ -2755,7 +2899,11 @@ impl CatBeliefPopulation {
     /// centre. The reference market's default, and the arm every biased arm is
     /// read against.
     pub fn calibrated(centre: CatModel) -> Self {
-        Self { centre, heterogeneity_spread: 0.0, shared_bias: 0.0 }
+        Self {
+            centre,
+            heterogeneity_spread: 0.0,
+            shared_bias: 0.0,
+        }
     }
 
     /// The population's **biased centre**: the shared offset applied to the centre,
@@ -2763,7 +2911,11 @@ impl CatBeliefPopulation {
     pub fn biased_centre(&self) -> CatModel {
         let b = 1.0 + self.shared_bias;
         let c = self.centre;
-        cat_model_from_load(c.annual_frequency * b, c.min_damage_fraction * b, c.believed_mean_damage() * b * b)
+        cat_model_from_load(
+            c.annual_frequency * b,
+            c.min_damage_fraction * b,
+            c.believed_mean_damage() * b * b,
+        )
     }
 
     /// Draw one syndicate's cat model: the biased centre, jittered uniformly across
@@ -2784,7 +2936,8 @@ impl CatBeliefPopulation {
     pub fn sample(&self, rng: &mut Rng) -> CatModel {
         let centre = self.centre;
         let b = 1.0 + self.shared_bias;
-        let mut jitter = |base: f64| base * (1.0 + self.heterogeneity_spread * (2.0 * rng.uniform() - 1.0));
+        let mut jitter =
+            |base: f64| base * (1.0 + self.heterogeneity_spread * (2.0 * rng.uniform() - 1.0));
         let frequency = jitter(centre.annual_frequency * b);
         let min_damage = jitter(centre.min_damage_fraction * b);
         // The mean carries the bias twice: once with the scale, once against the
@@ -2837,7 +2990,11 @@ impl GenomePopulation {
         Self {
             centre,
             spread,
-            cat_belief: CatBeliefPopulation { centre: centre.cat_model, heterogeneity_spread: spread, shared_bias: 0.0 },
+            cat_belief: CatBeliefPopulation {
+                centre: centre.cat_model,
+                heterogeneity_spread: spread,
+                shared_bias: 0.0,
+            },
         }
     }
 
@@ -2910,7 +3067,9 @@ impl GenomeDistribution {
         if genomes.is_empty() {
             return Self::default();
         }
-        let mean = |f: fn(&SyndicateGenome) -> f64| genomes.iter().map(|g| f(g)).sum::<f64>() / genomes.len() as f64;
+        let mean = |f: fn(&SyndicateGenome) -> f64| {
+            genomes.iter().map(|g| f(g)).sum::<f64>() / genomes.len() as f64
+        };
         let mean_hurdle_rate = mean(|g| g.pricing.hurdle_rate);
         let hurdles: Vec<f64> = genomes.iter().map(|g| g.pricing.hurdle_rate).collect();
         Self {
@@ -2965,7 +3124,8 @@ impl Inheritance {
         prior: &GenomePopulation,
         rng: &mut Rng,
     ) -> SyndicateGenome {
-        let parents: Vec<&(SyndicateGenome, f64)> = incumbents.iter().filter(|(_, r)| *r > 0.0).collect();
+        let parents: Vec<&(SyndicateGenome, f64)> =
+            incumbents.iter().filter(|(_, r)| *r > 0.0).collect();
         if parents.is_empty() {
             return prior.sample(rng);
         }
@@ -2973,7 +3133,10 @@ impl Inheritance {
         // whatever the return is and degenerates to a uniform draw at zero
         // strength, so the knob spans "imitate anything that works" to "imitate
         // only the best" without a discontinuity at either end.
-        let weights: Vec<f64> = parents.iter().map(|(_, r)| (self.selection_strength * r).exp()).collect();
+        let weights: Vec<f64> = parents
+            .iter()
+            .map(|(_, r)| (self.selection_strength * r).exp())
+            .collect();
         let total: f64 = weights.iter().sum();
         if !(total.is_finite() && total > 0.0) {
             return prior.sample(rng);
@@ -3317,13 +3480,24 @@ pub struct InsuredPopulation {
 impl InsuredPopulation {
     /// A population of carbon copies: today's market, and the zero of both knobs.
     pub fn homogeneous(mean_sum_insured: f64, mean_risk_aversion: f64) -> Self {
-        InsuredPopulation { mean_sum_insured, mean_risk_aversion, spread: 0.0, hazard_spread: 0.0, seed: 0 }
+        InsuredPopulation {
+            mean_sum_insured,
+            mean_risk_aversion,
+            spread: 0.0,
+            hazard_spread: 0.0,
+            seed: 0,
+        }
     }
 
     /// The same population dispersed on every dimension at one spread — the
     /// single knob a scenario turns.
     pub fn dispersed(self, spread: f64, seed: u64) -> Self {
-        InsuredPopulation { spread, hazard_spread: spread, seed, ..self }
+        InsuredPopulation {
+            spread,
+            hazard_spread: spread,
+            seed,
+            ..self
+        }
     }
 
     /// Draw a cohort of `count` insureds in `territory`, brokers rotating across
@@ -3336,7 +3510,13 @@ impl InsuredPopulation {
     /// loss-proneness and risk aversion stay uncorrelated. Each dimension consumes
     /// its own shuffle whatever its spread is set to, so moving one spread leaves
     /// the other dimensions exactly where they were.
-    pub fn cohort(&self, count: usize, territory: Territory, n_brokers: usize, rng: &mut Rng) -> Vec<MarketInsured> {
+    pub fn cohort(
+        &self,
+        count: usize,
+        territory: Territory,
+        n_brokers: usize,
+        rng: &mut Rng,
+    ) -> Vec<MarketInsured> {
         let ladder = |mean: f64, spread: f64, rng: &mut Rng| -> Vec<f64> {
             let mut rungs: Vec<f64> = (0..count)
                 .map(|i| {
@@ -3588,7 +3768,10 @@ impl Market {
         panel_size: usize,
         rng: Rng,
     ) -> Self {
-        let capitals = agents.iter().map(|a| Syndicate::with_capital(a.initial_capital)).collect();
+        let capitals = agents
+            .iter()
+            .map(|a| Syndicate::with_capital(a.initial_capital))
+            .collect();
         Market {
             agents,
             capitals,
@@ -4076,10 +4259,14 @@ impl Market {
         // quotes what; and the sample addresses zones by territory, so it does not
         // depend on the order a book lists them in either.
         let sample_zones: Vec<Territory> = territories.iter().map(|t| t.territory).collect();
-        let beliefs: Vec<YearBeliefs> =
-            agents.iter().map(|a| YearBeliefs::draw(&a.genome, &sample_zones, rng)).collect();
-        let reinsurer_beliefs: Vec<YearBeliefs> =
-            reinsurers.iter().map(|a| YearBeliefs::draw(&a.genome, &sample_zones, rng)).collect();
+        let beliefs: Vec<YearBeliefs> = agents
+            .iter()
+            .map(|a| YearBeliefs::draw(&a.genome, &sample_zones, rng))
+            .collect();
+        let reinsurer_beliefs: Vec<YearBeliefs> = reinsurers
+            .iter()
+            .map(|a| YearBeliefs::draw(&a.genome, &sample_zones, rng))
+            .collect();
 
         // --- Outward reinsurance renews ---------------------------------------
         // Each solvent primary buys a layer on its own aggregate portfolio loss,
@@ -4148,10 +4335,19 @@ impl Market {
                 // Both carry one reinstatement, so a clustered second event triggers
                 // within-year hardening.
                 let bands = [
-                    Layer { attachment: 0.0, limit: si / 2.0 },
-                    Layer { attachment: si / 2.0, limit: si / 2.0 },
+                    Layer {
+                        attachment: 0.0,
+                        limit: si / 2.0,
+                    },
+                    Layer {
+                        attachment: si / 2.0,
+                        limit: si / 2.0,
+                    },
                 ];
-                let terms = ReinstatementTerms { count: 1, factor: 1.0 };
+                let terms = ReinstatementTerms {
+                    count: 1,
+                    factor: 1.0,
+                };
 
                 // Form a panel for each band, collecting the insured's offers.
                 struct BandPanel {
@@ -4205,7 +4401,9 @@ impl Market {
                     // risk), for WTP and value-ranking — true cat ELF + a small
                     // attritional term.
                     let cat_el = catastrophe_elf(&band, si, &truth, DEMAND_TRIALS, rng);
-                    let attr_mean = band.insured_loss(attritional.occurrence_probability * attritional.mean_damage_fraction * si);
+                    let attr_mean = band.insured_loss(
+                        attritional.occurrence_probability * attritional.mean_damage_fraction * si,
+                    );
                     let band_expected = cat_el + attr_mean;
                     expected_total += band_expected;
 
@@ -4215,7 +4413,14 @@ impl Market {
                     // industry benchmark (#4) — what it has written and what that
                     // book has burnt, not a constant.
                     let lead_experience = lead.book_experience.against(attr_mean);
-                    let lead_tp = technical_premium_from(&risk, &lead.book, &beliefs[lead_id.0].pricing, &lead_experience, &lead.genome.pricing).technical_premium;
+                    let lead_tp = technical_premium_from(
+                        &risk,
+                        &lead.book,
+                        &beliefs[lead_id.0].pricing,
+                        &lead_experience,
+                        &lead.genome.pricing,
+                    )
+                    .technical_premium;
                     let firm_order = lead_tp * lead.avt;
                     let lead_reputation = {
                         let r = broker.relationship(lead_id);
@@ -4231,8 +4436,15 @@ impl Market {
                         // The lead writes the larger line (see `lead_line`); every
                         // follower offers its own selectable `target_line`. The
                         // exposure assessment is made on the share actually offered.
-                        let offered_share = if pos == 0 { lead_line(agent.genome.target_line) } else { agent.genome.target_line };
-                        let candidate = NetLine { territory: tm.territory, net_limit: offered_share * band.limit };
+                        let offered_share = if pos == 0 {
+                            lead_line(agent.genome.target_line)
+                        } else {
+                            agent.genome.target_line
+                        };
+                        let candidate = NetLine {
+                            territory: tm.territory,
+                            net_limit: offered_share * band.limit,
+                        };
                         let decision = agent.genome.exposure.assess_from(
                             &capitals[id.0],
                             &agent.book,
@@ -4241,10 +4453,23 @@ impl Market {
                             candidate,
                         );
                         let offer = if pos == 0 {
-                            SubscriptionOffer { syndicate: id, quote: firm_order, reservation_price: firm_order, decision, offered_share }
+                            SubscriptionOffer {
+                                syndicate: id,
+                                quote: firm_order,
+                                reservation_price: firm_order,
+                                decision,
+                                offered_share,
+                            }
                         } else {
                             let own_experience = agent.book_experience.against(attr_mean);
-                            let own_tp = technical_premium_from(&risk, &agent.book, &beliefs[id.0].pricing, &own_experience, &agent.genome.pricing).technical_premium;
+                            let own_tp = technical_premium_from(
+                                &risk,
+                                &agent.book,
+                                &beliefs[id.0].pricing,
+                                &own_experience,
+                                &agent.genome.pricing,
+                            )
+                            .technical_premium;
                             let own_price = own_tp * agent.avt;
                             // Confidence in its own view is the same information
                             // content the blend reads: a syndicate that has written
@@ -4255,16 +4480,28 @@ impl Market {
                             // hard a mature syndicate herds — a change to the herding
                             // channel (#3), not to experience rating — so it is left
                             // where #31 put it.
-                            let own_confidence = credibility(10.0, agent.genome.pricing.credibility_k);
-                            let w = follower_weight(own_confidence, lead_reputation, agent.genome.herding_susceptibility);
+                            let own_confidence =
+                                credibility(10.0, agent.genome.pricing.credibility_k);
+                            let w = follower_weight(
+                                own_confidence,
+                                lead_reputation,
+                                agent.genome.herding_susceptibility,
+                            );
                             let anchored = anchored_quote(own_price, firm_order, w);
                             // w moves the ACCEPTANCE THRESHOLD, not the price paid: the
                             // anchored quote is carried for reporting, but what decides
                             // subscription is how far below its own view the follower
                             // will write at the lead's terms (#3).
-                            let reservation_price = acceptance_threshold(own_price, w, HERDING_CONCESSION);
+                            let reservation_price =
+                                acceptance_threshold(own_price, w, HERDING_CONCESSION);
                             follower_views.push((id, own_price));
-                            SubscriptionOffer { syndicate: id, quote: anchored, reservation_price, decision, offered_share }
+                            SubscriptionOffer {
+                                syndicate: id,
+                                quote: anchored,
+                                reservation_price,
+                                decision,
+                                offered_share,
+                            }
                         };
                         if pos == 0 {
                             lead_offer = Some(offer);
@@ -4282,8 +4519,20 @@ impl Market {
                     limit_offered += band.limit * placed_portion;
                     offered_attritional_cost += attr_mean;
                     offered_loss_cost += band_expected;
-                    offers.push(TowerLayerOffer { layer: band, expected_loss: band_expected, price: firm_order * placed_portion });
-                    band_panels.push(BandPanel { band, panel, firm_order, lead_tp, shortlist, follower_views, attritional_benchmark: attr_mean });
+                    offers.push(TowerLayerOffer {
+                        layer: band,
+                        expected_loss: band_expected,
+                        price: firm_order * placed_portion,
+                    });
+                    band_panels.push(BandPanel {
+                        band,
+                        panel,
+                        firm_order,
+                        lead_tp,
+                        shortlist,
+                        follower_views,
+                        attritional_benchmark: attr_mean,
+                    });
                 }
 
                 if band_panels.is_empty() {
@@ -4327,7 +4576,10 @@ impl Market {
                         let net_premium = entry.share * bp.firm_order * (1.0 - expense_ratio);
                         capitals[i].credit(net_premium);
                         agents[i].premium += net_premium;
-                        agents[i].book.lines.push(NetLine { territory: tm.territory, net_limit: entry.share * bp.band.limit });
+                        agents[i].book.lines.push(NetLine {
+                            territory: tm.territory,
+                            net_limit: entry.share * bp.band.limit,
+                        });
                         agents[i].won += 1;
                         // The exposure-year this subscription buys the syndicate,
                         // and what the benchmark says the share should burn: the
@@ -4335,9 +4587,10 @@ impl Market {
                         // band no attritional loss can reach carries no attritional
                         // information, so it buys no credibility either.
                         if bp.attritional_benchmark > 0.0 {
-                            agents[i]
-                                .book_experience
-                                .observe_written(entry.share, entry.share * bp.attritional_benchmark);
+                            agents[i].book_experience.observe_written(
+                                entry.share,
+                                entry.share * bp.attritional_benchmark,
+                            );
                         }
                         // The propagation readout: this subscriber took the lead's
                         // firm order below its own technical view — business it
@@ -4350,7 +4603,14 @@ impl Market {
                             concessive_subscriptions += 1;
                         }
                     }
-                    insured_layers.push(ReinstatementLayer::new(bp.band, bp.panel, terms, bp.firm_order, 0.0, 1.0));
+                    insured_layers.push(ReinstatementLayer::new(
+                        bp.band,
+                        bp.panel,
+                        terms,
+                        bp.firm_order,
+                        0.0,
+                        1.0,
+                    ));
                 }
                 if !insured_layers.is_empty() {
                     territory_placements.push(InsuredPlacement {
@@ -4370,7 +4630,11 @@ impl Market {
             .enumerate()
             .map(|(ti, tm)| tm.insureds.len() - placements[ti].len())
             .sum();
-        let pool_burning_cost = if pool_exposure > 0.0 { pool_burden / pool_exposure } else { 0.0 };
+        let pool_burning_cost = if pool_exposure > 0.0 {
+            pool_burden / pool_exposure
+        } else {
+            0.0
+        };
 
         // --- Within-year losses -----------------------------------------------
         let mut cat_event_count = 0usize;
@@ -4425,7 +4689,9 @@ impl Market {
                     // settlements above never do, because a cat loss cost is
                     // model-anchored and is never experience-updated.
                     for (entry, settled) in layer.panel.entries.iter().zip(&settlement.claim) {
-                        agents[entry.syndicate.0].book_experience.observe_incurred(settled.settled);
+                        agents[entry.syndicate.0]
+                            .book_experience
+                            .observe_incurred(settled.settled);
                     }
                     attribute(&[settlement], &layer.panel, agents);
                 }
@@ -4509,8 +4775,8 @@ impl Market {
             // slow mean, so one lucky year does not make a genome the market copies.
             if opening_capitals[i] > 0.0 {
                 let total_return = (agent.premium - paid + income) / opening_capitals[i];
-                agent.realised_return =
-                    TRACK_RECORD_INERTIA * agent.realised_return + (1.0 - TRACK_RECORD_INERTIA) * total_return;
+                agent.realised_return = TRACK_RECORD_INERTIA * agent.realised_return
+                    + (1.0 - TRACK_RECORD_INERTIA) * total_return;
             }
 
             // --- The 3-year account rolls (#13) -------------------------------
@@ -4531,7 +4797,8 @@ impl Market {
             // underwriting plus investment income, so a high-yield regime keeps
             // capital flowing out even when underwriting alone was thin.
             for result in roll.closed {
-                let payout = distribution(capitals[i].capital(), result, &agent.genome.distribution);
+                let payout =
+                    distribution(capitals[i].capital(), result, &agent.genome.distribution);
                 if payout > 0.0 {
                     capitals[i].settle(payout);
                     total_distributions += payout;
@@ -4627,28 +4894,56 @@ impl Market {
         // culling and inheritance have left standing, read straight off the roster.
         let genome = GenomeDistribution::of(agents, capitals);
 
-        let mean_avt = if avt_values.is_empty() { 0.0 } else { avt_values.iter().sum::<f64>() / avt_values.len() as f64 };
+        let mean_avt = if avt_values.is_empty() {
+            0.0
+        } else {
+            avt_values.iter().sum::<f64>() / avt_values.len() as f64
+        };
         let avt_spread = population_std(&avt_values, mean_avt);
         let report = YearReport {
             year: *year,
             mean_avt,
             avt_spread,
             rate_index: if sum_tp > 0.0 { sum_ap / sum_tp } else { 1.0 },
-            combined_ratio: if total_premium > 0.0 { total_losses / total_premium } else { 0.0 },
+            combined_ratio: if total_premium > 0.0 {
+                total_losses / total_premium
+            } else {
+                0.0
+            },
             solvent_count,
             entrants,
             insolvencies,
-            mean_headroom: if solvent_count > 0 { mean_headroom_acc / solvent_count as f64 } else { 0.0 },
+            mean_headroom: if solvent_count > 0 {
+                mean_headroom_acc / solvent_count as f64
+            } else {
+                0.0
+            },
             cat_events: cat_event_count,
             placements: bound_layers,
-            mean_panel_size: if bound_layers > 0 { panel_members as f64 / bound_layers as f64 } else { 0.0 },
-            mean_placed_portion: if bound_layers > 0 { placed_portions / bound_layers as f64 } else { 0.0 },
+            mean_panel_size: if bound_layers > 0 {
+                panel_members as f64 / bound_layers as f64
+            } else {
+                0.0
+            },
+            mean_placed_portion: if bound_layers > 0 {
+                placed_portions / bound_layers as f64
+            } else {
+                0.0
+            },
             concessive_subscriptions,
             insured_declines,
             limit_offered,
             limit_bound,
-            offered_price_to_wtp: if offered_wtp > 0.0 { offered_price / offered_wtp } else { 0.0 },
-            attritional_share: if offered_loss_cost > 0.0 { offered_attritional_cost / offered_loss_cost } else { 0.0 },
+            offered_price_to_wtp: if offered_wtp > 0.0 {
+                offered_price / offered_wtp
+            } else {
+                0.0
+            },
+            attritional_share: if offered_loss_cost > 0.0 {
+                offered_attritional_cost / offered_loss_cost
+            } else {
+                0.0
+            },
             pool_burning_cost,
             gross_premium: total_premium,
             incurred_losses: total_losses,
@@ -4717,14 +5012,29 @@ impl YearReport {
             ("cat_events", self.cat_events.to_string()),
             ("placements", self.placements.to_string()),
             ("mean_panel_size", format!("{:.6}", self.mean_panel_size)),
-            ("mean_placed_portion", format!("{:.6}", self.mean_placed_portion)),
-            ("concessive_subscriptions", self.concessive_subscriptions.to_string()),
+            (
+                "mean_placed_portion",
+                format!("{:.6}", self.mean_placed_portion),
+            ),
+            (
+                "concessive_subscriptions",
+                self.concessive_subscriptions.to_string(),
+            ),
             ("insured_declines", self.insured_declines.to_string()),
             ("limit_offered", format!("{:.6}", self.limit_offered)),
             ("limit_bound", format!("{:.6}", self.limit_bound)),
-            ("offered_price_to_wtp", format!("{:.6}", self.offered_price_to_wtp)),
-            ("attritional_share", format!("{:.6}", self.attritional_share)),
-            ("pool_burning_cost", format!("{:.6}", self.pool_burning_cost)),
+            (
+                "offered_price_to_wtp",
+                format!("{:.6}", self.offered_price_to_wtp),
+            ),
+            (
+                "attritional_share",
+                format!("{:.6}", self.attritional_share),
+            ),
+            (
+                "pool_burning_cost",
+                format!("{:.6}", self.pool_burning_cost),
+            ),
             ("gross_premium", format!("{:.6}", self.gross_premium)),
             ("incurred_losses", format!("{:.6}", self.incurred_losses)),
             (
@@ -4743,15 +5053,36 @@ impl YearReport {
             ("cedents_short", self.cedents_short.to_string()),
             ("solvent_reinsurers", self.solvent_reinsurers.to_string()),
             ("yield_rate", format!("{:.6}", self.yield_rate)),
-            ("investment_income", format!("{:.6}", self.investment_income)),
-            ("reserve_development", format!("{:.6}", self.reserve_development)),
-            ("outstanding_reserves", format!("{:.6}", self.outstanding_reserves)),
+            (
+                "investment_income",
+                format!("{:.6}", self.investment_income),
+            ),
+            (
+                "reserve_development",
+                format!("{:.6}", self.reserve_development),
+            ),
+            (
+                "outstanding_reserves",
+                format!("{:.6}", self.outstanding_reserves),
+            ),
             ("distributions", format!("{:.6}", self.distributions)),
             ("mean_hurdle_rate", format!("{:.6}", self.mean_hurdle_rate)),
-            ("hurdle_rate_spread", format!("{:.6}", self.hurdle_rate_spread)),
-            ("mean_share_appetite", format!("{:.6}", self.mean_share_appetite)),
-            ("mean_reserving_bias", format!("{:.6}", self.mean_reserving_bias)),
-            ("mean_herding_susceptibility", format!("{:.6}", self.mean_herding_susceptibility)),
+            (
+                "hurdle_rate_spread",
+                format!("{:.6}", self.hurdle_rate_spread),
+            ),
+            (
+                "mean_share_appetite",
+                format!("{:.6}", self.mean_share_appetite),
+            ),
+            (
+                "mean_reserving_bias",
+                format!("{:.6}", self.mean_reserving_bias),
+            ),
+            (
+                "mean_herding_susceptibility",
+                format!("{:.6}", self.mean_herding_susceptibility),
+            ),
         ]
     }
 
@@ -4808,7 +5139,11 @@ pub fn reports_to_json(reports: &[YearReport]) -> String {
 /// demonstration market's founders and its entrants are both jittered around.
 pub fn demonstration_genome() -> SyndicateGenome {
     SyndicateGenome {
-        cat_model: CatModel { annual_frequency: 0.4, min_damage_fraction: 0.07, tail_alpha: 1.35 },
+        cat_model: CatModel {
+            annual_frequency: 0.4,
+            min_damage_fraction: 0.07,
+            tail_alpha: 1.35,
+        },
         // The tail measure is an empirical order statistic, so its trial count has
         // to clear its own return period: at n trials a 1-in-200 read is the
         // `ceil(0.995·n)`-th of n, which is the sample MAXIMUM for every n below
@@ -4817,10 +5152,28 @@ pub fn demonstration_genome() -> SyndicateGenome {
         // and biased low against the quantile it claimed to be (#45). 240 puts the
         // read a clear step inside the sample. Cost is paid for by the reusable
         // `TailSample` (drawn once per syndicate per year), not by the trial count.
-        exposure: ExposurePolicy { return_period: 200.0, solvency_fraction: 0.45, line_fraction: 0.5, tail_trials: 240 },
-        pricing: PricingParams { hurdle_rate: 0.09, credibility_k: 50.0, target_loss_ratio: 0.6, return_period: 200.0, tail_trials: 240 },
-        avt: AvtParams { headroom_responsiveness: 0.70, feedback_responsiveness: 0.35, share_appetite: 0.5 },
-        distribution: DistributionParams { payout_fraction: 0.5, solvency_floor: 200.0 },
+        exposure: ExposurePolicy {
+            return_period: 200.0,
+            solvency_fraction: 0.45,
+            line_fraction: 0.5,
+            tail_trials: 240,
+        },
+        pricing: PricingParams {
+            hurdle_rate: 0.09,
+            credibility_k: 50.0,
+            target_loss_ratio: 0.6,
+            return_period: 200.0,
+            tail_trials: 240,
+        },
+        avt: AvtParams {
+            headroom_responsiveness: 0.70,
+            feedback_responsiveness: 0.35,
+            share_appetite: 0.5,
+        },
+        distribution: DistributionParams {
+            payout_fraction: 0.5,
+            solvency_floor: 200.0,
+        },
         herding_susceptibility: 0.5,
         // A Lloyd's-scale follower line: the lead writes twice this (see
         // `lead_line`), so a fully placed layer carries a panel of many
@@ -4841,8 +5194,15 @@ pub fn demonstration_market(seed: u64) -> Market {
     let appetites = [0.35, 0.4, 0.45, 0.5, 0.5, 0.55, 0.6, 0.65, 0.45, 0.55];
     let genome_of = |i: usize, a: f64| -> SyndicateGenome {
         SyndicateGenome {
-            pricing: PricingParams { hurdle_rate: 0.08 + 0.01 * (i % 4) as f64, ..demonstration_genome().pricing },
-            avt: AvtParams { headroom_responsiveness: 0.55 + 0.15 * (i % 3) as f64, feedback_responsiveness: 0.35, share_appetite: a },
+            pricing: PricingParams {
+                hurdle_rate: 0.08 + 0.01 * (i % 4) as f64,
+                ..demonstration_genome().pricing
+            },
+            avt: AvtParams {
+                headroom_responsiveness: 0.55 + 0.15 * (i % 3) as f64,
+                feedback_responsiveness: 0.35,
+                share_appetite: a,
+            },
             // Reserving bias is heterogeneous from the start and centred on zero:
             // the founders span optimists and conservatives, so development is
             // real for most of them without the population being systematically
@@ -4865,7 +5225,11 @@ pub fn demonstration_market(seed: u64) -> Market {
     let n_brokers = brokers.len();
     let territory = |t: u32, freq: f64, count: usize| TerritoryMarket {
         territory: Territory(t),
-        peril: CatastrophePeril { annual_frequency: freq, min_damage_fraction: 0.07, tail_alpha: 1.35 },
+        peril: CatastrophePeril {
+            annual_frequency: freq,
+            min_damage_fraction: 0.07,
+            tail_alpha: 1.35,
+        },
         // The cohort is redrawn from the market's `InsuredPopulation` below; the
         // placeholder fixes only the cohort SIZE and the territory.
         insureds: (0..count)
@@ -4881,7 +5245,10 @@ pub fn demonstration_market(seed: u64) -> Market {
         syndicates,
         brokers,
         vec![territory(0, 0.4, 16), territory(1, 0.4, 14)],
-        AttritionalPeril { occurrence_probability: 0.25, mean_damage_fraction: 0.06 },
+        AttritionalPeril {
+            occurrence_probability: 0.25,
+            mean_damage_fraction: 0.06,
+        },
         0.15,
         // The broker's shortlist has to be long enough to fill a layer at
         // Lloyd's-scale lines and still leave slack for followers that decline on
@@ -4906,7 +5273,10 @@ pub fn demonstration_market(seed: u64) -> Market {
         // collapsing to clones. The strength is scaled to the return on capital a
         // syndicate actually earns (a few percent to a few tens of percent), so it
         // discriminates across that range rather than saturating on it.
-        inheritance: Some(Inheritance { mutation_rate: 0.08, selection_strength: 8.0 }),
+        inheritance: Some(Inheritance {
+            mutation_rate: 0.08,
+            selection_strength: 8.0,
+        }),
     })
     .with_yield_process(BASELINE_YIELD)
     // The insured population (#35): the cohort above fixes only how many risks sit
@@ -4948,8 +5318,13 @@ pub const INSURED_SPREAD: f64 = 0.3;
 /// period is documented to track. Like every other constant here it is calibration;
 /// the *form* (exogenous AR(1)) is the design. A scenario overrides it with
 /// [`Market::with_yield_process`].
-pub const BASELINE_YIELD: YieldProcess =
-    YieldProcess { mean: 0.045, persistence: 0.85, volatility: 0.012, initial: 0.045, seed: 0x59_49_45_4C_44 };
+pub const BASELINE_YIELD: YieldProcess = YieldProcess {
+    mean: 0.045,
+    persistence: 0.85,
+    volatility: 0.012,
+    initial: 0.045,
+    seed: 0x59_49_45_4C_44,
+};
 
 /// The capital a founding syndicate — and every later entrant — is endowed with in
 /// the demonstration market.
@@ -4987,19 +5362,29 @@ pub struct SelfSelectionArm {
 impl SelfSelectionArm {
     /// The reference market, unmoved: the arm every other arm is read against.
     pub fn reference(name: &str) -> Self {
-        Self { name: name.to_string(), cat_frequency_scale: 1.0, mean_risk_aversion: MEAN_RISK_AVERSION }
+        Self {
+            name: name.to_string(),
+            cat_frequency_scale: 1.0,
+            mean_risk_aversion: MEAN_RISK_AVERSION,
+        }
     }
 
     /// The reference market with the catastrophe regime switched off: an
     /// attritional-dominated class, cause (2) removed and nothing else moved.
     pub fn attritional_only(name: &str) -> Self {
-        Self { cat_frequency_scale: 0.0, ..Self::reference(name) }
+        Self {
+            cat_frequency_scale: 0.0,
+            ..Self::reference(name)
+        }
     }
 
     /// The reference market with the pool's willingness-to-pay pulled down onto the
     /// price: cause (1) removed and nothing else moved.
     pub fn tight_budget(name: &str, mean_risk_aversion: f64) -> Self {
-        Self { mean_risk_aversion, ..Self::reference(name) }
+        Self {
+            mean_risk_aversion,
+            ..Self::reference(name)
+        }
     }
 
     /// The market this arm runs in, before the rating control is applied.
@@ -5062,11 +5447,23 @@ pub fn run_self_selection_arm(arm: &SelfSelectionArm, seed: u64, years: usize) -
     // The pool reading is meaningless in a year that took on no attritional
     // exposure at all, so those years are not averaged in.
     let pool = |reports: &[YearReport]| {
-        let live: Vec<f64> = reports.iter().map(|r| r.pool_burning_cost).filter(|&b| b > 0.0).collect();
-        if live.is_empty() { 0.0 } else { live.iter().sum::<f64>() / live.len() as f64 }
+        let live: Vec<f64> = reports
+            .iter()
+            .map(|r| r.pool_burning_cost)
+            .filter(|&b| b > 0.0)
+            .collect();
+        if live.is_empty() {
+            0.0
+        } else {
+            live.iter().sum::<f64>() / live.len() as f64
+        }
     };
     let mean = |reports: &[YearReport], of: fn(&YearReport) -> f64| {
-        if reports.is_empty() { 0.0 } else { reports.iter().map(of).sum::<f64>() / reports.len() as f64 }
+        if reports.is_empty() {
+            0.0
+        } else {
+            reports.iter().map(of).sum::<f64>() / reports.len() as f64
+        }
     };
     let rated_pool_burning_cost = pool(&rated);
     let unrated_pool_burning_cost = pool(&unrated);
@@ -5125,7 +5522,14 @@ impl HomogeneitySweep {
     /// Homogeneous-and-correct is the control that shows homogeneity alone is
     /// harmless; scattered-and-biased is the control that shows the same average
     /// error, diversified, is survivable.
-    pub fn reference(years: usize, seeds: Vec<u64>, bias: f64, spread: f64, herding: Option<f64>, capital_scale: f64) -> Self {
+    pub fn reference(
+        years: usize,
+        seeds: Vec<u64>,
+        bias: f64,
+        spread: f64,
+        herding: Option<f64>,
+        capital_scale: f64,
+    ) -> Self {
         /// A homogeneous market is not *literally* identical — it is a market whose
         /// syndicates all but agree. Two per cent of dispersion is that.
         const TIGHT: f64 = 0.02;
@@ -5193,18 +5597,39 @@ impl HomogeneityRow {
         [
             ("arm", self.arm.clone()),
             ("seed", self.seed.to_string()),
-            ("heterogeneity_spread", format!("{:.4}", self.heterogeneity_spread)),
+            (
+                "heterogeneity_spread",
+                format!("{:.4}", self.heterogeneity_spread),
+            ),
             ("shared_bias", format!("{:.4}", self.shared_bias)),
             ("herding", format!("{:.4}", self.herding)),
-            ("belief_load_ratio", format!("{:.6}", self.belief_load_ratio)),
-            ("belief_dispersion", format!("{:.6}", self.belief_dispersion)),
+            (
+                "belief_load_ratio",
+                format!("{:.6}", self.belief_load_ratio),
+            ),
+            (
+                "belief_dispersion",
+                format!("{:.6}", self.belief_dispersion),
+            ),
             ("insolvencies", self.insolvencies.to_string()),
-            ("peak_year_insolvencies", self.peak_year_insolvencies.to_string()),
-            ("first_insolvency_year", self.first_insolvency_year.to_string()),
+            (
+                "peak_year_insolvencies",
+                self.peak_year_insolvencies.to_string(),
+            ),
+            (
+                "first_insolvency_year",
+                self.first_insolvency_year.to_string(),
+            ),
             ("insolvency_years", self.insolvency_years.to_string()),
             ("mean_rate_index", format!("{:.6}", self.mean_rate_index)),
-            ("mean_combined_ratio", format!("{:.6}", self.mean_combined_ratio)),
-            ("worst_combined_ratio", format!("{:.6}", self.worst_combined_ratio)),
+            (
+                "mean_combined_ratio",
+                format!("{:.6}", self.mean_combined_ratio),
+            ),
+            (
+                "worst_combined_ratio",
+                format!("{:.6}", self.worst_combined_ratio),
+            ),
             ("final_capital", format!("{:.2}", self.final_capital)),
             ("final_solvent", self.final_solvent.to_string()),
         ]
@@ -5224,7 +5649,12 @@ impl HomogeneityRow {
 /// governs the founders on the roster and the entrant population alike, and the
 /// optional herding pin is applied the same way. Nothing else differs between
 /// arms — same seed, same insureds, same true cat process, same macro yield.
-pub fn run_homogeneity_arm(arm: &HomogeneityArm, seed: u64, years: usize, capital_scale: f64) -> HomogeneityRow {
+pub fn run_homogeneity_arm(
+    arm: &HomogeneityArm,
+    seed: u64,
+    years: usize,
+    capital_scale: f64,
+) -> HomogeneityRow {
     // The scenario centres belief on the true process and then offsets it by the
     // arm's bias. Reading the truth here is the *scenario author* calibrating an
     // experiment; no agent ever gets this number.
@@ -5254,7 +5684,10 @@ pub fn run_homogeneity_arm(arm: &HomogeneityArm, seed: u64, years: usize, capita
         .collect();
     let belief_load_ratio = ratios.iter().sum::<f64>() / ratios.len() as f64;
     let belief_dispersion = population_std(&ratios, belief_load_ratio);
-    let herding = (0..founders).map(|i| market.herding_susceptibility(SyndicateId(i))).sum::<f64>() / founders as f64;
+    let herding = (0..founders)
+        .map(|i| market.herding_susceptibility(SyndicateId(i)))
+        .sum::<f64>()
+        / founders as f64;
 
     let reports = market.run(years);
     let insolvencies: usize = reports.iter().map(|r| r.insolvencies).sum();
@@ -5266,9 +5699,12 @@ pub fn run_homogeneity_arm(arm: &HomogeneityArm, seed: u64, years: usize, capita
         .unwrap_or(-1);
     let insolvency_years = reports.iter().filter(|r| r.insolvencies > 0).count();
     let mean_rate_index = reports.iter().map(|r| r.rate_index).sum::<f64>() / reports.len() as f64;
-    let mean_combined_ratio = reports.iter().map(|r| r.combined_ratio).sum::<f64>() / reports.len() as f64;
+    let mean_combined_ratio =
+        reports.iter().map(|r| r.combined_ratio).sum::<f64>() / reports.len() as f64;
     let worst_combined_ratio = reports.iter().map(|r| r.combined_ratio).fold(0.0, f64::max);
-    let final_capital = (0..market.roster_size()).map(|i| market.capital(SyndicateId(i))).sum();
+    let final_capital = (0..market.roster_size())
+        .map(|i| market.capital(SyndicateId(i)))
+        .sum();
 
     HomogeneityRow {
         arm: arm.name.clone(),
@@ -5297,7 +5733,12 @@ pub fn run_homogeneity_sweep(sweep: &HomogeneitySweep) -> Vec<HomogeneityRow> {
     let mut rows = Vec::with_capacity(sweep.arms.len() * sweep.seeds.len());
     for arm in &sweep.arms {
         for &seed in &sweep.seeds {
-            rows.push(run_homogeneity_arm(arm, seed, sweep.years, sweep.capital_scale));
+            rows.push(run_homogeneity_arm(
+                arm,
+                seed,
+                sweep.years,
+                sweep.capital_scale,
+            ));
         }
     }
     rows
@@ -5391,7 +5832,10 @@ fn place_outward_programmes(
         let panel_ids: Vec<SyndicateId> = (0..programme.panel_size.min(solvent_reinsurers.len()))
             .map(|k| SyndicateId(solvent_reinsurers[(i + k) % solvent_reinsurers.len()]))
             .collect();
-        let panel = Panel::subscribe(&panel_ids, programme.reinsurer_line * panel_ids.len() as f64);
+        let panel = Panel::subscribe(
+            &panel_ids,
+            programme.reinsurer_line * panel_ids.len() as f64,
+        );
 
         // The primary's aggregate exposure the treaty sits over, and how it
         // splits across zones — the reinsurer books its share of the limit
@@ -5399,7 +5843,11 @@ fn place_outward_programmes(
         // accumulation the primaries do.
         let zones = prior_books[i].zones();
         let total_exposure: f64 = zones.iter().map(|&z| prior_books[i].zone_exposure(z)).sum();
-        let exposure = if total_exposure > 0.0 { total_exposure } else { layer.attachment + layer.limit };
+        let exposure = if total_exposure > 0.0 {
+            total_exposure
+        } else {
+            layer.attachment + layer.limit
+        };
 
         // The lead reinsurer quotes TP-style off ITS OWN cat model, book and
         // hurdle rate — the identical pricing path a primary uses on an
@@ -5414,7 +5862,11 @@ fn place_outward_programmes(
             // broker-presented loss record to rate it by.
             loss_record: LossRecord::UNRATED,
         };
-        let experience = AttritionalExperience { own_burning_cost: 0.0, benchmark: 0.0, volume: 10.0 };
+        let experience = AttritionalExperience {
+            own_burning_cost: 0.0,
+            benchmark: 0.0,
+            volume: 10.0,
+        };
         let tp = technical_premium_from(
             &risk,
             &lead.book,
@@ -5432,7 +5884,11 @@ fn place_outward_programmes(
         agents[i].ceded_premium = ceded;
         agents[i].premium -= ceded;
         for entry in &panel.entries {
-            let share = if panel.placed_portion() > 0.0 { entry.share / panel.placed_portion() } else { 0.0 };
+            let share = if panel.placed_portion() > 0.0 {
+                entry.share / panel.placed_portion()
+            } else {
+                0.0
+            };
             reinsurer_capitals[entry.syndicate.0].credit(share * ceded);
             reinsurers[entry.syndicate.0].premium += share * ceded;
             // The reinsurer's share of the limit, spread across the primary's
@@ -5440,7 +5896,10 @@ fn place_outward_programmes(
             if total_exposure > 0.0 {
                 for &z in &zones {
                     let weight = prior_books[i].zone_exposure(z) / total_exposure;
-                    reinsurers[entry.syndicate.0].book.lines.push(NetLine { territory: z, net_limit: entry.share * layer.limit * weight });
+                    reinsurers[entry.syndicate.0].book.lines.push(NetLine {
+                        territory: z,
+                        net_limit: entry.share * layer.limit * weight,
+                    });
                 }
             }
         }
@@ -5455,7 +5914,10 @@ fn place_outward_programmes(
 fn attribute(settlements: &[EventSettlement], panel: &Panel, agents: &mut [SyndicateAgent]) {
     for es in settlements {
         for (entry, settled) in panel.entries.iter().zip(&es.claim) {
-            assert!(settled.settled >= 0.0 && settled.shortfall >= 0.0, "settlement is non-negative");
+            assert!(
+                settled.settled >= 0.0 && settled.shortfall >= 0.0,
+                "settlement is non-negative"
+            );
             agents[entry.syndicate.0].gross_losses += settled.settled;
         }
         for (entry, credit) in panel.entries.iter().zip(&es.reinstatement_credits) {
@@ -5492,17 +5954,18 @@ fn population_std(values: &[f64], mean: f64) -> f64 {
 /// The suite runs in **two lanes**, mirroring the two tiers of behaviour the
 /// model is built on (see `docs/system-design/README.md`).
 ///
-/// * **Fast lane** — `cargo test`. Unit tests and diagnostic invariants: exact
-///   instrument readings that must be instant, so they can be run continuously.
-/// * **Slow lane** — `cargo test -- --ignored`. The multi-decade phenomenon
-///   experiments, read over seed panels. Run before opening a PR.
+/// * **Fast lane** — `cargo test -- --skip slow_`. Unit tests and diagnostic
+///   invariants: exact instrument readings that must be instant, so they can be
+///   run continuously.
+/// * **Slow lane** — `cargo test slow_`. The multi-decade phenomenon
+///   experiments, read over seed panels. A plain `cargo test` runs both lanes.
 ///
 /// The classification rule: does the test step a market for years and assert on
 /// *emergent statistics*? Slow lane. Does it call a function and check its
 /// output — or step a market and check an invariant that must hold in every year
-/// regardless? Fast lane. Slow-lane tests carry
-/// `#[ignore = "slow lane: phenomenon experiment — cargo test -- --ignored"]`.
-/// Both lanes must pass; the slow lane is deferred, never skipped.
+/// regardless? Fast lane. Slow-lane tests carry a `slow_` name prefix, and no
+/// fast-lane test does. Both lanes must pass; the slow lane is deferred, never
+/// skipped.
 mod tests {
     use super::*;
 
@@ -5562,8 +6025,14 @@ mod tests {
         let elf_generalist = attritional_elf(own, benchmark, generalist_n, generalist_k);
 
         // The specialist trusts itself far more than the generalist.
-        assert!(z_specialist > 0.9, "specialist Z {z_specialist} should be near 1");
-        assert!(z_generalist < 0.2, "generalist Z {z_generalist} should be near 0");
+        assert!(
+            z_specialist > 0.9,
+            "specialist Z {z_specialist} should be near 1"
+        );
+        assert!(
+            z_generalist < 0.2,
+            "generalist Z {z_generalist} should be near 0"
+        );
         assert!(z_specialist > z_generalist);
 
         // So the specialist's ELF sits close to its own burning cost, while the
@@ -5580,19 +6049,32 @@ mod tests {
         // CatModel by flowing each believed event's damage up the layer. Because a
         // higher layer is reached only by larger events, the cat ELF falls sharply
         // as attachment rises (the loss-cost half of the layer-position gradient).
-        let model = CatModel { annual_frequency: 0.6, min_damage_fraction: 0.02, tail_alpha: 1.4 };
+        let model = CatModel {
+            annual_frequency: 0.6,
+            min_damage_fraction: 0.02,
+            tail_alpha: 1.4,
+        };
         let exposure = 1_000.0;
         let limit = 100.0;
 
-        let working = Layer { attachment: 0.0, limit };
-        let upper = Layer { attachment: 400.0, limit };
+        let working = Layer {
+            attachment: 0.0,
+            limit,
+        };
+        let upper = Layer {
+            attachment: 400.0,
+            limit,
+        };
 
         let mut rng = Rng::seeded(2024);
         let elf_working = catastrophe_elf(&working, exposure, &model, 8_000, &mut rng);
         let mut rng = Rng::seeded(2024);
         let elf_upper = catastrophe_elf(&upper, exposure, &model, 8_000, &mut rng);
 
-        assert!(elf_working > 0.0, "a cat-exposed working layer has positive ELF");
+        assert!(
+            elf_working > 0.0,
+            "a cat-exposed working layer has positive ELF"
+        );
         assert!(elf_upper > 0.0, "a reachable upper layer has positive ELF");
         assert!(
             elf_upper < elf_working,
@@ -5607,8 +6089,15 @@ mod tests {
         // (zero realised loss) cat experience, and recompute: it is identical,
         // because catastrophe_elf consumes only the model — there is no experience
         // input to it (the truth/belief separation enforced by the type signature).
-        let model = CatModel { annual_frequency: 0.5, min_damage_fraction: 0.02, tail_alpha: 1.4 };
-        let layer = Layer { attachment: 0.0, limit: 100.0 };
+        let model = CatModel {
+            annual_frequency: 0.5,
+            min_damage_fraction: 0.02,
+            tail_alpha: 1.4,
+        };
+        let layer = Layer {
+            attachment: 0.0,
+            limit: 100.0,
+        };
         let exposure = 1_000.0;
 
         let mut rng = Rng::seeded(7);
@@ -5666,16 +6155,32 @@ mod tests {
         // WITHOUT it, over the syndicate's own book and cat-model belief. On an
         // empty book it is the standalone return-period loss the layer adds; it is
         // non-negative (a layer can only add exposure) and deterministic.
-        let model = CatModel { annual_frequency: 0.6, min_damage_fraction: 0.02, tail_alpha: 1.4 };
+        let model = CatModel {
+            annual_frequency: 0.6,
+            min_damage_fraction: 0.02,
+            tail_alpha: 1.4,
+        };
         let empty = NetBook { lines: vec![] };
-        let layer = Layer { attachment: 0.0, limit: 100.0 };
+        let layer = Layer {
+            attachment: 0.0,
+            limit: 100.0,
+        };
         let exposure = 1_000.0;
         let t0 = Territory(0);
 
-        let risk = LayerExposure { layer, exposure, territory: t0, reinstatement: ReinstatementTerms::none(), loss_record: LossRecord::UNRATED };
+        let risk = LayerExposure {
+            layer,
+            exposure,
+            territory: t0,
+            reinstatement: ReinstatementTerms::none(),
+            loss_record: LossRecord::UNRATED,
+        };
         let mut rng = Rng::seeded(2024);
         let mc = marginal_capital(&empty, &risk, &model, 200.0, 8_000, &mut rng);
-        assert!(mc > 0.0, "a cat-exposed working layer consumes tail capital");
+        assert!(
+            mc > 0.0,
+            "a cat-exposed working layer consumes tail capital"
+        );
 
         // Deterministic given a seed.
         let mut rng = Rng::seeded(2024);
@@ -5683,7 +6188,12 @@ mod tests {
         assert_eq!(mc, mc_again);
 
         // Adding the layer to an existing book never lowers the tail (marginal ≥ 0).
-        let book = NetBook { lines: vec![NetLine { territory: t0, net_limit: 500.0 }] };
+        let book = NetBook {
+            lines: vec![NetLine {
+                territory: t0,
+                net_limit: 500.0,
+            }],
+        };
         let mut rng = Rng::seeded(11);
         let mc_on_book = marginal_capital(&book, &risk, &model, 200.0, 8_000, &mut rng);
         assert!(mc_on_book >= 0.0);
@@ -5695,18 +6205,40 @@ mod tests {
         // far above any believable event almost never penetrates, so it adds
         // essentially nothing to the return-period loss — it consumes negligible
         // tail capital, while a working layer over the same exposure consumes much.
-        let model = CatModel { annual_frequency: 0.6, min_damage_fraction: 0.02, tail_alpha: 1.4 };
+        let model = CatModel {
+            annual_frequency: 0.6,
+            min_damage_fraction: 0.02,
+            tail_alpha: 1.4,
+        };
         let empty = NetBook { lines: vec![] };
         let exposure = 1_000.0;
         let t0 = Territory(0);
 
-        let working = Layer { attachment: 0.0, limit: 100.0 };
+        let working = Layer {
+            attachment: 0.0,
+            limit: 100.0,
+        };
         // Attaches at 980 over exposure 1000: needs a damage fraction above 0.98,
         // far into the believed tail, so the 1-in-200 barely reaches it.
-        let remote = Layer { attachment: 980.0, limit: 20.0 };
+        let remote = Layer {
+            attachment: 980.0,
+            limit: 20.0,
+        };
 
-        let working_risk = LayerExposure { layer: working, exposure, territory: t0, reinstatement: ReinstatementTerms::none(), loss_record: LossRecord::UNRATED };
-        let remote_risk = LayerExposure { layer: remote, exposure, territory: t0, reinstatement: ReinstatementTerms::none(), loss_record: LossRecord::UNRATED };
+        let working_risk = LayerExposure {
+            layer: working,
+            exposure,
+            territory: t0,
+            reinstatement: ReinstatementTerms::none(),
+            loss_record: LossRecord::UNRATED,
+        };
+        let remote_risk = LayerExposure {
+            layer: remote,
+            exposure,
+            territory: t0,
+            reinstatement: ReinstatementTerms::none(),
+            loss_record: LossRecord::UNRATED,
+        };
         let mut rng = Rng::seeded(2024);
         let mc_working = marginal_capital(&empty, &working_risk, &model, 200.0, 8_000, &mut rng);
         let mut rng = Rng::seeded(2024);
@@ -5723,7 +6255,11 @@ mod tests {
     }
 
     fn cat_model() -> CatModel {
-        CatModel { annual_frequency: 0.6, min_damage_fraction: 0.02, tail_alpha: 1.4 }
+        CatModel {
+            annual_frequency: 0.6,
+            min_damage_fraction: 0.02,
+            tail_alpha: 1.4,
+        }
     }
 
     #[test]
@@ -5735,18 +6271,42 @@ mod tests {
         // consumes.
         let model = cat_model();
         let book = NetBook { lines: vec![] };
-        let risk = LayerExposure { layer: Layer { attachment: 0.0, limit: 100.0 }, exposure: 1_000.0, territory: Territory(0), reinstatement: ReinstatementTerms::none(), loss_record: LossRecord::UNRATED };
-        let experience = AttritionalExperience { own_burning_cost: 30.0, benchmark: 25.0, volume: 50.0 };
-        let params = PricingParams { hurdle_rate: 0.15, credibility_k: 10.0, target_loss_ratio: 0.6, return_period: 200.0, tail_trials: 8_000 };
+        let risk = LayerExposure {
+            layer: Layer {
+                attachment: 0.0,
+                limit: 100.0,
+            },
+            exposure: 1_000.0,
+            territory: Territory(0),
+            reinstatement: ReinstatementTerms::none(),
+            loss_record: LossRecord::UNRATED,
+        };
+        let experience = AttritionalExperience {
+            own_burning_cost: 30.0,
+            benchmark: 25.0,
+            volume: 50.0,
+        };
+        let params = PricingParams {
+            hurdle_rate: 0.15,
+            credibility_k: 10.0,
+            target_loss_ratio: 0.6,
+            return_period: 200.0,
+            tail_trials: 8_000,
+        };
 
         let mut rng = Rng::seeded(2024);
         let tp = technical_premium(&risk, &book, &model, &experience, &params, &mut rng);
 
         // Components reconcile.
         assert!((tp.loss_cost - (tp.attritional_elf + tp.catastrophe_elf)).abs() < 1e-9);
-        assert!((tp.actuarial_technical_price - tp.loss_cost / params.target_loss_ratio).abs() < 1e-9);
+        assert!(
+            (tp.actuarial_technical_price - tp.loss_cost / params.target_loss_ratio).abs() < 1e-9
+        );
         assert!((tp.cost_of_capital - params.hurdle_rate * tp.marginal_capital).abs() < 1e-9);
-        assert!((tp.technical_premium - (tp.actuarial_technical_price + tp.cost_of_capital)).abs() < 1e-9);
+        assert!(
+            (tp.technical_premium - (tp.actuarial_technical_price + tp.cost_of_capital)).abs()
+                < 1e-9
+        );
 
         // Both halves of loss cost are present and positive for a cat-exposed
         // working layer with attritional experience.
@@ -5755,12 +6315,18 @@ mod tests {
 
         // A higher hurdle rate raises the technical premium through the loading
         // alone; a zero hurdle collapses TP onto the actuarial technical price.
-        let greedier = PricingParams { hurdle_rate: 0.30, ..params };
+        let greedier = PricingParams {
+            hurdle_rate: 0.30,
+            ..params
+        };
         let mut rng = Rng::seeded(2024);
         let tp_greedier = technical_premium(&risk, &book, &model, &experience, &greedier, &mut rng);
         assert!(tp_greedier.technical_premium > tp.technical_premium);
 
-        let no_hurdle = PricingParams { hurdle_rate: 0.0, ..params };
+        let no_hurdle = PricingParams {
+            hurdle_rate: 0.0,
+            ..params
+        };
         let mut rng = Rng::seeded(2024);
         let tp_floor = technical_premium(&risk, &book, &model, &experience, &no_hurdle, &mut rng);
         assert!((tp_floor.technical_premium - tp_floor.actuarial_technical_price).abs() < 1e-9);
@@ -5775,9 +6341,22 @@ mod tests {
         // the risk has burnt.
         let model = cat_model();
         let book = NetBook { lines: vec![] };
-        let layer = Layer { attachment: 0.0, limit: 100.0 };
-        let experience = AttritionalExperience { own_burning_cost: 30.0, benchmark: 25.0, volume: 50.0 };
-        let params = PricingParams { hurdle_rate: 0.15, credibility_k: 10.0, target_loss_ratio: 0.6, return_period: 200.0, tail_trials: 2_000 };
+        let layer = Layer {
+            attachment: 0.0,
+            limit: 100.0,
+        };
+        let experience = AttritionalExperience {
+            own_burning_cost: 30.0,
+            benchmark: 25.0,
+            volume: 50.0,
+        };
+        let params = PricingParams {
+            hurdle_rate: 0.15,
+            credibility_k: 10.0,
+            target_loss_ratio: 0.6,
+            return_period: 200.0,
+            tail_trials: 2_000,
+        };
 
         let risk_of = |record: LossRecord| LayerExposure {
             layer,
@@ -5788,7 +6367,14 @@ mod tests {
         };
         let price = |record: LossRecord| {
             let mut rng = Rng::seeded(2024);
-            technical_premium(&risk_of(record), &book, &model, &experience, &params, &mut rng)
+            technical_premium(
+                &risk_of(record),
+                &book,
+                &model,
+                &experience,
+                &params,
+                &mut rng,
+            )
         };
 
         let mut chronic = LossRecord::UNRATED;
@@ -5804,7 +6390,9 @@ mod tests {
 
         // The never-seen risk is unrated: its attritional ELF is the raw blend.
         assert!(
-            (unrated.attritional_elf - attritional_elf(30.0, 25.0, 50.0, params.credibility_k)).abs() < 1e-9,
+            (unrated.attritional_elf - attritional_elf(30.0, 25.0, 50.0, params.credibility_k))
+                .abs()
+                < 1e-9,
             "an unrated risk should price off the unmodified attritional ELF"
         );
         // A chronic record surcharges, a clean one credits, and both move the
@@ -5840,14 +6428,30 @@ mod tests {
         let limit = 100.0;
         // Pure catastrophe layers (no attritional component), to read the cat-driven
         // vertical gradient cleanly.
-        let no_attritional = AttritionalExperience { own_burning_cost: 0.0, benchmark: 0.0, volume: 0.0 };
-        let params = PricingParams { hurdle_rate: 0.15, credibility_k: 10.0, target_loss_ratio: 0.6, return_period: 200.0, tail_trials: 8_000 };
+        let no_attritional = AttritionalExperience {
+            own_burning_cost: 0.0,
+            benchmark: 0.0,
+            volume: 0.0,
+        };
+        let params = PricingParams {
+            hurdle_rate: 0.15,
+            credibility_k: 10.0,
+            target_loss_ratio: 0.6,
+            return_period: 200.0,
+            tail_trials: 8_000,
+        };
 
         let attachments = [0.0, 100.0, 200.0, 400.0];
         let priced: Vec<TechnicalPremium> = attachments
             .iter()
             .map(|&attachment| {
-                let risk = LayerExposure { layer: Layer { attachment, limit }, exposure, territory: Territory(0), reinstatement: ReinstatementTerms::none(), loss_record: LossRecord::UNRATED };
+                let risk = LayerExposure {
+                    layer: Layer { attachment, limit },
+                    exposure,
+                    territory: Territory(0),
+                    reinstatement: ReinstatementTerms::none(),
+                    loss_record: LossRecord::UNRATED,
+                };
                 // Common random numbers across layers: same seed isolates the
                 // layer-position effect from Monte-Carlo noise.
                 let mut rng = Rng::seeded(2024);
@@ -5856,15 +6460,24 @@ mod tests {
             .collect();
 
         let rate_on_line: Vec<f64> = priced.iter().map(|p| p.technical_premium / limit).collect();
-        let coc_share: Vec<f64> = priced.iter().map(|p| p.cost_of_capital / p.technical_premium).collect();
+        let coc_share: Vec<f64> = priced
+            .iter()
+            .map(|p| p.cost_of_capital / p.technical_premium)
+            .collect();
 
         // Rate-on-line strictly falls as attachment rises.
         for window in rate_on_line.windows(2) {
-            assert!(window[1] < window[0], "rate-on-line did not fall with attachment: {rate_on_line:?}");
+            assert!(
+                window[1] < window[0],
+                "rate-on-line did not fall with attachment: {rate_on_line:?}"
+            );
         }
         // Cost-of-capital share strictly rises as attachment rises.
         for window in coc_share.windows(2) {
-            assert!(window[1] > window[0], "cost-of-capital share did not rise with attachment: {coc_share:?}");
+            assert!(
+                window[1] > window[0],
+                "cost-of-capital share did not rise with attachment: {coc_share:?}"
+            );
         }
 
         // The working (primary) layer is loss-cost-dominated; the top layer is
@@ -5910,8 +6523,17 @@ mod tests {
         //
         // The countable trace: below R trials, a 1-in-200 read and a 1-in-10,000
         // read off the same draws are the SAME NUMBER. Above R they part company.
-        let model = CatModel { annual_frequency: 0.6, min_damage_fraction: 0.02, tail_alpha: 1.4 };
-        let book = NetBook { lines: vec![NetLine { territory: Territory(0), net_limit: 16.0 }] };
+        let model = CatModel {
+            annual_frequency: 0.6,
+            min_damage_fraction: 0.02,
+            tail_alpha: 1.4,
+        };
+        let book = NetBook {
+            lines: vec![NetLine {
+                territory: Territory(0),
+                net_limit: 16.0,
+            }],
+        };
 
         let read_at = |return_period: f64, trials: usize| {
             let mut rng = Rng::seeded(11);
@@ -5940,11 +6562,21 @@ mod tests {
         // the same computation, draw for draw, as drawing them inline. That is
         // what makes reuse across a year's quotes a cost change and not a
         // modelling change.
-        let model = CatModel { annual_frequency: 0.6, min_damage_fraction: 0.02, tail_alpha: 1.4 };
+        let model = CatModel {
+            annual_frequency: 0.6,
+            min_damage_fraction: 0.02,
+            tail_alpha: 1.4,
+        };
         let book = NetBook {
             lines: vec![
-                NetLine { territory: Territory(0), net_limit: 9.0 },
-                NetLine { territory: Territory(1), net_limit: 5.0 },
+                NetLine {
+                    territory: Territory(0),
+                    net_limit: 9.0,
+                },
+                NetLine {
+                    territory: Territory(1),
+                    net_limit: 5.0,
+                },
             ],
         };
         let mut inline_rng = Rng::seeded(31);
@@ -5966,10 +6598,22 @@ mod tests {
         // are compared on the same simulated futures — so the bigger line consumes
         // the larger marginal capital every time, at any trial count. Read off
         // independent draws, that ordering is at the mercy of the noise.
-        let model = CatModel { annual_frequency: 0.6, min_damage_fraction: 0.02, tail_alpha: 1.4 };
-        let book = NetBook { lines: vec![NetLine { territory: Territory(0), net_limit: 8.0 }] };
+        let model = CatModel {
+            annual_frequency: 0.6,
+            min_damage_fraction: 0.02,
+            tail_alpha: 1.4,
+        };
+        let book = NetBook {
+            lines: vec![NetLine {
+                territory: Territory(0),
+                net_limit: 8.0,
+            }],
+        };
         let risk = |limit: f64| LayerExposure {
-            layer: Layer { attachment: 10.0, limit },
+            layer: Layer {
+                attachment: 10.0,
+                limit,
+            },
             exposure: 100.0,
             territory: Territory(0),
             reinstatement: ReinstatementTerms::none(),
@@ -5992,7 +6636,11 @@ mod tests {
         // substrate's true cat process) drives the portfolio tail measure over
         // its net book. With nothing on the book there is no exposure, so the
         // return-period net loss is zero regardless of the belief.
-        let model = CatModel { annual_frequency: 0.6, min_damage_fraction: 0.02, tail_alpha: 1.4 };
+        let model = CatModel {
+            annual_frequency: 0.6,
+            min_damage_fraction: 0.02,
+            tail_alpha: 1.4,
+        };
         let book = NetBook { lines: vec![] };
         let mut rng = Rng::seeded(2024);
         let tail = portfolio_tail_loss(&book, &model, 200.0, 2_000, &mut rng);
@@ -6005,26 +6653,40 @@ mod tests {
         // total net exposure concentrated in one zone (one shared occurrence)
         // produces a far heavier 1-in-200 net loss than the same exposure spread
         // across uncorrelated zones, whose independent cat processes diversify.
-        let model = CatModel { annual_frequency: 0.6, min_damage_fraction: 0.02, tail_alpha: 1.4 };
+        let model = CatModel {
+            annual_frequency: 0.6,
+            min_damage_fraction: 0.02,
+            tail_alpha: 1.4,
+        };
         let total = 16.0;
         let return_period = 200.0;
         let trials = 8_000;
 
         let concentrated = NetBook {
-            lines: vec![NetLine { territory: Territory(0), net_limit: total }],
+            lines: vec![NetLine {
+                territory: Territory(0),
+                net_limit: total,
+            }],
         };
         let spread = NetBook {
             lines: (0..16)
-                .map(|z| NetLine { territory: Territory(z), net_limit: total / 16.0 })
+                .map(|z| NetLine {
+                    territory: Territory(z),
+                    net_limit: total / 16.0,
+                })
                 .collect(),
         };
 
         let mut rng = Rng::seeded(7);
-        let tail_concentrated = portfolio_tail_loss(&concentrated, &model, return_period, trials, &mut rng);
+        let tail_concentrated =
+            portfolio_tail_loss(&concentrated, &model, return_period, trials, &mut rng);
         let mut rng = Rng::seeded(7);
         let tail_spread = portfolio_tail_loss(&spread, &model, return_period, trials, &mut rng);
 
-        assert!(tail_concentrated > 0.0, "concentrated tail should be positive");
+        assert!(
+            tail_concentrated > 0.0,
+            "concentrated tail should be positive"
+        );
         // Diversification is real and material: spreading the book sharply cuts
         // the return-period loss.
         assert!(
@@ -6033,7 +6695,10 @@ mod tests {
         );
         // The within-zone loss cannot exceed the zone aggregate per event; with a
         // single dominant event the concentrated 1-in-200 stays within total TIV.
-        assert!(tail_concentrated <= total, "concentrated tail {tail_concentrated} exceeded total exposure");
+        assert!(
+            tail_concentrated <= total,
+            "concentrated tail {tail_concentrated} exceeded total exposure"
+        );
     }
 
     fn lenient_policy() -> ExposurePolicy {
@@ -6052,19 +6717,29 @@ mod tests {
         // The per-risk line limit is recomputed from CURRENT capital at quote
         // time: net line ≤ line_fraction × capital. A line above it declines; a
         // line at or below it is accepted (cat aggregate left non-binding here).
-        let model = CatModel { annual_frequency: 0.6, min_damage_fraction: 0.02, tail_alpha: 1.4 };
+        let model = CatModel {
+            annual_frequency: 0.6,
+            min_damage_fraction: 0.02,
+            tail_alpha: 1.4,
+        };
         let policy = lenient_policy();
         let syndicate = Syndicate::with_capital(1_000.0); // line cap = 0.1 × 1000 = 100
         let book = NetBook { lines: vec![] };
         let mut rng = Rng::seeded(1);
 
-        let too_big = NetLine { territory: Territory(0), net_limit: 150.0 };
+        let too_big = NetLine {
+            territory: Territory(0),
+            net_limit: 150.0,
+        };
         assert_eq!(
             policy.assess(&syndicate, &book, &model, too_big, &mut rng),
             UnderwritingDecision::Decline(DeclineReason::PerRiskLine)
         );
 
-        let within = NetLine { territory: Territory(0), net_limit: 80.0 };
+        let within = NetLine {
+            territory: Territory(0),
+            net_limit: 80.0,
+        };
         assert_eq!(
             policy.assess(&syndicate, &book, &model, within, &mut rng),
             UnderwritingDecision::Accept
@@ -6076,13 +6751,20 @@ mod tests {
         // An insolvent syndicate is in runoff: it writes no new business, so any
         // candidate declines with Insolvent — even a trivially small line that
         // would clear both limits for a solvent syndicate.
-        let model = CatModel { annual_frequency: 0.6, min_damage_fraction: 0.02, tail_alpha: 1.4 };
+        let model = CatModel {
+            annual_frequency: 0.6,
+            min_damage_fraction: 0.02,
+            tail_alpha: 1.4,
+        };
         let policy = lenient_policy();
         let syndicate = Syndicate::with_capital(0.0); // in runoff
         let book = NetBook { lines: vec![] };
         let mut rng = Rng::seeded(1);
 
-        let tiny = NetLine { territory: Territory(0), net_limit: 0.001 };
+        let tiny = NetLine {
+            territory: Territory(0),
+            net_limit: 0.001,
+        };
         assert_eq!(
             policy.assess(&syndicate, &book, &model, tiny, &mut rng),
             UnderwritingDecision::Decline(DeclineReason::Insolvent)
@@ -6097,7 +6779,11 @@ mod tests {
         // net loss up until further risks there are declined; spreading the same
         // lines across many uncorrelated zones diversifies, so the same total
         // exposure stays under the limit and keeps clearing.
-        let model = CatModel { annual_frequency: 0.6, min_damage_fraction: 0.02, tail_alpha: 1.4 };
+        let model = CatModel {
+            annual_frequency: 0.6,
+            min_damage_fraction: 0.02,
+            tail_alpha: 1.4,
+        };
         let policy = ExposurePolicy {
             return_period: 200.0,
             solvency_fraction: 0.5,
@@ -6113,7 +6799,10 @@ mod tests {
         let mut declined_at: Option<usize> = None;
         for i in 0..max_lines {
             let mut rng = Rng::seeded(100 + i as u64);
-            let candidate = NetLine { territory: Territory(0), net_limit: line_size };
+            let candidate = NetLine {
+                territory: Territory(0),
+                net_limit: line_size,
+            };
             match policy.assess(&syndicate, &book, &model, candidate, &mut rng) {
                 UnderwritingDecision::Accept => book.lines.push(candidate),
                 UnderwritingDecision::Decline(DeclineReason::CatAggregate) => {
@@ -6134,7 +6823,10 @@ mod tests {
         let mut spread = NetBook { lines: vec![] };
         for i in 0..concentrated_written {
             let mut rng = Rng::seeded(100 + i as u64);
-            let candidate = NetLine { territory: Territory(i as u32 % zones), net_limit: line_size };
+            let candidate = NetLine {
+                territory: Territory(i as u32 % zones),
+                net_limit: line_size,
+            };
             let decision = policy.assess(&syndicate, &spread, &model, candidate, &mut rng);
             assert_eq!(
                 decision,
@@ -6166,10 +6858,21 @@ mod tests {
         };
 
         let book = NetBook {
-            lines: vec![NetLine { territory: Territory(0), net_limit: 10.0 }],
+            lines: vec![NetLine {
+                territory: Territory(0),
+                net_limit: 10.0,
+            }],
         };
-        let optimistic = CatModel { annual_frequency: 0.3, min_damage_fraction: 0.02, tail_alpha: 1.6 };
-        let pessimistic = CatModel { annual_frequency: 1.2, min_damage_fraction: 0.05, tail_alpha: 1.2 };
+        let optimistic = CatModel {
+            annual_frequency: 0.3,
+            min_damage_fraction: 0.02,
+            tail_alpha: 1.6,
+        };
+        let pessimistic = CatModel {
+            annual_frequency: 1.2,
+            min_damage_fraction: 0.05,
+            tail_alpha: 1.2,
+        };
 
         let mut rng = Rng::seeded(2024);
         let tail_optimistic = portfolio_tail_loss(&book, &optimistic, 200.0, 8_000, &mut rng);
@@ -6205,21 +6908,42 @@ mod tests {
         // Loss-proneness is the asset's OWN hazard, dispersion around the market
         // attritional peril: a proneness of 1.0 is exactly the market peril, and a
         // more loss-prone asset burns proportionately more over many years.
-        let peril = AttritionalPeril { occurrence_probability: 0.2, mean_damage_fraction: 0.1 };
+        let peril = AttritionalPeril {
+            occurrence_probability: 0.2,
+            mean_damage_fraction: 0.1,
+        };
         let burning_cost = |proneness: f64| {
-            let asset = Asset { sum_insured: 1_000.0, territory: Territory(0), loss_proneness: proneness };
+            let asset = Asset {
+                sum_insured: 1_000.0,
+                territory: Territory(0),
+                loss_proneness: proneness,
+            };
             let mut rng = Rng::seeded(7);
             let years = 20_000;
-            (0..years).map(|_| peril.strike(&asset, &mut rng)).sum::<f64>() / years as f64
+            (0..years)
+                .map(|_| peril.strike(&asset, &mut rng))
+                .sum::<f64>()
+                / years as f64
         };
         // The market mean: p x mean damage fraction x SI = 0.2 x 0.1 x 1000 = 20.
         let average = burning_cost(1.0);
-        assert!((average - 20.0).abs() < 1.0, "average asset burning cost {average} off the market peril");
+        assert!(
+            (average - 20.0).abs() < 1.0,
+            "average asset burning cost {average} off the market peril"
+        );
         // A doubly loss-prone asset burns about twice as much; a half-prone one, half.
         let prone = burning_cost(2.0);
         let benign = burning_cost(0.5);
-        assert!((prone / average - 2.0).abs() < 0.1, "prone/average {}", prone / average);
-        assert!((benign / average - 0.5).abs() < 0.1, "benign/average {}", benign / average);
+        assert!(
+            (prone / average - 2.0).abs() < 0.1,
+            "prone/average {}",
+            prone / average
+        );
+        assert!(
+            (benign / average - 0.5).abs() < 0.1,
+            "benign/average {}",
+            benign / average
+        );
     }
 
     #[test]
@@ -6230,13 +6954,19 @@ mod tests {
 
     #[test]
     fn layer_never_pays_above_its_limit() {
-        let layer = Layer { attachment: 0.0, limit: 600.0 };
+        let layer = Layer {
+            attachment: 0.0,
+            limit: 600.0,
+        };
         assert_eq!(layer.insured_loss(1_000.0), 600.0);
     }
 
     #[test]
     fn no_claim_arises_below_attachment() {
-        let layer = Layer { attachment: 300.0, limit: 700.0 };
+        let layer = Layer {
+            attachment: 300.0,
+            limit: 700.0,
+        };
         assert_eq!(layer.insured_loss(200.0), 0.0);
         // A loss above attachment pays only the excess over attachment.
         assert_eq!(layer.insured_loss(500.0), 200.0);
@@ -6281,7 +7011,10 @@ mod tests {
         // CV of the insurer's aggregate attritional loss falls as ~1/√N — so
         // quadrupling N roughly halves the CV. We assert the *trend* with a
         // tolerance, not exact values.
-        let peril = AttritionalPeril { occurrence_probability: 0.25, mean_damage_fraction: 0.1 };
+        let peril = AttritionalPeril {
+            occurrence_probability: 0.25,
+            mean_damage_fraction: 0.1,
+        };
         let trials = 4_000;
         let mut rng = Rng::seeded(2024);
 
@@ -6312,7 +7045,10 @@ mod tests {
 
         // End-to-end: 64x the pool (50 → 3200) should cut the CV ~8-fold (√64).
         let overall = cvs[0] / cvs[3];
-        assert!((6.5..9.5).contains(&overall), "overall CV compression {overall} not near 8");
+        assert!(
+            (6.5..9.5).contains(&overall),
+            "overall CV compression {overall} not near 8"
+        );
     }
 
     #[test]
@@ -6323,7 +7059,10 @@ mod tests {
         // stop the aggregate CV falling as ~1/√N — it only slows the fall a little,
         // because a pool of unequal exposures pools slightly less efficiently than
         // a pool of equal ones.
-        let peril = AttritionalPeril { occurrence_probability: 0.25, mean_damage_fraction: 0.1 };
+        let peril = AttritionalPeril {
+            occurrence_probability: 0.25,
+            mean_damage_fraction: 0.1,
+        };
         let population = InsuredPopulation::homogeneous(1_000.0, 2.0).dispersed(0.5, 77);
         let trials = 2_000;
         let mut rng = Rng::seeded(2024);
@@ -6339,16 +7078,26 @@ mod tests {
                     .map(|insured| insured.asset)
                     .collect();
                 // The pool really is heterogeneous on both dimensions.
-                assert!(assets.iter().any(|a| a.sum_insured > 1_200.0) && assets.iter().any(|a| a.sum_insured < 800.0));
-                assert!(assets.iter().any(|a| a.loss_proneness > 1.2) && assets.iter().any(|a| a.loss_proneness < 0.8));
-                let samples: Vec<f64> =
-                    (0..trials).map(|_| aggregate_attritional_loss(&assets, &peril, &mut rng)).collect();
+                assert!(
+                    assets.iter().any(|a| a.sum_insured > 1_200.0)
+                        && assets.iter().any(|a| a.sum_insured < 800.0)
+                );
+                assert!(
+                    assets.iter().any(|a| a.loss_proneness > 1.2)
+                        && assets.iter().any(|a| a.loss_proneness < 0.8)
+                );
+                let samples: Vec<f64> = (0..trials)
+                    .map(|_| aggregate_attritional_loss(&assets, &peril, &mut rng))
+                    .collect();
                 coefficient_of_variation(&samples)
             })
             .collect();
 
         for window in cvs.windows(2) {
-            assert!(window[1] < window[0], "CV did not fall as the heterogeneous pool grew: {cvs:?}");
+            assert!(
+                window[1] < window[0],
+                "CV did not fall as the heterogeneous pool grew: {cvs:?}"
+            );
             let ratio = window[1] / window[0];
             assert!(
                 (0.40..0.60).contains(&ratio),
@@ -6357,16 +7106,24 @@ mod tests {
         }
         // 16x the pool (50 → 800) cuts the CV ~4-fold (√16).
         let overall = cvs[0] / cvs[2];
-        assert!((3.2..4.8).contains(&overall), "overall CV compression {overall} not near 4");
+        assert!(
+            (3.2..4.8).contains(&overall),
+            "overall CV compression {overall} not near 4"
+        );
     }
 
     fn uniform_pool(n: usize, sum_insured: f64) -> Vec<Asset> {
-        (0..n).map(|_| Asset::new(sum_insured, Territory(0))).collect()
+        (0..n)
+            .map(|_| Asset::new(sum_insured, Territory(0)))
+            .collect()
     }
 
     #[test]
     fn capital_persists_across_years_with_no_re_endowment() {
-        let peril = AttritionalPeril { occurrence_probability: 0.2, mean_damage_fraction: 0.1 };
+        let peril = AttritionalPeril {
+            occurrence_probability: 0.2,
+            mean_damage_fraction: 0.1,
+        };
         let assets = uniform_pool(200, 1_000.0);
         let initial = 1_000_000.0;
         let mut syndicate = Syndicate::with_capital(initial);
@@ -6379,7 +7136,10 @@ mod tests {
         // so the balance is monotonically non-increasing and ends below where
         // it started.
         for window in trajectory.windows(2) {
-            assert!(window[1] <= window[0], "capital rose between years: {window:?}");
+            assert!(
+                window[1] <= window[0],
+                "capital rose between years: {window:?}"
+            );
         }
         assert!(*trajectory.last().unwrap() < initial);
 
@@ -6394,10 +7154,12 @@ mod tests {
         // Independence shows up as a *spread* of per-asset outcomes within one
         // period: some assets are struck, some are not. (A catastrophe, by
         // contrast, is a single shared occurrence striking all or none.)
-        let peril = AttritionalPeril { occurrence_probability: 0.3, mean_damage_fraction: 0.1 };
+        let peril = AttritionalPeril {
+            occurrence_probability: 0.3,
+            mean_damage_fraction: 0.1,
+        };
         let territory = Territory(0);
-        let assets: Vec<Asset> =
-            (0..1_000).map(|_| Asset::new(1_000.0, territory)).collect();
+        let assets: Vec<Asset> = (0..1_000).map(|_| Asset::new(1_000.0, territory)).collect();
 
         let mut rng = Rng::seeded(123);
         let losses: Vec<f64> = assets.iter().map(|a| peril.strike(a, &mut rng)).collect();
@@ -6409,7 +7171,10 @@ mod tests {
         // Roughly the occurrence probability, not 0% or 100% (which a shared
         // occurrence would produce).
         let hit_rate = struck as f64 / losses.len() as f64;
-        assert!((0.25..0.35).contains(&hit_rate), "hit rate {hit_rate} not near 0.3");
+        assert!(
+            (0.25..0.35).contains(&hit_rate),
+            "hit rate {hit_rate} not near 0.3"
+        );
     }
 
     #[test]
@@ -6418,7 +7183,10 @@ mod tests {
         // damage fraction to every exposed asset in the struck territory at once.
         // A panel of assets with heterogeneous sums insured each lose that one
         // fraction of their own value — perfectly correlated, not independent.
-        let event = CatastropheEvent { time: 0.5, damage_fraction: 0.3 };
+        let event = CatastropheEvent {
+            time: 0.5,
+            damage_fraction: 0.3,
+        };
         let assets = [
             Asset::new(1_000.0, Territory(0)),
             Asset::new(4_000.0, Territory(0)),
@@ -6433,7 +7201,10 @@ mod tests {
         // The physical cap survives the shared occurrence: even a degenerate
         // damage fraction beyond 1.0 cannot inflict more than each asset's full
         // replacement value (GUL ≤ sum insured, per asset).
-        let event = CatastropheEvent { time: 0.1, damage_fraction: 1.5 };
+        let event = CatastropheEvent {
+            time: 0.1,
+            damage_fraction: 1.5,
+        };
         let assets = [
             Asset::new(1_000.0, Territory(0)),
             Asset::new(2_000.0, Territory(0)),
@@ -6454,11 +7225,16 @@ mod tests {
             min_damage_fraction: 0.02,
         };
         let mut rng = Rng::seeded(2024);
-        let draws: Vec<f64> = (0..50_000).map(|_| peril.draw_damage_fraction(&mut rng)).collect();
+        let draws: Vec<f64> = (0..50_000)
+            .map(|_| peril.draw_damage_fraction(&mut rng))
+            .collect();
 
         // Bounded support: every draw lies in [0, 1].
         for d in &draws {
-            assert!((0.0..=1.0).contains(d), "damage fraction {d} outside [0, 1]");
+            assert!(
+                (0.0..=1.0).contains(d),
+                "damage fraction {d} outside [0, 1]"
+            );
         }
 
         // Heavy-tailed body: the bulk of events are mild (median well below the
@@ -6467,8 +7243,14 @@ mod tests {
         let small = draws.iter().filter(|&&d| d < 0.1).count() as f64 / draws.len() as f64;
         let capped = draws.iter().filter(|&&d| d >= 1.0).count();
         assert!(mean < 0.25, "mean {mean} too high for a heavy-tailed body");
-        assert!(small > 0.5, "expected most events mild; only {small} below 0.1");
-        assert!(capped > 0, "expected a tail reaching the [0,1] cap; none did");
+        assert!(
+            small > 0.5,
+            "expected most events mild; only {small} below 0.1"
+        );
+        assert!(
+            capped > 0,
+            "expected a tail reaching the [0,1] cap; none did"
+        );
     }
 
     #[test]
@@ -6491,7 +7273,11 @@ mod tests {
                 assert!(window[0].time <= window[1].time, "events not chronological");
             }
             for e in &events {
-                assert!((0.0..1.0).contains(&e.time), "time {} outside [0, 1)", e.time);
+                assert!(
+                    (0.0..1.0).contains(&e.time),
+                    "time {} outside [0, 1)",
+                    e.time
+                );
                 assert!((0.0..=1.0).contains(&e.damage_fraction));
             }
             counts.push(events.len());
@@ -6505,7 +7291,10 @@ mod tests {
 
         // The mean event count tracks the configured annual frequency.
         let mean = counts.iter().sum::<usize>() as f64 / counts.len() as f64;
-        assert!((1.35..1.65).contains(&mean), "mean event count {mean} off 1.5");
+        assert!(
+            (1.35..1.65).contains(&mean),
+            "mean event count {mean} off 1.5"
+        );
     }
 
     #[test]
@@ -6564,7 +7353,10 @@ mod tests {
 
         // CV strictly falls as exposure spreads.
         for window in cvs_by_spread.windows(2) {
-            assert!(window[1] < window[0], "cat CV did not fall as spread grew: {cvs_by_spread:?}");
+            assert!(
+                window[1] < window[0],
+                "cat CV did not fall as spread grew: {cvs_by_spread:?}"
+            );
         }
         // Each 4× spread roughly halves the CV (1/√4), with a generous band.
         for window in cvs_by_spread.windows(2) {
@@ -6588,8 +7380,9 @@ mod tests {
             min_damage_fraction: 0.2,
             tail_alpha: 1.4,
         };
-        let assets: Vec<Asset> =
-            (0..500).map(|_| Asset::new(1_000.0, Territory(0))).collect();
+        let assets: Vec<Asset> = (0..500)
+            .map(|_| Asset::new(1_000.0, Territory(0)))
+            .collect();
 
         let mut rng = Rng::seeded(2024);
         let events = peril.annual_events(&mut rng);
@@ -6646,13 +7439,19 @@ mod tests {
         // never exceeds the GUL.
         let tower = vec![
             PlacedLayer {
-                layer: Layer { attachment: 0.0, limit: 100.0 },
+                layer: Layer {
+                    attachment: 0.0,
+                    limit: 100.0,
+                },
                 panel: Panel::subscribe(&[SyndicateId(0), SyndicateId(1)], 1.0),
                 inception: 0.0,
                 expiry: 1.0,
             },
             PlacedLayer {
-                layer: Layer { attachment: 100.0, limit: 300.0 },
+                layer: Layer {
+                    attachment: 100.0,
+                    limit: 300.0,
+                },
                 panel: Panel::subscribe(&[SyndicateId(1), SyndicateId(2), SyndicateId(0)], 1.0),
                 inception: 0.0,
                 expiry: 1.0,
@@ -6672,7 +7471,8 @@ mod tests {
         // Settled amounts across the whole tower sum to the tower's aggregate
         // insured loss (fully placed, all solvent), which is min(GUL, top) = 250.
         let total_settled: f64 = settlements.iter().map(|s| s.settled).sum();
-        let aggregate = Tower::new(tower.iter().map(|p| p.layer).collect()).aggregate_insured_loss(gul);
+        let aggregate =
+            Tower::new(tower.iter().map(|p| p.layer).collect()).aggregate_insured_loss(gul);
         assert!((total_settled - aggregate).abs() < 1e-9);
         assert!((total_settled - 250.0).abs() < 1e-9);
         // The tower never pays more than the ground-up loss.
@@ -6687,9 +7487,18 @@ mod tests {
         // Bands [0, 100], [100, 400], [400, 1000]: a GUL of 600 fills the first
         // two layers and penetrates the third by 200.
         let tower = Tower::new(vec![
-            Layer { attachment: 0.0, limit: 100.0 },
-            Layer { attachment: 100.0, limit: 300.0 },
-            Layer { attachment: 400.0, limit: 600.0 },
+            Layer {
+                attachment: 0.0,
+                limit: 100.0,
+            },
+            Layer {
+                attachment: 100.0,
+                limit: 300.0,
+            },
+            Layer {
+                attachment: 400.0,
+                limit: 600.0,
+            },
         ]);
         let losses = tower.insured_losses(600.0);
         assert_eq!(losses, vec![100.0, 300.0, 200.0]);
@@ -6703,10 +7512,7 @@ mod tests {
         // The trivial deterministic placement rule: the broker assembles a panel
         // of equal shares over the shortlisted syndicates, summing to the placed
         // portion, with the first designated lead and the rest followers.
-        let panel = Panel::subscribe(
-            &[SyndicateId(2), SyndicateId(0), SyndicateId(1)],
-            1.0,
-        );
+        let panel = Panel::subscribe(&[SyndicateId(2), SyndicateId(0), SyndicateId(1)], 1.0);
         // Shares sum to the placed portion (fully placed here).
         assert!((panel.placed_portion() - 1.0).abs() < 1e-12);
         // Equal shares.
@@ -6798,7 +7604,10 @@ mod tests {
     #[test]
     fn a_placed_layer_is_in_force_only_between_inception_and_expiry() {
         let placed = PlacedLayer {
-            layer: Layer { attachment: 0.0, limit: 100.0 },
+            layer: Layer {
+                attachment: 0.0,
+                limit: 100.0,
+            },
             panel: Panel::subscribe(&[SyndicateId(0)], 1.0),
             inception: 0.25,
             expiry: 0.75,
@@ -6816,13 +7625,19 @@ mod tests {
         // layers settle on their panels; expired layers generate no claims.
         let tower = vec![
             PlacedLayer {
-                layer: Layer { attachment: 0.0, limit: 100.0 },
+                layer: Layer {
+                    attachment: 0.0,
+                    limit: 100.0,
+                },
                 panel: Panel::subscribe(&[SyndicateId(0)], 1.0),
                 inception: 0.0,
                 expiry: 1.0, // in force at the settlement date
             },
             PlacedLayer {
-                layer: Layer { attachment: 100.0, limit: 300.0 },
+                layer: Layer {
+                    attachment: 100.0,
+                    limit: 300.0,
+                },
                 panel: Panel::subscribe(&[SyndicateId(1)], 1.0),
                 inception: 0.0,
                 expiry: 0.5, // already expired at the settlement date
@@ -6870,13 +7685,19 @@ mod tests {
         // falls to the insured — while the expired layer is skipped entirely.
         let tower = vec![
             PlacedLayer {
-                layer: Layer { attachment: 0.0, limit: 100.0 },
+                layer: Layer {
+                    attachment: 0.0,
+                    limit: 100.0,
+                },
                 panel: Panel::subscribe(&[SyndicateId(0)], 1.0),
                 inception: 0.0,
                 expiry: 1.0, // still in force
             },
             PlacedLayer {
-                layer: Layer { attachment: 100.0, limit: 300.0 },
+                layer: Layer {
+                    attachment: 100.0,
+                    limit: 300.0,
+                },
                 panel: Panel::subscribe(&[SyndicateId(0)], 1.0),
                 inception: 0.0,
                 expiry: 0.5, // already expired
@@ -6931,7 +7752,10 @@ mod tests {
             let lead = shortlist[0];
             let lead_rel = broker.relationship(lead);
             for &member in &shortlist[1..] {
-                assert!(broker.relationship(member) <= lead_rel, "lead is not the strongest");
+                assert!(
+                    broker.relationship(member) <= lead_rel,
+                    "lead is not the strongest"
+                );
             }
             if lead == SyndicateId(0) {
                 led_by_strong += 1;
@@ -6941,8 +7765,14 @@ mod tests {
             }
         }
         // The strong relationship dominates both shortlisting and the lead slot.
-        assert!(shortlisted_strong > 1_950, "strong syndicate shortlisted only {shortlisted_strong}/{trials}");
-        assert!(led_by_strong > 1_950, "strong syndicate led only {led_by_strong}/{trials}");
+        assert!(
+            shortlisted_strong > 1_950,
+            "strong syndicate shortlisted only {shortlisted_strong}/{trials}"
+        );
+        assert!(
+            led_by_strong > 1_950,
+            "strong syndicate led only {led_by_strong}/{trials}"
+        );
     }
 
     #[test]
@@ -6971,8 +7801,14 @@ mod tests {
                 beta_leads_2 += 1;
             }
         }
-        assert!(alpha_leads_0 > 950, "broker alpha did not consistently lead its favourite");
-        assert!(beta_leads_2 > 950, "broker beta did not consistently lead its favourite");
+        assert!(
+            alpha_leads_0 > 950,
+            "broker alpha did not consistently lead its favourite"
+        );
+        assert!(
+            beta_leads_2 > 950,
+            "broker beta did not consistently lead its favourite"
+        );
     }
 
     #[test]
@@ -6987,12 +7823,18 @@ mod tests {
         let trials = 4_000;
         for s in 0..trials {
             let mut rng = Rng::seeded(7_000 + s as u64);
-            if broker.shortlist(&capable, 1, &mut rng).contains(&SyndicateId(1)) {
+            if broker
+                .shortlist(&capable, 1, &mut rng)
+                .contains(&SyndicateId(1))
+            {
                 entrant_shortlisted += 1;
             }
         }
         assert!(entrant_shortlisted > 0, "new entrant never gets a chance");
-        assert!(entrant_shortlisted < trials / 2, "new entrant not rare against an incumbent");
+        assert!(
+            entrant_shortlisted < trials / 2,
+            "new entrant not rare against an incumbent"
+        );
     }
 
     #[test]
@@ -7004,11 +7846,31 @@ mod tests {
         // the ask multiplier is the (future) competitive lever around it.
         let model = cat_model();
         let book = NetBook { lines: vec![] };
-        let risk = LayerExposure { layer: Layer { attachment: 0.0, limit: 100.0 }, exposure: 1_000.0, territory: Territory(0), reinstatement: ReinstatementTerms::none(), loss_record: LossRecord::UNRATED };
-        let experience = AttritionalExperience { own_burning_cost: 30.0, benchmark: 25.0, volume: 50.0 };
-        let params = PricingParams { hurdle_rate: 0.15, credibility_k: 10.0, target_loss_ratio: 0.6, return_period: 200.0, tail_trials: 4_000 };
+        let risk = LayerExposure {
+            layer: Layer {
+                attachment: 0.0,
+                limit: 100.0,
+            },
+            exposure: 1_000.0,
+            territory: Territory(0),
+            reinstatement: ReinstatementTerms::none(),
+            loss_record: LossRecord::UNRATED,
+        };
+        let experience = AttritionalExperience {
+            own_burning_cost: 30.0,
+            benchmark: 25.0,
+            volume: 50.0,
+        };
+        let params = PricingParams {
+            hurdle_rate: 0.15,
+            credibility_k: 10.0,
+            target_loss_ratio: 0.6,
+            return_period: 200.0,
+            tail_trials: 4_000,
+        };
         let mut rng = Rng::seeded(2024);
-        let tp = technical_premium(&risk, &book, &model, &experience, &params, &mut rng).technical_premium;
+        let tp = technical_premium(&risk, &book, &model, &experience, &params, &mut rng)
+            .technical_premium;
 
         let blind = blind_quote(SyndicateId(0), tp, 1.0);
         assert_eq!(blind.syndicate, SyndicateId(0));
@@ -7032,18 +7894,27 @@ mod tests {
         // Rises as own confidence falls (more willing to lean on the lead).
         let low_conf = follower_weight(0.1, 0.8, 1.0);
         let high_conf = follower_weight(0.9, 0.8, 1.0);
-        assert!(low_conf > high_conf, "w should rise as own confidence falls");
+        assert!(
+            low_conf > high_conf,
+            "w should rise as own confidence falls"
+        );
 
         // Rises as lead reputation rises.
         let rep_lead = follower_weight(0.5, 0.9, 1.0);
         let unknown_lead = follower_weight(0.5, 0.1, 1.0);
-        assert!(rep_lead > unknown_lead, "w should rise with lead reputation");
+        assert!(
+            rep_lead > unknown_lead,
+            "w should rise with lead reputation"
+        );
 
         // Scales with herding susceptibility: a more susceptible follower herds
         // harder on identical information.
         let susceptible = follower_weight(0.4, 0.7, 1.5);
         let stubborn = follower_weight(0.4, 0.7, 0.3);
-        assert!(susceptible > stubborn, "w should scale with herding susceptibility");
+        assert!(
+            susceptible > stubborn,
+            "w should scale with herding susceptibility"
+        );
 
         // Boundary behaviour: a fully confident follower ignores the lead (w = 0);
         // a zero-susceptibility follower never herds (w = 0); w stays in [0, 1]
@@ -7076,17 +7947,41 @@ mod tests {
         // #14). anchored_quote cannot even see the model — it takes only prices.
         let model = cat_model();
         let book = NetBook { lines: vec![] };
-        let risk = LayerExposure { layer: Layer { attachment: 0.0, limit: 100.0 }, exposure: 1_000.0, territory: Territory(0), reinstatement: ReinstatementTerms::none(), loss_record: LossRecord::UNRATED };
-        let experience = AttritionalExperience { own_burning_cost: 30.0, benchmark: 25.0, volume: 50.0 };
-        let params = PricingParams { hurdle_rate: 0.15, credibility_k: 10.0, target_loss_ratio: 0.6, return_period: 200.0, tail_trials: 4_000 };
+        let risk = LayerExposure {
+            layer: Layer {
+                attachment: 0.0,
+                limit: 100.0,
+            },
+            exposure: 1_000.0,
+            territory: Territory(0),
+            reinstatement: ReinstatementTerms::none(),
+            loss_record: LossRecord::UNRATED,
+        };
+        let experience = AttritionalExperience {
+            own_burning_cost: 30.0,
+            benchmark: 25.0,
+            volume: 50.0,
+        };
+        let params = PricingParams {
+            hurdle_rate: 0.15,
+            credibility_k: 10.0,
+            target_loss_ratio: 0.6,
+            return_period: 200.0,
+            tail_trials: 4_000,
+        };
 
         let mut rng = Rng::seeded(2024);
-        let before = technical_premium(&risk, &book, &model, &experience, &params, &mut rng).technical_premium;
+        let before = technical_premium(&risk, &book, &model, &experience, &params, &mut rng)
+            .technical_premium;
         // Anchor hard toward a very different lead quote.
         let _ = anchored_quote(before, before * 0.3, 0.9);
         let mut rng = Rng::seeded(2024);
-        let after = technical_premium(&risk, &book, &model, &experience, &params, &mut rng).technical_premium;
-        assert_eq!(before, after, "anchoring a price must not move the follower's belief-driven TP");
+        let after = technical_premium(&risk, &book, &model, &experience, &params, &mut rng)
+            .technical_premium;
+        assert_eq!(
+            before, after,
+            "anchoring a price must not move the follower's belief-driven TP"
+        );
     }
 
     #[test]
@@ -7097,27 +7992,63 @@ mod tests {
         // zone trips its cat aggregate, so it declines even though anchoring to the
         // cheap, reputable lead would otherwise be irresistible.
         let model = cat_model();
-        let policy = ExposurePolicy { return_period: 200.0, solvency_fraction: 0.5, line_fraction: 0.9, tail_trials: 4_000 };
+        let policy = ExposurePolicy {
+            return_period: 200.0,
+            solvency_fraction: 0.5,
+            line_fraction: 0.9,
+            tail_trials: 4_000,
+        };
         let syndicate = Syndicate::with_capital(100.0);
         // A book already heavy in Territory(0): one more line trips the aggregate.
-        let loaded = NetBook { lines: (0..60).map(|_| NetLine { territory: Territory(0), net_limit: 1.0 }).collect() };
-        let candidate = NetLine { territory: Territory(0), net_limit: 1.0 };
+        let loaded = NetBook {
+            lines: (0..60)
+                .map(|_| NetLine {
+                    territory: Territory(0),
+                    net_limit: 1.0,
+                })
+                .collect(),
+        };
+        let candidate = NetLine {
+            territory: Territory(0),
+            net_limit: 1.0,
+        };
         let mut rng = Rng::seeded(5);
         let decision = policy.assess(&syndicate, &loaded, &model, candidate, &mut rng);
-        assert!(matches!(decision, UnderwritingDecision::Decline(DeclineReason::CatAggregate)), "setup: follower should be over-exposed");
+        assert!(
+            matches!(
+                decision,
+                UnderwritingDecision::Decline(DeclineReason::CatAggregate)
+            ),
+            "setup: follower should be over-exposed"
+        );
 
         // A cheap, fully-herdable lead quote (w = 1) cannot drag a declined
         // follower onto the panel.
         let response = follower_response(SyndicateId(1), 100.0, 10.0, 1.0, decision);
-        assert_eq!(response, FollowerResponse::Decline(DeclineReason::CatAggregate));
+        assert_eq!(
+            response,
+            FollowerResponse::Decline(DeclineReason::CatAggregate)
+        );
 
         // With headroom the same follower accepts and quotes — anchored toward the
         // lead by w (here pulled fully onto the lead's 10.0).
         let mut rng = Rng::seeded(5);
-        let ok = policy.assess(&syndicate, &NetBook { lines: vec![] }, &model, candidate, &mut rng);
+        let ok = policy.assess(
+            &syndicate,
+            &NetBook { lines: vec![] },
+            &model,
+            candidate,
+            &mut rng,
+        );
         assert_eq!(ok, UnderwritingDecision::Accept);
         let response = follower_response(SyndicateId(1), 100.0, 10.0, 1.0, ok);
-        assert_eq!(response, FollowerResponse::Quote(Quote { syndicate: SyndicateId(1), price: 10.0 }));
+        assert_eq!(
+            response,
+            FollowerResponse::Quote(Quote {
+                syndicate: SyndicateId(1),
+                price: 10.0
+            })
+        );
     }
 
     #[test]
@@ -7127,23 +8058,47 @@ mod tests {
         // WTP — and clearing is a demand-side decision separate from routing, so
         // the relationship-designated lead need not win: a cheaper follower takes
         // the placement.
-        let insured = Insured { risk_aversion: 1.4, expected_loss: 100.0 };
+        let insured = Insured {
+            risk_aversion: 1.4,
+            expected_loss: 100.0,
+        };
         assert!((insured.willingness_to_pay() - 140.0).abs() < 1e-9);
 
         // Lead (by relationship) quotes 150 — above WTP; two followers quote 120
         // and 135. The cheapest acceptable (≤ 140) is the 120 follower.
         let quotes = [
-            Quote { syndicate: SyndicateId(0), price: 150.0 }, // the relationship lead
-            Quote { syndicate: SyndicateId(1), price: 135.0 },
-            Quote { syndicate: SyndicateId(2), price: 120.0 },
+            Quote {
+                syndicate: SyndicateId(0),
+                price: 150.0,
+            }, // the relationship lead
+            Quote {
+                syndicate: SyndicateId(1),
+                price: 135.0,
+            },
+            Quote {
+                syndicate: SyndicateId(2),
+                price: 120.0,
+            },
         ];
         let cleared = clear_cheapest(&quotes, insured.willingness_to_pay());
-        assert_eq!(cleared, Some(Quote { syndicate: SyndicateId(2), price: 120.0 }));
+        assert_eq!(
+            cleared,
+            Some(Quote {
+                syndicate: SyndicateId(2),
+                price: 120.0
+            })
+        );
 
         // When every quote exceeds WTP the insured declines (no acceptable cover).
         let dear = [
-            Quote { syndicate: SyndicateId(0), price: 200.0 },
-            Quote { syndicate: SyndicateId(1), price: 160.0 },
+            Quote {
+                syndicate: SyndicateId(0),
+                price: 200.0,
+            },
+            Quote {
+                syndicate: SyndicateId(1),
+                price: 160.0,
+            },
         ];
         assert_eq!(clear_cheapest(&dear, insured.willingness_to_pay()), None);
     }
@@ -7157,15 +8112,43 @@ mod tests {
         // even the single most affordable band exceeds WTP it declines entirely.
         let offers = [
             // working/primary: heavily loaded (price/expected = 2.5)
-            TowerLayerOffer { layer: Layer { attachment: 0.0, limit: 100.0 }, expected_loss: 60.0, price: 150.0 },
-            TowerLayerOffer { layer: Layer { attachment: 100.0, limit: 100.0 }, expected_loss: 20.0, price: 30.0 },
-            TowerLayerOffer { layer: Layer { attachment: 200.0, limit: 100.0 }, expected_loss: 5.0, price: 7.0 },
+            TowerLayerOffer {
+                layer: Layer {
+                    attachment: 0.0,
+                    limit: 100.0,
+                },
+                expected_loss: 60.0,
+                price: 150.0,
+            },
+            TowerLayerOffer {
+                layer: Layer {
+                    attachment: 100.0,
+                    limit: 100.0,
+                },
+                expected_loss: 20.0,
+                price: 30.0,
+            },
+            TowerLayerOffer {
+                layer: Layer {
+                    attachment: 200.0,
+                    limit: 100.0,
+                },
+                expected_loss: 5.0,
+                price: 7.0,
+            },
         ];
 
         // Generous budget: buy the whole tower.
         match restructure_tower(&offers, 200.0) {
-            TowerPurchase::Bound { layers, total_price } => {
-                assert_eq!(layers.len(), 3, "full tower should bind within a generous WTP");
+            TowerPurchase::Bound {
+                layers,
+                total_price,
+            } => {
+                assert_eq!(
+                    layers.len(),
+                    3,
+                    "full tower should bind within a generous WTP"
+                );
                 assert!((total_price - 187.0).abs() < 1e-9);
             }
             other => panic!("expected the full tower to bind, got {other:?}"),
@@ -7174,10 +8157,19 @@ mod tests {
         // Priced out at WTP 50: the primary band (worst loading) is dropped —
         // retention rises to 100 — and the upper bands bind within budget.
         match restructure_tower(&offers, 50.0) {
-            TowerPurchase::Bound { layers, total_price } => {
+            TowerPurchase::Bound {
+                layers,
+                total_price,
+            } => {
                 assert_eq!(layers.len(), 2, "should restructure to a smaller tower");
-                assert!(layers.iter().all(|l| l.attachment >= 100.0), "primary band should be dropped, raising retention");
-                assert!(total_price <= 50.0, "restructured price {total_price} must fit WTP");
+                assert!(
+                    layers.iter().all(|l| l.attachment >= 100.0),
+                    "primary band should be dropped, raising retention"
+                );
+                assert!(
+                    total_price <= 50.0,
+                    "restructured price {total_price} must fit WTP"
+                );
             }
             other => panic!("expected a restructured tower, got {other:?}"),
         }
@@ -7205,14 +8197,20 @@ mod tests {
             chronic.observe_year(3.0, 1.0);
         }
         assert_eq!(chronic.years(), 40.0);
-        assert!(chronic.modifier(k) > 1.0, "a chronic record should be surcharged");
+        assert!(
+            chronic.modifier(k) > 1.0,
+            "a chronic record should be surcharged"
+        );
 
         // A long clean record: a fifth of the expectation.
         let mut clean = LossRecord::UNRATED;
         for _ in 0..40 {
             clean.observe_year(0.2, 1.0);
         }
-        assert!(clean.modifier(k) < 1.0, "a long clean record should earn a credit");
+        assert!(
+            clean.modifier(k) < 1.0,
+            "a long clean record should earn a credit"
+        );
         assert!(clean.modifier(k) < chronic.modifier(k));
 
         // The record is a property of the RISK, not of the quoting syndicate: the
@@ -7236,9 +8234,18 @@ mod tests {
         // insured with no own history is unrated (modifier = 1).
         let k = 10.0;
         let n = 20.0; // Z = 20/30 ≈ 0.667
-        assert!(experience_modifier(40.0, 100.0, n, k) < 1.0, "a clean history should earn a credit");
-        assert!(experience_modifier(250.0, 100.0, n, k) > 1.0, "a chronic history should be surcharged");
-        assert!((experience_modifier(123.0, 100.0, 0.0, k) - 1.0).abs() < 1e-12, "no own history → unrated");
+        assert!(
+            experience_modifier(40.0, 100.0, n, k) < 1.0,
+            "a clean history should earn a credit"
+        );
+        assert!(
+            experience_modifier(250.0, 100.0, n, k) > 1.0,
+            "a chronic history should be surcharged"
+        );
+        assert!(
+            (experience_modifier(123.0, 100.0, 0.0, k) - 1.0).abs() < 1e-12,
+            "no own history → unrated"
+        );
 
         // Self-selection emerges where per-risk rating meets the WTP exit. The same
         // syndicate prices a base loss cost of 60 (loaded ÷ 0.6 TLR = 100) for
@@ -7247,24 +8254,29 @@ mod tests {
         // declines out of the pool, while clean and neutral risks bind — no cull.
         let base_loss_cost = 60.0;
         let tlr = 0.6;
-        let histories = [
-            ("clean", 30.0),
-            ("neutral", 100.0),
-            ("chronic", 300.0),
-        ];
+        let histories = [("clean", 30.0), ("neutral", 100.0), ("chronic", 300.0)];
         let mut bound = Vec::new();
         for (label, own_losses) in histories {
-            let insured = Insured { risk_aversion: 1.3, expected_loss: 100.0 }; // WTP = 130
+            let insured = Insured {
+                risk_aversion: 1.3,
+                expected_loss: 100.0,
+            }; // WTP = 130
             let modifier = experience_modifier(own_losses, 100.0, n, k);
             let price = actuarial_technical_price(base_loss_cost, tlr) * modifier;
-            let quote = Quote { syndicate: SyndicateId(0), price };
+            let quote = Quote {
+                syndicate: SyndicateId(0),
+                price,
+            };
             if clear_cheapest(&[quote], insured.willingness_to_pay()).is_some() {
                 bound.push(label);
             }
         }
         assert!(bound.contains(&"clean"), "the clean risk should clear");
         assert!(bound.contains(&"neutral"), "the neutral risk should clear");
-        assert!(!bound.contains(&"chronic"), "the chronic loss-generator should be priced out of the pool");
+        assert!(
+            !bound.contains(&"chronic"),
+            "the chronic loss-generator should be priced out of the pool"
+        );
     }
 
     #[test]
@@ -7275,12 +8287,22 @@ mod tests {
         // where renewal stickiness (#5) emerges — it is not a hardcoded stickiness
         // factor.
         let mut broker = Broker::new(vec![0.5], 0.9);
-        broker.update_relationship(SyndicateId(0), RelationshipOutcome { quoted: true, won: true, solvent: true });
+        broker.update_relationship(
+            SyndicateId(0),
+            RelationshipOutcome {
+                quoted: true,
+                won: true,
+                solvent: true,
+            },
+        );
         let after_one_win = broker.relationship(SyndicateId(0));
         // Winning pushes the score up, but only a little — slow, not a jump to the
         // signal.
         assert!(after_one_win > 0.5, "a winning year should raise the score");
-        assert!(after_one_win < 0.56, "the update is slow under high inertia, not a jump: {after_one_win}");
+        assert!(
+            after_one_win < 0.56,
+            "the update is slow under high inertia, not a jump: {after_one_win}"
+        );
 
         // Stickiness across renewals: a well-established incumbent keeps being the
         // strongest relationship (and so the lead) for years even as a brand-new
@@ -7297,23 +8319,60 @@ mod tests {
                 break;
             }
             // The challenger wins; the incumbent quotes competitively but loses.
-            broker.update_relationship(challenger, RelationshipOutcome { quoted: true, won: true, solvent: true });
-            broker.update_relationship(incumbent, RelationshipOutcome { quoted: true, won: false, solvent: true });
+            broker.update_relationship(
+                challenger,
+                RelationshipOutcome {
+                    quoted: true,
+                    won: true,
+                    solvent: true,
+                },
+            );
+            broker.update_relationship(
+                incumbent,
+                RelationshipOutcome {
+                    quoted: true,
+                    won: false,
+                    solvent: true,
+                },
+            );
         }
-        assert!(incumbent_led_for >= 5, "incumbent lost the lead after only {incumbent_led_for} renewals — not sticky enough");
+        assert!(
+            incumbent_led_for >= 5,
+            "incumbent lost the lead after only {incumbent_led_for} renewals — not sticky enough"
+        );
         // But stickiness is a lag, not a lock: the persistently winning challenger
         // does eventually overtake — share adjusts slowly, it does adjust.
-        assert!(incumbent_led_for < 30, "challenger never overtook — that would be a hardcoded lock, not a lag");
+        assert!(
+            incumbent_led_for < 30,
+            "challenger never overtook — that would be a hardcoded lock, not a lag"
+        );
 
         // Insolvency is the strongest erosion signal — it drives the score toward
         // zero faster than a mere decline.
         let mut broker = Broker::new(vec![0.9], 0.9);
-        broker.update_relationship(SyndicateId(0), RelationshipOutcome { quoted: false, won: false, solvent: false });
+        broker.update_relationship(
+            SyndicateId(0),
+            RelationshipOutcome {
+                quoted: false,
+                won: false,
+                solvent: false,
+            },
+        );
         let after_insolvency = broker.relationship(SyndicateId(0));
         broker = Broker::new(vec![0.9], 0.9);
-        broker.update_relationship(SyndicateId(0), RelationshipOutcome { quoted: true, won: false, solvent: true });
+        broker.update_relationship(
+            SyndicateId(0),
+            RelationshipOutcome {
+                quoted: true,
+                won: false,
+                solvent: true,
+            },
+        );
         let after_decline = broker.relationship(SyndicateId(0));
-        assert!(after_insolvency < after_decline, "insolvency should erode trust faster than a decline");
+        assert!(
+            after_insolvency < after_decline,
+            "insolvency should erode trust faster than a decline"
+        );
     }
 
     #[test]
@@ -7330,11 +8389,17 @@ mod tests {
 
         // Low own-confidence + reputable lead → high w → clustering.
         let w_herd = follower_weight(0.1, 0.9, susceptibility);
-        let clustered: Vec<f64> = own_prices.iter().map(|&p| anchored_quote(p, lead_quote, w_herd)).collect();
+        let clustered: Vec<f64> = own_prices
+            .iter()
+            .map(|&p| anchored_quote(p, lead_quote, w_herd))
+            .collect();
 
         // High own-confidence → w ≈ 0 → quotes stay near own beliefs (dispersed).
         let w_indep = follower_weight(0.95, 0.9, susceptibility);
-        let dispersed: Vec<f64> = own_prices.iter().map(|&p| anchored_quote(p, lead_quote, w_indep)).collect();
+        let dispersed: Vec<f64> = own_prices
+            .iter()
+            .map(|&p| anchored_quote(p, lead_quote, w_indep))
+            .collect();
 
         let spread_clustered = coefficient_of_variation(&clustered);
         let spread_dispersed = coefficient_of_variation(&dispersed);
@@ -7346,7 +8411,10 @@ mod tests {
         );
         // And the clustered quotes sit tightly around the reputable lead.
         for q in &clustered {
-            assert!((q - lead_quote).abs() < 0.25 * lead_quote, "quote {q} did not cluster near the lead {lead_quote}");
+            assert!(
+                (q - lead_quote).abs() < 0.25 * lead_quote,
+                "quote {q} did not cluster near the lead {lead_quote}"
+            );
         }
         // A facsimile of #14-orthogonality: clustering is on PRICE; the dispersion
         // of underlying beliefs (own_prices) is untouched by the blend.
@@ -7358,8 +8426,14 @@ mod tests {
         // Even a GUL beyond the top of the tower is capped at the tower's limit,
         // which is below the GUL — the aggregate can never exceed the GUL.
         let tower = Tower::new(vec![
-            Layer { attachment: 0.0, limit: 100.0 },
-            Layer { attachment: 100.0, limit: 300.0 },
+            Layer {
+                attachment: 0.0,
+                limit: 100.0,
+            },
+            Layer {
+                attachment: 100.0,
+                limit: 300.0,
+            },
         ]);
         for &gul in &[0.0, 50.0, 250.0, 400.0, 1_000.0] {
             assert!(tower.aggregate_insured_loss(gul) <= gul);
@@ -7374,19 +8448,30 @@ mod tests {
         // original limit is "free": a single event drawing within it settles its
         // claim across the panel and triggers no reinstatement premium, so the
         // panel's capital is debited the claim and credited nothing.
-        let layer = Layer { attachment: 100.0, limit: 200.0 };
+        let layer = Layer {
+            attachment: 100.0,
+            limit: 200.0,
+        };
         let panel = Panel::subscribe(&[SyndicateId(0), SyndicateId(1)], 1.0);
-        let terms = ReinstatementTerms { count: 1, factor: 1.0 };
+        let terms = ReinstatementTerms {
+            count: 1,
+            factor: 1.0,
+        };
         let mut placed = ReinstatementLayer::new(layer, panel, terms, 50.0, 0.0, 1.0);
 
-        let mut syndicates =
-            vec![Syndicate::with_capital(10_000.0), Syndicate::with_capital(10_000.0)];
+        let mut syndicates = vec![
+            Syndicate::with_capital(10_000.0),
+            Syndicate::with_capital(10_000.0),
+        ];
         // GUL 250 → layer loss = clamp(250 − 100, 0, 200) = 150, within the limit.
         let outcome = placed.absorb_event(250.0, 0.5, &mut syndicates);
 
         let settled: f64 = outcome.claim.iter().map(|s| s.settled).sum();
         assert!((settled - 150.0).abs() < 1e-9);
-        assert_eq!(outcome.reinstatement_premium, 0.0, "the free original limit triggers no reinstatement");
+        assert_eq!(
+            outcome.reinstatement_premium, 0.0,
+            "the free original limit triggers no reinstatement"
+        );
         assert_eq!(outcome.uncovered, 0.0);
         // Each member pays its 0.5 share of the 150 claim; nothing credited back.
         assert!((syndicates[0].capital() - 9_925.0).abs() < 1e-9);
@@ -7400,14 +8485,22 @@ mod tests {
         // the fraction of limit reinstated (factor × premium × reinstated/limit).
         // That income credits the panel's capital by share, in the same year as the
         // loss — the mirror of the settlement cascade.
-        let layer = Layer { attachment: 0.0, limit: 100.0 };
+        let layer = Layer {
+            attachment: 0.0,
+            limit: 100.0,
+        };
         let panel = Panel::subscribe(&[SyndicateId(0), SyndicateId(1)], 1.0);
-        let terms = ReinstatementTerms { count: 1, factor: 1.0 };
+        let terms = ReinstatementTerms {
+            count: 1,
+            factor: 1.0,
+        };
         let premium = 40.0;
         let mut placed = ReinstatementLayer::new(layer, panel, terms, premium, 0.0, 1.0);
 
-        let mut syndicates =
-            vec![Syndicate::with_capital(10_000.0), Syndicate::with_capital(10_000.0)];
+        let mut syndicates = vec![
+            Syndicate::with_capital(10_000.0),
+            Syndicate::with_capital(10_000.0),
+        ];
 
         // Event 1 (early) erodes the full original limit: claim 100, no reinstatement.
         let first = placed.absorb_event(100.0, 0.2, &mut syndicates);
@@ -7417,8 +8510,14 @@ mod tests {
         // limit, so it consumes one full reinstatement: premium = 1.0 × 40 × 1.0.
         let second = placed.absorb_event(100.0, 0.6, &mut syndicates);
         let claim: f64 = second.claim.iter().map(|s| s.settled).sum();
-        assert!((claim - 100.0).abs() < 1e-9, "the reinstated limit pays the second claim in full");
-        assert!((second.reinstatement_premium - 40.0).abs() < 1e-9, "a full reinstatement at 100% of premium");
+        assert!(
+            (claim - 100.0).abs() < 1e-9,
+            "the reinstated limit pays the second claim in full"
+        );
+        assert!(
+            (second.reinstatement_premium - 40.0).abs() < 1e-9,
+            "a full reinstatement at 100% of premium"
+        );
         assert_eq!(second.uncovered, 0.0);
 
         // The reinstatement income is credited pro-rata by share (0.5 each = 20).
@@ -7438,9 +8537,15 @@ mod tests {
         // (1 + 1) × limit = two full limits. A third full-limit event finds the
         // aggregate exhausted — no further reinstatement, no claim paid, and the
         // whole loss is uncovered. The layer stays eroded for the rest of the term.
-        let layer = Layer { attachment: 0.0, limit: 100.0 };
+        let layer = Layer {
+            attachment: 0.0,
+            limit: 100.0,
+        };
         let panel = Panel::subscribe(&[SyndicateId(0)], 1.0);
-        let terms = ReinstatementTerms { count: 1, factor: 1.0 };
+        let terms = ReinstatementTerms {
+            count: 1,
+            factor: 1.0,
+        };
         let mut placed = ReinstatementLayer::new(layer, panel, terms, 30.0, 0.0, 1.0);
         assert!((placed.aggregate_limit() - 200.0).abs() < 1e-9);
 
@@ -7454,8 +8559,14 @@ mod tests {
         let third = placed.absorb_event(100.0, 0.8, &mut syndicates);
         let claim: f64 = third.claim.iter().map(|s| s.settled).sum();
         assert_eq!(claim, 0.0, "an exhausted layer pays no further claim");
-        assert_eq!(third.reinstatement_premium, 0.0, "no reinstatement remains to charge");
-        assert!((third.uncovered - 100.0).abs() < 1e-9, "the whole loss is uncovered");
+        assert_eq!(
+            third.reinstatement_premium, 0.0,
+            "no reinstatement remains to charge"
+        );
+        assert!(
+            (third.uncovered - 100.0).abs() < 1e-9,
+            "the whole loss is uncovered"
+        );
     }
 
     #[test]
@@ -7466,19 +8577,37 @@ mod tests {
         // exposure); the first in-force event uses the original limit, a later one
         // triggers a reinstatement, and events outside the cover window generate
         // nothing.
-        let layer = Layer { attachment: 0.0, limit: 100.0 };
+        let layer = Layer {
+            attachment: 0.0,
+            limit: 100.0,
+        };
         let panel = Panel::subscribe(&[SyndicateId(0)], 1.0);
-        let terms = ReinstatementTerms { count: 1, factor: 1.0 };
+        let terms = ReinstatementTerms {
+            count: 1,
+            factor: 1.0,
+        };
         let mut placed = ReinstatementLayer::new(layer, panel, terms, 20.0, 0.25, 0.75);
         let exposure = 100.0;
 
         // Chronological events (as annual_events returns them). The 0.1 event is
         // before inception and the 0.9 event after expiry — both skipped.
         let events = [
-            CatastropheEvent { time: 0.1, damage_fraction: 1.0 }, // pre-inception
-            CatastropheEvent { time: 0.3, damage_fraction: 1.0 }, // in force: original limit
-            CatastropheEvent { time: 0.6, damage_fraction: 1.0 }, // in force: reinstatement
-            CatastropheEvent { time: 0.9, damage_fraction: 1.0 }, // post-expiry
+            CatastropheEvent {
+                time: 0.1,
+                damage_fraction: 1.0,
+            }, // pre-inception
+            CatastropheEvent {
+                time: 0.3,
+                damage_fraction: 1.0,
+            }, // in force: original limit
+            CatastropheEvent {
+                time: 0.6,
+                damage_fraction: 1.0,
+            }, // in force: reinstatement
+            CatastropheEvent {
+                time: 0.9,
+                damage_fraction: 1.0,
+            }, // post-expiry
         ];
 
         let mut syndicates = vec![Syndicate::with_capital(10_000.0)];
@@ -7512,32 +8641,69 @@ mod tests {
         let model = cat_model();
         let book = NetBook { lines: vec![] };
         let exposure = 1_000.0;
-        let layer = Layer { attachment: 0.0, limit: 100.0 };
-        let experience = AttritionalExperience { own_burning_cost: 30.0, benchmark: 25.0, volume: 50.0 };
-        let params = PricingParams { hurdle_rate: 0.15, credibility_k: 10.0, target_loss_ratio: 0.6, return_period: 200.0, tail_trials: 8_000 };
+        let layer = Layer {
+            attachment: 0.0,
+            limit: 100.0,
+        };
+        let experience = AttritionalExperience {
+            own_burning_cost: 30.0,
+            benchmark: 25.0,
+            volume: 50.0,
+        };
+        let params = PricingParams {
+            hurdle_rate: 0.15,
+            credibility_k: 10.0,
+            target_loss_ratio: 0.6,
+            return_period: 200.0,
+            tail_trials: 8_000,
+        };
 
-        let bare = LayerExposure { layer, exposure, territory: Territory(0), reinstatement: ReinstatementTerms::none(), loss_record: LossRecord::UNRATED };
+        let bare = LayerExposure {
+            layer,
+            exposure,
+            territory: Territory(0),
+            reinstatement: ReinstatementTerms::none(),
+            loss_record: LossRecord::UNRATED,
+        };
         let with_reinstatement = LayerExposure {
             layer,
             exposure,
             territory: Territory(0),
-            reinstatement: ReinstatementTerms { count: 1, factor: 1.0 },
+            reinstatement: ReinstatementTerms {
+                count: 1,
+                factor: 1.0,
+            },
             loss_record: LossRecord::UNRATED,
         };
 
         let mut rng = Rng::seeded(2024);
         let tp_bare = technical_premium(&bare, &book, &model, &experience, &params, &mut rng);
         let mut rng = Rng::seeded(2024);
-        let tp_reinst = technical_premium(&with_reinstatement, &book, &model, &experience, &params, &mut rng);
+        let tp_reinst = technical_premium(
+            &with_reinstatement,
+            &book,
+            &model,
+            &experience,
+            &params,
+            &mut rng,
+        );
 
         // The bare layer carries no reinstatement credit and prices exactly as the
         // pre-reinstatement TP (ATP + cost of capital).
         assert_eq!(tp_bare.expected_reinstatement_credit, 0.0);
-        assert!((tp_bare.technical_premium - (tp_bare.actuarial_technical_price + tp_bare.cost_of_capital)).abs() < 1e-9);
+        assert!(
+            (tp_bare.technical_premium
+                - (tp_bare.actuarial_technical_price + tp_bare.cost_of_capital))
+                .abs()
+                < 1e-9
+        );
 
         // The reinstatement-bearing layer earns a positive expected credit, so it
         // quotes strictly below the bare layer — the terms are reflected in price.
-        assert!(tp_reinst.expected_reinstatement_credit > 0.0, "a cat-exposed layer with reinstatements should expect reinstatement income");
+        assert!(
+            tp_reinst.expected_reinstatement_credit > 0.0,
+            "a cat-exposed layer with reinstatements should expect reinstatement income"
+        );
         assert!(
             tp_reinst.technical_premium < tp_bare.technical_premium,
             "reinstatement income should credit the quote: {} !< {}",
@@ -7559,11 +8725,21 @@ mod tests {
             layer,
             exposure,
             territory: Territory(0),
-            reinstatement: ReinstatementTerms { count: 1, factor: 2.0 },
+            reinstatement: ReinstatementTerms {
+                count: 1,
+                factor: 2.0,
+            },
             loss_record: LossRecord::UNRATED,
         };
         let mut rng = Rng::seeded(2024);
-        let tp_dearer = technical_premium(&dearer_reinstatement, &book, &model, &experience, &params, &mut rng);
+        let tp_dearer = technical_premium(
+            &dearer_reinstatement,
+            &book,
+            &model,
+            &experience,
+            &params,
+            &mut rng,
+        );
         assert!(tp_dearer.expected_reinstatement_credit > tp_reinst.expected_reinstatement_credit);
     }
 
@@ -7579,8 +8755,14 @@ mod tests {
         // single-event year. Spread one-per-year, those same events would each enjoy
         // a fresh free limit and never harden the cover; clustering within the year
         // is what bites.
-        let layer = Layer { attachment: 0.0, limit: 100.0 };
-        let terms = ReinstatementTerms { count: 1, factor: 1.0 };
+        let layer = Layer {
+            attachment: 0.0,
+            limit: 100.0,
+        };
+        let terms = ReinstatementTerms {
+            count: 1,
+            factor: 1.0,
+        };
         let premium = 40.0;
         let exposure = 100.0; // a damage fraction of 1.0 erodes the full limit
         let panel = Panel::subscribe(&[SyndicateId(0)], 1.0);
@@ -7599,15 +8781,33 @@ mod tests {
                 .sum()
         };
 
-        let one_event = [CatastropheEvent { time: 0.3, damage_fraction: 1.0 }];
+        let one_event = [CatastropheEvent {
+            time: 0.3,
+            damage_fraction: 1.0,
+        }];
         let two_events = [
-            CatastropheEvent { time: 0.3, damage_fraction: 1.0 },
-            CatastropheEvent { time: 0.6, damage_fraction: 1.0 },
+            CatastropheEvent {
+                time: 0.3,
+                damage_fraction: 1.0,
+            },
+            CatastropheEvent {
+                time: 0.6,
+                damage_fraction: 1.0,
+            },
         ];
         let three_events = [
-            CatastropheEvent { time: 0.2, damage_fraction: 1.0 },
-            CatastropheEvent { time: 0.5, damage_fraction: 1.0 },
-            CatastropheEvent { time: 0.8, damage_fraction: 1.0 },
+            CatastropheEvent {
+                time: 0.2,
+                damage_fraction: 1.0,
+            },
+            CatastropheEvent {
+                time: 0.5,
+                damage_fraction: 1.0,
+            },
+            CatastropheEvent {
+                time: 0.8,
+                damage_fraction: 1.0,
+            },
         ];
 
         let single_cost = insured_cost(&one_event);
@@ -7616,7 +8816,10 @@ mod tests {
 
         // A single-event year imposes no reinstatement cost — the free original
         // limit absorbs it.
-        assert_eq!(single_cost, 0.0, "one event sits within the free original limit");
+        assert_eq!(
+            single_cost, 0.0,
+            "one event sits within the free original limit"
+        );
         // The clustered second event triggers a full reinstatement premium (100% of
         // the original premium), a material cost a single-event year never pays.
         assert!((clustered_cost - premium).abs() < 1e-9);
@@ -7633,11 +8836,18 @@ mod tests {
         // far beyond three times a single-event year.
         assert!((triple_cost - (premium + layer.limit)).abs() < 1e-9);
         assert!(triple_cost > 3.0 * single_cost + layer.limit);
-        assert!(triple_cost > 2.0 * clustered_cost, "the third event escalates the cost again");
+        assert!(
+            triple_cost > 2.0 * clustered_cost,
+            "the third event escalates the cost again"
+        );
     }
 
     fn neutral_avt_params() -> AvtParams {
-        AvtParams { headroom_responsiveness: 0.25, feedback_responsiveness: 0.25, share_appetite: 0.5 }
+        AvtParams {
+            headroom_responsiveness: 0.25,
+            feedback_responsiveness: 0.25,
+            share_appetite: 0.5,
+        }
     }
 
     #[test]
@@ -7652,9 +8862,15 @@ mod tests {
         // It moved toward 1 from 1.5 ...
         assert!(next < 1.5, "AvT relaxes down toward the floor, got {next}");
         // ... but did not snap to it: the multiplier is slow-moving.
-        assert!(next > 1.0, "AvT does not jump to the target in one year, got {next}");
+        assert!(
+            next > 1.0,
+            "AvT does not jump to the target in one year, got {next}"
+        );
         // The relaxation is exactly the responsiveness fraction of the gap to target.
-        assert!((next - 1.375).abs() < 1e-9, "expected 1.5 + 0.25*(1.0-1.5) = 1.375, got {next}");
+        assert!(
+            (next - 1.375).abs() < 1e-9,
+            "expected 1.5 + 0.25*(1.0-1.5) = 1.375, got {next}"
+        );
     }
 
     #[test]
@@ -7666,16 +8882,25 @@ mod tests {
 
         // Winning MORE than appetite lifts AvT to give margin back ...
         let winning = updated_avt(on_floor, NORMAL_HEADROOM, 0.9, &params);
-        assert!(winning > on_floor, "over-winning lifts the ask, got {winning}");
+        assert!(
+            winning > on_floor,
+            "over-winning lifts the ask, got {winning}"
+        );
         assert!((winning - (1.0 + 0.25 * (0.9 - 0.5))).abs() < 1e-9);
 
         // ... winning LESS than appetite cuts it to compete ...
         let losing = updated_avt(on_floor, NORMAL_HEADROOM, 0.1, &params);
-        assert!(losing < on_floor, "under-winning cuts the ask, got {losing}");
+        assert!(
+            losing < on_floor,
+            "under-winning cuts the ask, got {losing}"
+        );
 
         // ... and sitting exactly on appetite leaves the floor untouched.
         let neutral = updated_avt(on_floor, NORMAL_HEADROOM, params.share_appetite, &params);
-        assert!((neutral - on_floor).abs() < 1e-9, "on-appetite is a rest point, got {neutral}");
+        assert!(
+            (neutral - on_floor).abs() < 1e-9,
+            "on-appetite is a rest point, got {neutral}"
+        );
     }
 
     #[test]
@@ -7683,9 +8908,15 @@ mod tests {
         // Normal capacity utilisation targets exactly the TP floor.
         assert!((headroom_target(NORMAL_HEADROOM) - 1.0).abs() < 1e-9);
         // Abundant headroom (idle capital) targets BELOW 1 — undercut to win business.
-        assert!(headroom_target(0.9) < 1.0, "abundant headroom softens the ask");
+        assert!(
+            headroom_target(0.9) < 1.0,
+            "abundant headroom softens the ask"
+        );
         // Scarce headroom (a full book) targets ABOVE 1 — hold out for rate.
-        assert!(headroom_target(0.1) > 1.0, "scarce headroom hardens the ask");
+        assert!(
+            headroom_target(0.1) > 1.0,
+            "scarce headroom hardens the ask"
+        );
         // Monotone decreasing: the tighter the capacity, the higher the target.
         assert!(headroom_target(0.1) > headroom_target(0.5));
         assert!(headroom_target(0.5) > headroom_target(0.9));
@@ -7701,12 +8932,16 @@ mod tests {
         let headroom = 0.2; // scarce → headroom target above 1
         let win_rate = 0.8; // above appetite → feedback positive
 
-        let headroom_channel = params.headroom_responsiveness * (headroom_target(headroom) - current);
+        let headroom_channel =
+            params.headroom_responsiveness * (headroom_target(headroom) - current);
         let feedback_channel = params.feedback_responsiveness * (win_rate - params.share_appetite);
         let expected = current + headroom_channel + feedback_channel;
 
         let next = updated_avt(current, headroom, win_rate, &params);
-        assert!((next - expected).abs() < 1e-9, "channels must sum, got {next} vs {expected}");
+        assert!(
+            (next - expected).abs() < 1e-9,
+            "channels must sum, got {next} vs {expected}"
+        );
     }
 
     #[test]
@@ -7714,7 +8949,11 @@ mod tests {
         // A syndicate already on the floor, drowning in idle capacity and losing every
         // placement, would be driven below zero by an unclamped update — a negative
         // price is nonsense, so the multiplier floors at zero.
-        let aggressive = AvtParams { headroom_responsiveness: 2.0, feedback_responsiveness: 2.0, share_appetite: 0.9 };
+        let aggressive = AvtParams {
+            headroom_responsiveness: 2.0,
+            feedback_responsiveness: 2.0,
+            share_appetite: 0.9,
+        };
         let next = updated_avt(0.05, 1.0, 0.0, &aggressive);
         assert!(next >= 0.0, "AvT never goes negative, got {next}");
     }
@@ -7724,14 +8963,26 @@ mod tests {
         // Headroom is the free cat-aggregate budget as a fraction of the whole
         // budget. An idle syndicate with no book has consumed none of it, so its
         // headroom is 1 — maximally abundant capital, the soft end of the cycle.
-        let model = CatModel { annual_frequency: 0.6, min_damage_fraction: 0.02, tail_alpha: 1.4 };
-        let policy = ExposurePolicy { return_period: 200.0, solvency_fraction: 0.5, line_fraction: 0.5, tail_trials: 4_000 };
+        let model = CatModel {
+            annual_frequency: 0.6,
+            min_damage_fraction: 0.02,
+            tail_alpha: 1.4,
+        };
+        let policy = ExposurePolicy {
+            return_period: 200.0,
+            solvency_fraction: 0.5,
+            line_fraction: 0.5,
+            tail_trials: 4_000,
+        };
         let syndicate = Syndicate::with_capital(100.0); // cat budget = 0.5 × 100 = 50
         let book = NetBook { lines: vec![] };
         let mut rng = Rng::seeded(7);
 
         let headroom = policy.capacity_headroom(&syndicate, &book, &model, &mut rng);
-        assert!((headroom - 1.0).abs() < 1e-9, "an empty book is all free budget, got {headroom}");
+        assert!(
+            (headroom - 1.0).abs() < 1e-9,
+            "an empty book is all free budget, got {headroom}"
+        );
     }
 
     #[test]
@@ -7739,9 +8990,23 @@ mod tests {
         // The budget scales with current capital, so holding the book fixed and
         // depleting capital eats the free headroom — the structural channel by which
         // a catastrophe hardens an exposed syndicate. Insolvency leaves none at all.
-        let model = CatModel { annual_frequency: 0.6, min_damage_fraction: 0.02, tail_alpha: 1.4 };
-        let policy = ExposurePolicy { return_period: 200.0, solvency_fraction: 0.5, line_fraction: 0.5, tail_trials: 4_000 };
-        let book = NetBook { lines: vec![NetLine { territory: Territory(0), net_limit: 40.0 }] };
+        let model = CatModel {
+            annual_frequency: 0.6,
+            min_damage_fraction: 0.02,
+            tail_alpha: 1.4,
+        };
+        let policy = ExposurePolicy {
+            return_period: 200.0,
+            solvency_fraction: 0.5,
+            line_fraction: 0.5,
+            tail_trials: 4_000,
+        };
+        let book = NetBook {
+            lines: vec![NetLine {
+                territory: Territory(0),
+                net_limit: 40.0,
+            }],
+        };
         let headroom_at = |capital: f64| {
             let mut rng = Rng::seeded(11);
             policy.capacity_headroom(&Syndicate::with_capital(capital), &book, &model, &mut rng)
@@ -7751,9 +9016,18 @@ mod tests {
         let depleted = headroom_at(50.0);
         let insolvent = headroom_at(0.0);
 
-        assert!(healthy > depleted, "a drawdown must shrink headroom: {healthy} !> {depleted}");
-        assert!(depleted > insolvent, "deeper depletion shrinks it further: {depleted} !> {insolvent}");
-        assert_eq!(insolvent, 0.0, "an insolvent syndicate has no capacity headroom");
+        assert!(
+            healthy > depleted,
+            "a drawdown must shrink headroom: {healthy} !> {depleted}"
+        );
+        assert!(
+            depleted > insolvent,
+            "deeper depletion shrinks it further: {depleted} !> {insolvent}"
+        );
+        assert_eq!(
+            insolvent, 0.0,
+            "an insolvent syndicate has no capacity headroom"
+        );
     }
 
     fn offer(id: usize, quote: f64, share: f64) -> SubscriptionOffer {
@@ -7782,7 +9056,11 @@ mod tests {
         let panel = form_panel(lead, &followers);
         let members: Vec<usize> = panel.entries.iter().map(|e| e.syndicate.0).collect();
 
-        assert_eq!(members, vec![0, 1, 2], "only the lead and the at/below-firm followers subscribe");
+        assert_eq!(
+            members,
+            vec![0, 1, 2],
+            "only the lead and the at/below-firm followers subscribe"
+        );
     }
 
     #[test]
@@ -7791,12 +9069,29 @@ mod tests {
         // (strict independent underwriting), monotonically lower as the weight
         // rises, and bounded by the calibration constant at full weight.
         let own = 100.0;
-        assert!((acceptance_threshold(own, 0.0, HERDING_CONCESSION) - own).abs() < 1e-12, "w = 0 is the syndicate's own view");
-        assert!(acceptance_threshold(own, 0.7, HERDING_CONCESSION) < acceptance_threshold(own, 0.2, HERDING_CONCESSION), "a heavier weight concedes further");
+        assert!(
+            (acceptance_threshold(own, 0.0, HERDING_CONCESSION) - own).abs() < 1e-12,
+            "w = 0 is the syndicate's own view"
+        );
+        assert!(
+            acceptance_threshold(own, 0.7, HERDING_CONCESSION)
+                < acceptance_threshold(own, 0.2, HERDING_CONCESSION),
+            "a heavier weight concedes further"
+        );
         let full = acceptance_threshold(own, 1.0, HERDING_CONCESSION);
-        assert!((full - own * (1.0 - HERDING_CONCESSION)).abs() < 1e-12, "the concession is capped by the constant, got {full}");
-        assert!(full > 0.0 && full < own, "even a fully herded follower has a floor under it");
-        assert_eq!(acceptance_threshold(own, 1.0, 5.0), 0.0, "the threshold never goes negative");
+        assert!(
+            (full - own * (1.0 - HERDING_CONCESSION)).abs() < 1e-12,
+            "the concession is capped by the constant, got {full}"
+        );
+        assert!(
+            full > 0.0 && full < own,
+            "even a fully herded follower has a floor under it"
+        );
+        assert_eq!(
+            acceptance_threshold(own, 1.0, 5.0),
+            0.0,
+            "the threshold never goes negative"
+        );
     }
 
     #[test]
@@ -7820,23 +9115,44 @@ mod tests {
         };
 
         let independent = form_panel(lead, &[follower(1, 0.0), follower(2, 0.0)]);
-        assert_eq!(independent.placed_portion(), 0.4, "nobody follows a mispricing lead on its own terms");
+        assert_eq!(
+            independent.placed_portion(),
+            0.4,
+            "nobody follows a mispricing lead on its own terms"
+        );
 
         let herded = form_panel(lead, &[follower(1, 1.0), follower(2, 1.0)]);
-        assert!((herded.placed_portion() - 1.0).abs() < 1e-9, "the herded panel fills the layer at the lead's price");
+        assert!(
+            (herded.placed_portion() - 1.0).abs() < 1e-9,
+            "the herded panel fills the layer at the lead's price"
+        );
 
         // The followers wrote 0.6 of the layer at 80 where their own view said 100:
         // the lead's error is now on their books.
-        let followed_share: f64 = herded.entries.iter().filter(|e| e.syndicate.0 != 0).map(|e| e.share).sum();
-        assert!((followed_share - 0.6).abs() < 1e-9, "the followers carry 0.6 of the layer, got {followed_share}");
+        let followed_share: f64 = herded
+            .entries
+            .iter()
+            .filter(|e| e.syndicate.0 != 0)
+            .map(|e| e.share)
+            .sum();
+        assert!(
+            (followed_share - 0.6).abs() < 1e-9,
+            "the followers carry 0.6 of the layer, got {followed_share}"
+        );
         let booked = followed_share * firm_order;
         let own_view = followed_share * own_price;
-        assert!(booked < own_view, "the followers booked {booked} against their own view of {own_view}");
+        assert!(
+            booked < own_view,
+            "the followers booked {booked} against their own view of {own_view}"
+        );
         assert!(
             followed_share * expected_loss / booked > followed_share * expected_loss / own_view,
             "the herded panel's loss ratio is worse than the followers' own prices implied"
         );
-        assert!(followed_share * expected_loss / booked > 1.0, "and it is a loss-making book by their own reckoning");
+        assert!(
+            followed_share * expected_loss / booked > 1.0,
+            "and it is a loss-making book by their own reckoning"
+        );
     }
 
     #[test]
@@ -7870,14 +9186,22 @@ mod tests {
 
         let alone = form_panel(lead, &[independent]);
         assert_eq!(
-            alone.entries.iter().map(|e| e.syndicate.0).collect::<Vec<_>>(),
+            alone
+                .entries
+                .iter()
+                .map(|e| e.syndicate.0)
+                .collect::<Vec<_>>(),
             vec![0],
             "an independent follower will not write below its own technical view"
         );
 
         let followed = form_panel(lead, &[herded]);
         assert_eq!(
-            followed.entries.iter().map(|e| e.syndicate.0).collect::<Vec<_>>(),
+            followed
+                .entries
+                .iter()
+                .map(|e| e.syndicate.0)
+                .collect::<Vec<_>>(),
             vec![0, 2],
             "a herded follower concedes on price and subscribes to the lead's terms"
         );
@@ -7899,15 +9223,25 @@ mod tests {
 
         let panel = form_panel(lead, &[declined]);
         let members: Vec<usize> = panel.entries.iter().map(|e| e.syndicate.0).collect();
-        assert_eq!(members, vec![0], "the capacity-declined follower stays off the panel");
+        assert_eq!(
+            members,
+            vec![0],
+            "the capacity-declined follower stays off the panel"
+        );
     }
 
     #[test]
     fn a_lead_writes_a_larger_line_than_its_followers_and_never_more_than_the_layer() {
         let follower = 0.10;
         let lead = lead_line(follower);
-        assert!(lead > follower, "the lead takes the larger share: {lead} vs {follower}");
-        assert!((lead - follower * LEAD_LINE_MULTIPLE).abs() < 1e-12, "the lead line is the multiple of the syndicate's own line, got {lead}");
+        assert!(
+            lead > follower,
+            "the lead takes the larger share: {lead} vs {follower}"
+        );
+        assert!(
+            (lead - follower * LEAD_LINE_MULTIPLE).abs() < 1e-12,
+            "the lead line is the multiple of the syndicate's own line, got {lead}"
+        );
         assert_eq!(lead_line(0.8), 1.0, "no line exceeds the whole layer");
     }
 
@@ -7924,11 +9258,22 @@ mod tests {
         ];
 
         let panel = form_panel(lead, &followers);
-        assert!((panel.placed_portion() - 1.0).abs() < 1e-9, "a full layer places exactly 1.0");
+        assert!(
+            (panel.placed_portion() - 1.0).abs() < 1e-9,
+            "a full layer places exactly 1.0"
+        );
         let ids: Vec<usize> = panel.entries.iter().map(|e| e.syndicate.0).collect();
-        assert_eq!(ids, vec![0, 1, 2], "the surplus offer (3) is dropped once the layer fills");
+        assert_eq!(
+            ids,
+            vec![0, 1, 2],
+            "the surplus offer (3) is dropped once the layer fills"
+        );
         let shares: Vec<f64> = panel.entries.iter().map(|e| e.share).collect();
-        assert!((shares[2] - 0.1).abs() < 1e-9, "the completing share is trimmed to 0.1, got {}", shares[2]);
+        assert!(
+            (shares[2] - 0.1).abs() < 1e-9,
+            "the completing share is trimmed to 0.1, got {}",
+            shares[2]
+        );
     }
 
     #[test]
@@ -7943,8 +9288,15 @@ mod tests {
         ];
 
         let panel = form_panel(lead, &followers);
-        assert!((panel.placed_portion() - 0.5).abs() < 1e-9, "only 0.3 + 0.2 places, got {}", panel.placed_portion());
-        assert!(panel.placed_portion() < 1.0, "the layer is left partially placed");
+        assert!(
+            (panel.placed_portion() - 0.5).abs() < 1e-9,
+            "only 0.3 + 0.2 places, got {}",
+            panel.placed_portion()
+        );
+        assert!(
+            panel.placed_portion() < 1.0,
+            "the layer is left partially placed"
+        );
     }
 
     #[test]
@@ -7952,39 +9304,71 @@ mod tests {
         // Year-end distribution releases the genome payout fraction of the year's
         // underwriting profit to capital providers — the only thing that stops
         // capital accumulating without bound and lets the market re-soften.
-        let params = DistributionParams { payout_fraction: 0.6, solvency_floor: 100.0 };
+        let params = DistributionParams {
+            payout_fraction: 0.6,
+            solvency_floor: 100.0,
+        };
         let released = distribution(1_000.0, 200.0, &params);
-        assert!((released - 120.0).abs() < 1e-9, "0.6 × 200 profit = 120, got {released}");
+        assert!(
+            (released - 120.0).abs() < 1e-9,
+            "0.6 × 200 profit = 120, got {released}"
+        );
     }
 
     #[test]
     fn distributions_are_suppressed_in_loss_years() {
         // A loss year releases nothing — there is no profit to distribute, and the
         // capital must absorb the loss, not be paid out.
-        let params = DistributionParams { payout_fraction: 0.6, solvency_floor: 100.0 };
-        assert_eq!(distribution(1_000.0, -50.0, &params), 0.0, "a loss year distributes nothing");
-        assert_eq!(distribution(1_000.0, 0.0, &params), 0.0, "a break-even year distributes nothing");
+        let params = DistributionParams {
+            payout_fraction: 0.6,
+            solvency_floor: 100.0,
+        };
+        assert_eq!(
+            distribution(1_000.0, -50.0, &params),
+            0.0,
+            "a loss year distributes nothing"
+        );
+        assert_eq!(
+            distribution(1_000.0, 0.0, &params),
+            0.0,
+            "a break-even year distributes nothing"
+        );
     }
 
     #[test]
     fn an_impaired_syndicate_below_the_solvency_floor_rebuilds_before_distributing() {
         // Even a profitable year releases nothing while capital sits below the
         // solvency floor: the impaired syndicate rebuilds first.
-        let params = DistributionParams { payout_fraction: 0.6, solvency_floor: 100.0 };
-        assert_eq!(distribution(80.0, 200.0, &params), 0.0, "below the floor, profit is retained to rebuild");
+        let params = DistributionParams {
+            payout_fraction: 0.6,
+            solvency_floor: 100.0,
+        };
+        assert_eq!(
+            distribution(80.0, 200.0, &params),
+            0.0,
+            "below the floor, profit is retained to rebuild"
+        );
     }
 
     #[test]
     fn a_distribution_never_drives_capital_below_the_solvency_floor() {
         // A thin-but-solvent syndicate with a big nominal profit only releases down
         // to the floor — the payout is capped by the capital available above it.
-        let params = DistributionParams { payout_fraction: 0.9, solvency_floor: 100.0 };
+        let params = DistributionParams {
+            payout_fraction: 0.9,
+            solvency_floor: 100.0,
+        };
         // 0.9 × 500 = 450 desired, but only 120 − 100 = 20 sits above the floor.
         let released = distribution(120.0, 500.0, &params);
-        assert!((released - 20.0).abs() < 1e-9, "capped at the headroom above the floor, got {released}");
-        assert!(120.0 - released >= params.solvency_floor, "capital never falls below the floor");
+        assert!(
+            (released - 20.0).abs() < 1e-9,
+            "capped at the headroom above the floor, got {released}"
+        );
+        assert!(
+            120.0 - released >= params.solvency_floor,
+            "capital never falls below the floor"
+        );
     }
-
 
     // --- Capital lifecycle: endogenous entry (#8) ----------------------------
 
@@ -8002,13 +9386,27 @@ mod tests {
             inheritance: None,
         };
 
-        assert_eq!(committed_capital(0.02, &supply), 0.0, "a return below the hurdle attracts no capital");
-        assert_eq!(committed_capital(0.08, &supply), 0.0, "at the hurdle the marginal unit is indifferent");
+        assert_eq!(
+            committed_capital(0.02, &supply),
+            0.0,
+            "a return below the hurdle attracts no capital"
+        );
+        assert_eq!(
+            committed_capital(0.08, &supply),
+            0.0,
+            "at the hurdle the marginal unit is indifferent"
+        );
 
         let modest = committed_capital(0.10, &supply);
         let rich = committed_capital(0.16, &supply);
-        assert!(modest > 0.0, "a return above the hurdle attracts capital, got {modest}");
-        assert!(rich > modest, "more attractive returns pull in more capital: {rich} !> {modest}");
+        assert!(
+            modest > 0.0,
+            "a return above the hurdle attracts capital, got {modest}"
+        );
+        assert!(
+            rich > modest,
+            "more attractive returns pull in more capital: {rich} !> {modest}"
+        );
 
         // Rising curve: the marginal unit of the larger commitment demands a
         // strictly higher return than the marginal unit of the smaller one.
@@ -8020,11 +9418,33 @@ mod tests {
 
     fn test_genome(appetite: f64) -> SyndicateGenome {
         SyndicateGenome {
-            cat_model: CatModel { annual_frequency: 0.5, min_damage_fraction: 0.05, tail_alpha: 1.5 },
-            exposure: ExposurePolicy { return_period: 200.0, solvency_fraction: 0.6, line_fraction: 0.4, tail_trials: 120 },
-            pricing: PricingParams { hurdle_rate: 0.1, credibility_k: 50.0, target_loss_ratio: 0.6, return_period: 200.0, tail_trials: 120 },
-            avt: AvtParams { headroom_responsiveness: 0.3, feedback_responsiveness: 0.4, share_appetite: appetite },
-            distribution: DistributionParams { payout_fraction: 0.5, solvency_floor: 200.0 },
+            cat_model: CatModel {
+                annual_frequency: 0.5,
+                min_damage_fraction: 0.05,
+                tail_alpha: 1.5,
+            },
+            exposure: ExposurePolicy {
+                return_period: 200.0,
+                solvency_fraction: 0.6,
+                line_fraction: 0.4,
+                tail_trials: 120,
+            },
+            pricing: PricingParams {
+                hurdle_rate: 0.1,
+                credibility_k: 50.0,
+                target_loss_ratio: 0.6,
+                return_period: 200.0,
+                tail_trials: 120,
+            },
+            avt: AvtParams {
+                headroom_responsiveness: 0.3,
+                feedback_responsiveness: 0.4,
+                share_appetite: appetite,
+            },
+            distribution: DistributionParams {
+                payout_fraction: 0.5,
+                solvency_floor: 200.0,
+            },
             herding_susceptibility: 0.5,
             // A follower line; the lead writes twice it (`lead_line`), so the
             // fixture's three-member shortlist fills a layer exactly.
@@ -8063,27 +9483,56 @@ mod tests {
         let mut rng = Rng::seeded(population.seed);
         let cohort = population.cohort(4_000, Territory(0), 3, &mut rng);
 
-        let mean = |f: &dyn Fn(&MarketInsured) -> f64| cohort.iter().map(f).sum::<f64>() / cohort.len() as f64;
+        let mean = |f: &dyn Fn(&MarketInsured) -> f64| {
+            cohort.iter().map(f).sum::<f64>() / cohort.len() as f64
+        };
         let mean_si = mean(&|i| i.asset.sum_insured);
         let mean_proneness = mean(&|i| i.asset.loss_proneness);
         let mean_aversion = mean(&|i| i.risk_aversion);
         assert!((mean_si - 100.0).abs() < 1e-9, "mean sum insured {mean_si}");
-        assert!((mean_proneness - 1.0).abs() < 1e-9, "mean loss-proneness {mean_proneness}");
-        assert!((mean_aversion - 2.0).abs() < 1e-9, "mean risk aversion {mean_aversion}");
+        assert!(
+            (mean_proneness - 1.0).abs() < 1e-9,
+            "mean loss-proneness {mean_proneness}"
+        );
+        assert!(
+            (mean_aversion - 2.0).abs() < 1e-9,
+            "mean risk aversion {mean_aversion}"
+        );
 
         // And they genuinely differ: the dispersion spans the spread's half-width
         // on each dimension, and no two insureds are carbon copies.
-        let min_p = cohort.iter().map(|i| i.asset.loss_proneness).fold(f64::MAX, f64::min);
-        let max_p = cohort.iter().map(|i| i.asset.loss_proneness).fold(0.0, f64::max);
+        let min_p = cohort
+            .iter()
+            .map(|i| i.asset.loss_proneness)
+            .fold(f64::MAX, f64::min);
+        let max_p = cohort
+            .iter()
+            .map(|i| i.asset.loss_proneness)
+            .fold(0.0, f64::max);
         assert!(min_p > 0.6 - 1e-9 && min_p < 0.65, "min proneness {min_p}");
         assert!(max_p < 1.4 + 1e-9 && max_p > 1.35, "max proneness {max_p}");
-        let min_si = cohort.iter().map(|i| i.asset.sum_insured).fold(f64::MAX, f64::min);
-        let max_si = cohort.iter().map(|i| i.asset.sum_insured).fold(0.0, f64::max);
-        assert!(min_si >= 60.0 && max_si <= 140.0, "sum insured range {min_si}..{max_si}");
-        assert!(max_si - min_si > 60.0, "sum insured barely dispersed: {min_si}..{max_si}");
+        let min_si = cohort
+            .iter()
+            .map(|i| i.asset.sum_insured)
+            .fold(f64::MAX, f64::min);
+        let max_si = cohort
+            .iter()
+            .map(|i| i.asset.sum_insured)
+            .fold(0.0, f64::max);
+        assert!(
+            min_si >= 60.0 && max_si <= 140.0,
+            "sum insured range {min_si}..{max_si}"
+        );
+        assert!(
+            max_si - min_si > 60.0,
+            "sum insured barely dispersed: {min_si}..{max_si}"
+        );
         // Risk aversion stays above 1: an insured whose WTP fell below its own
         // expected loss would never buy cover at any price.
-        assert!(cohort.iter().all(|i| i.risk_aversion > 1.0), "an insured priced itself out of the market");
+        assert!(
+            cohort.iter().all(|i| i.risk_aversion > 1.0),
+            "an insured priced itself out of the market"
+        );
     }
 
     #[test]
@@ -8095,10 +9544,20 @@ mod tests {
         // year identically. Any leak of the truth into pricing, the demand side,
         // or the exposure assessment would move the rate index.
         let base = InsuredPopulation::homogeneous(100.0, 2.0).dispersed(0.4, 11);
-        let pinned = InsuredPopulation { hazard_spread: 0.0, ..base };
-        let scattered = InsuredPopulation { hazard_spread: 0.9, ..base };
+        let pinned = InsuredPopulation {
+            hazard_spread: 0.0,
+            ..base
+        };
+        let scattered = InsuredPopulation {
+            hazard_spread: 0.9,
+            ..base
+        };
 
-        let year_of = |population| demonstration_market(4).with_insured_population(population).step_year();
+        let year_of = |population| {
+            demonstration_market(4)
+                .with_insured_population(population)
+                .step_year()
+        };
         let a = year_of(pinned);
         let b = year_of(scattered);
 
@@ -8132,19 +9591,35 @@ mod tests {
             (mean, min, max)
         };
         let (mean_si, min_si, max_si) = spread_of(&|i| i.asset.sum_insured);
-        assert!((mean_si - 100.0).abs() < 1e-9, "mean sum insured {mean_si} drifted off the population average");
-        assert!(max_si / min_si > 1.5, "sum insured barely dispersed: {min_si}..{max_si}");
+        assert!(
+            (mean_si - 100.0).abs() < 1e-9,
+            "mean sum insured {mean_si} drifted off the population average"
+        );
+        assert!(
+            max_si / min_si > 1.5,
+            "sum insured barely dispersed: {min_si}..{max_si}"
+        );
         let (mean_p, min_p, max_p) = spread_of(&|i| i.asset.loss_proneness);
-        assert!((mean_p - 1.0).abs() < 1e-9, "mean loss-proneness {mean_p} drifted off the market peril");
-        assert!(max_p / min_p > 1.5, "loss-proneness barely dispersed: {min_p}..{max_p}");
+        assert!(
+            (mean_p - 1.0).abs() < 1e-9,
+            "mean loss-proneness {mean_p} drifted off the market peril"
+        );
+        assert!(
+            max_p / min_p > 1.5,
+            "loss-proneness barely dispersed: {min_p}..{max_p}"
+        );
         let (mean_ra, min_ra, max_ra) = spread_of(&|i| i.risk_aversion);
         assert!((mean_ra - 2.0).abs() < 1e-9, "mean risk aversion {mean_ra}");
-        assert!(max_ra > min_ra && min_ra > 1.0, "risk aversion range {min_ra}..{max_ra}");
+        assert!(
+            max_ra > min_ra && min_ra > 1.0,
+            "risk aversion range {min_ra}..{max_ra}"
+        );
 
         // And the zero of the knob is exactly the market as it was: a cohort of
         // carbon copies on the population averages, every asset of average hazard.
-        let homogeneous = demonstration_market(3)
-            .with_insured_population(InsuredPopulation::homogeneous(MEAN_SUM_INSURED, MEAN_RISK_AVERSION));
+        let homogeneous = demonstration_market(3).with_insured_population(
+            InsuredPopulation::homogeneous(MEAN_SUM_INSURED, MEAN_RISK_AVERSION),
+        );
         for insured in homogeneous.insureds() {
             assert_eq!(insured.asset.sum_insured, 100.0);
             assert_eq!(insured.asset.loss_proneness, 1.0);
@@ -8161,17 +9636,29 @@ mod tests {
         // syndicates still trading.
         let reports = demonstration_market(9).run(60);
         for report in &reports {
-            assert!(report.placements > 0, "year {} placed nothing at all", report.year);
+            assert!(
+                report.placements > 0,
+                "year {} placed nothing at all",
+                report.year
+            );
             assert!(
                 report.mean_placed_portion > 0.0 && report.mean_placed_portion <= 1.0 + 1e-9,
                 "year {} placed portion {} out of bounds",
                 report.year,
                 report.mean_placed_portion
             );
-            assert!(report.mean_panel_size >= 1.0, "year {} bound a layer with no panel", report.year);
+            assert!(
+                report.mean_panel_size >= 1.0,
+                "year {} bound a layer with no panel",
+                report.year
+            );
             assert!(report.gross_premium.is_finite() && report.gross_premium > 0.0);
             assert!(report.mean_headroom >= 0.0 && report.mean_headroom.is_finite());
-            assert!(report.solvent_count > 0, "the market died in year {}", report.year);
+            assert!(
+                report.solvent_count > 0,
+                "the market died in year {}",
+                report.year
+            );
         }
     }
 
@@ -8189,7 +9676,9 @@ mod tests {
         let mut costs: Vec<f64> = market
             .insureds()
             .map(|insured| {
-                let realised: f64 = (0..years).map(|_| peril.strike(&insured.asset, &mut rng)).sum();
+                let realised: f64 = (0..years)
+                    .map(|_| peril.strike(&insured.asset, &mut rng))
+                    .sum();
                 realised / (years as f64 * insured.asset.sum_insured)
             })
             .collect();
@@ -8198,32 +9687,45 @@ mod tests {
         // The population still averages the market peril: 0.25 x 0.06 = 0.015 of
         // sum insured a year.
         let mean = costs.iter().sum::<f64>() / costs.len() as f64;
-        assert!((mean - 0.015).abs() < 0.002, "population burning cost {mean} off the market peril");
+        assert!(
+            (mean - 0.015).abs() < 0.002,
+            "population burning cost {mean} off the market peril"
+        );
         // And the worst risks are chronically worse than the best: the top of the
         // population burns a clear multiple of the bottom, a difference no volume
         // of quoting noise would produce.
         let worst = costs[costs.len() - 3];
         let best = costs[2];
-        assert!(worst / best > 1.5, "burning costs barely separate: {best} .. {worst}");
+        assert!(
+            worst / best > 1.5,
+            "burning costs barely separate: {best} .. {worst}"
+        );
     }
 
     #[test]
-    #[ignore = "slow lane: phenomenon experiment — cargo test -- --ignored"]
-    fn the_broker_presented_loss_record_accumulates_with_the_risk_across_the_years() {
+    fn slow_the_broker_presented_loss_record_accumulates_with_the_risk_across_the_years() {
         // The loss record is a property of the RISK and travels with it: every
         // insured in the market accumulates one, year after year, whether or not
         // it bought cover that year — the asset burns either way, and that is what
         // the broker puts in front of the market next renewal.
         let mut market = demonstration_market(7);
         for insured in market.insureds() {
-            assert_eq!(insured.loss_record, LossRecord::UNRATED, "a fresh market has never seen any of its risks");
+            assert_eq!(
+                insured.loss_record,
+                LossRecord::UNRATED,
+                "a fresh market has never seen any of its risks"
+            );
         }
 
         let years = 80;
         market.run(years);
         let insureds: Vec<MarketInsured> = market.insureds().copied().collect();
         for insured in &insureds {
-            assert_eq!(insured.loss_record.years(), years as f64, "every risk has a full record of exposure-years");
+            assert_eq!(
+                insured.loss_record.years(),
+                years as f64,
+                "every risk has a full record of exposure-years"
+            );
             assert!(insured.loss_record.relativity() > 0.0);
         }
 
@@ -8232,10 +9734,19 @@ mod tests {
         // population carries a visibly heavier record than the most benign third —
         // which is the whole signal experience rating has to find.
         let mut sorted = insureds.clone();
-        sorted.sort_by(|a, b| a.asset.loss_proneness.partial_cmp(&b.asset.loss_proneness).unwrap());
+        sorted.sort_by(|a, b| {
+            a.asset
+                .loss_proneness
+                .partial_cmp(&b.asset.loss_proneness)
+                .unwrap()
+        });
         let third = sorted.len() / 3;
         let mean_relativity = |slice: &[MarketInsured]| {
-            slice.iter().map(|i| i.loss_record.relativity()).sum::<f64>() / slice.len() as f64
+            slice
+                .iter()
+                .map(|i| i.loss_record.relativity())
+                .sum::<f64>()
+                / slice.len() as f64
         };
         let benign = mean_relativity(&sorted[..third]);
         let chronic = mean_relativity(&sorted[sorted.len() - third..]);
@@ -8259,30 +9770,56 @@ mod tests {
         let roster: Vec<SyndicateId> = (0..market.roster_size()).map(SyndicateId).collect();
         for &id in &roster {
             let fresh = market.book_experience(id);
-            assert_eq!(fresh.volume(), 0.0, "a syndicate that has written nothing has no own experience");
+            assert_eq!(
+                fresh.volume(),
+                0.0,
+                "a syndicate that has written nothing has no own experience"
+            );
             let blend = fresh.against(25.0);
-            assert_eq!(blend.own_burning_cost, blend.benchmark, "with nothing written, own experience IS the benchmark");
-            assert_eq!(credibility(blend.volume, 50.0), 0.0, "so it leans wholly on the benchmark");
+            assert_eq!(
+                blend.own_burning_cost, blend.benchmark,
+                "with nothing written, own experience IS the benchmark"
+            );
+            assert_eq!(
+                credibility(blend.volume, 50.0),
+                0.0,
+                "so it leans wholly on the benchmark"
+            );
         }
 
         market.run(25);
-        let experienced: Vec<BookExperience> = roster.iter().map(|&id| market.book_experience(id)).collect();
+        let experienced: Vec<BookExperience> = roster
+            .iter()
+            .map(|&id| market.book_experience(id))
+            .collect();
 
         // Every founder has accumulated real exposure, and they have not
         // accumulated the same amount.
         let volumes: Vec<f64> = experienced.iter().map(|e| e.volume()).collect();
-        assert!(volumes.iter().all(|&v| v > 0.0), "founders wrote nothing in forty years: {volumes:?}");
+        assert!(
+            volumes.iter().all(|&v| v > 0.0),
+            "founders wrote nothing in forty years: {volumes:?}"
+        );
         let max = volumes.iter().cloned().fold(0.0, f64::max);
         let min = volumes.iter().cloned().fold(f64::MAX, f64::min);
-        assert!(max > min * 1.05, "every syndicate accumulated the same exposure: {volumes:?}");
+        assert!(
+            max > min * 1.05,
+            "every syndicate accumulated the same exposure: {volumes:?}"
+        );
 
         // And what they burnt is not the benchmark: the blend genuinely departs
         // from it, in both directions across the population.
-        let blends: Vec<AttritionalExperience> = experienced.iter().map(|e| e.against(25.0)).collect();
+        let blends: Vec<AttritionalExperience> =
+            experienced.iter().map(|e| e.against(25.0)).collect();
         assert!(
-            blends.iter().any(|b| (b.own_burning_cost - b.benchmark).abs() > 0.05 * b.benchmark),
+            blends
+                .iter()
+                .any(|b| (b.own_burning_cost - b.benchmark).abs() > 0.05 * b.benchmark),
             "every founder burnt exactly the benchmark: {:?}",
-            blends.iter().map(|b| b.own_burning_cost).collect::<Vec<f64>>()
+            blends
+                .iter()
+                .map(|b| b.own_burning_cost)
+                .collect::<Vec<f64>>()
         );
         // In BOTH directions — read over the market's whole roster, which is the
         // population the claim is about. Ten founders on one seed are a sample of
@@ -8293,18 +9830,25 @@ mod tests {
             .map(|i| market.book_experience(SyndicateId(i)).against(25.0))
             .collect();
         assert!(
-            roster_blends.iter().any(|b| b.own_burning_cost > b.benchmark),
+            roster_blends
+                .iter()
+                .any(|b| b.own_burning_cost > b.benchmark),
             "nobody in the market ran worse than the benchmark"
         );
         assert!(
-            roster_blends.iter().any(|b| b.own_burning_cost < b.benchmark),
+            roster_blends
+                .iter()
+                .any(|b| b.own_burning_cost < b.benchmark),
             "nobody in the market ran better than the benchmark"
         );
         // Z now differs across the population at a COMMON k — the stub pinned it.
         let zs: Vec<f64> = blends.iter().map(|b| credibility(b.volume, 50.0)).collect();
         let z_max = zs.iter().cloned().fold(0.0, f64::max);
         let z_min = zs.iter().cloned().fold(f64::MAX, f64::min);
-        assert!(z_max > z_min, "credibility is still pinned across the population: {zs:?}");
+        assert!(
+            z_max > z_min,
+            "credibility is still pinned across the population: {zs:?}"
+        );
     }
 
     #[test]
@@ -8319,7 +9863,8 @@ mod tests {
         // The absolute ceiling on ONE year of attritional loss for an asset: an
         // occurrence at the very top of the severity range. A catastrophe strikes
         // for a multiple of it, so a single leak would be plain.
-        let ceiling = |insured: &MarketInsured| 2.0 * peril.mean_damage_fraction * insured.asset.sum_insured;
+        let ceiling =
+            |insured: &MarketInsured| 2.0 * peril.mean_damage_fraction * insured.asset.sum_insured;
 
         let mut previous: Vec<f64> = market.insureds().map(|i| i.loss_record.losses()).collect();
         let mut cat_years = 0usize;
@@ -8340,7 +9885,10 @@ mod tests {
             }
             previous = current;
         }
-        assert!(cat_years > 0, "the fixture never produced a catastrophe to guard against");
+        assert!(
+            cat_years > 0,
+            "the fixture never produced a catastrophe to guard against"
+        );
 
         // And on the other channel: a syndicate's own attritional burning cost stays
         // a modest multiple of the benchmark however brutal the cat years were. Had
@@ -8358,7 +9906,10 @@ mod tests {
                 );
             }
         }
-        assert!(rated > 0, "no syndicate accumulated any own experience to check");
+        assert!(
+            rated > 0,
+            "no syndicate accumulated any own experience to check"
+        );
     }
 
     #[test]
@@ -8373,10 +9924,16 @@ mod tests {
         // in the loss record the broker puts in front of the market. Half have burnt
         // three times the market mean for a century; half a fifth of it.
         let genome = SyndicateGenome {
-            cat_model: CatModel { annual_frequency: 0.0, min_damage_fraction: 0.05, tail_alpha: 1.5 },
+            cat_model: CatModel {
+                annual_frequency: 0.0,
+                min_damage_fraction: 0.05,
+                tail_alpha: 1.5,
+            },
             ..test_genome(0.5)
         };
-        let syndicates: Vec<SyndicateAgent> = (0..4).map(|_| SyndicateAgent::new(5_000.0, genome)).collect();
+        let syndicates: Vec<SyndicateAgent> = (0..4)
+            .map(|_| SyndicateAgent::new(5_000.0, genome))
+            .collect();
         let brokers = vec![Broker::new(vec![1.0; 4], 0.85)];
         let record = |realised: f64| {
             let mut r = LossRecord::UNRATED;
@@ -8399,10 +9956,17 @@ mod tests {
                 brokers.clone(),
                 vec![TerritoryMarket {
                     territory: Territory(0),
-                    peril: CatastrophePeril { annual_frequency: 0.0, min_damage_fraction: 0.05, tail_alpha: 1.5 },
+                    peril: CatastrophePeril {
+                        annual_frequency: 0.0,
+                        min_damage_fraction: 0.05,
+                        tail_alpha: 1.5,
+                    },
                     insureds: insureds.clone(),
                 }],
-                AttritionalPeril { occurrence_probability: 0.25, mean_damage_fraction: 0.06 },
+                AttritionalPeril {
+                    occurrence_probability: 0.25,
+                    mean_damage_fraction: 0.06,
+                },
                 0.15,
                 4,
                 Rng::seeded(5),
@@ -8447,14 +10011,18 @@ mod tests {
         // NOTHING — can read flat while the pool has genuinely contracted.
         // `limit_bound` against `limit_offered` is what sees that.
         let population = |risk_aversion: f64| {
-            InsuredPopulation::homogeneous(MEAN_SUM_INSURED, risk_aversion).dispersed(INSURED_SPREAD, 11)
+            InsuredPopulation::homogeneous(MEAN_SUM_INSURED, risk_aversion)
+                .dispersed(INSURED_SPREAD, 11)
         };
         let mut generous = demonstration_market(11).with_insured_population(population(4.0));
         let mut squeezed = demonstration_market(11).with_insured_population(population(1.05));
         let generous = generous.step_year();
         let squeezed = squeezed.step_year();
 
-        assert!(generous.limit_offered > 0.0, "the market offered no limit at all");
+        assert!(
+            generous.limit_offered > 0.0,
+            "the market offered no limit at all"
+        );
         assert!(
             generous.limit_bound <= generous.limit_offered + 1e-9,
             "bound {} exceeds the {} offered",
@@ -8467,7 +10035,10 @@ mod tests {
             squeezed.limit_bound_share(),
             generous.limit_bound_share()
         );
-        assert!(squeezed.limit_bound > 0.0, "the squeezed market bought nothing at all — that is decline, not shedding");
+        assert!(
+            squeezed.limit_bound > 0.0,
+            "the squeezed market bought nothing at all — that is decline, not shedding"
+        );
     }
 
     #[test]
@@ -8478,14 +10049,18 @@ mod tests {
         // slack, and a surcharge has to climb through all of it before it prices
         // anyone out; above 1.0 the tower cannot be bought whole and bands shed.
         let population = |risk_aversion: f64| {
-            InsuredPopulation::homogeneous(MEAN_SUM_INSURED, risk_aversion).dispersed(INSURED_SPREAD, 11)
+            InsuredPopulation::homogeneous(MEAN_SUM_INSURED, risk_aversion)
+                .dispersed(INSURED_SPREAD, 11)
         };
         let mut generous = demonstration_market(11).with_insured_population(population(4.0));
         let mut squeezed = demonstration_market(11).with_insured_population(population(1.05));
         let generous = generous.step_year();
         let squeezed = squeezed.step_year();
 
-        assert!(generous.offered_price_to_wtp > 0.0, "no tower was offered to price against a budget");
+        assert!(
+            generous.offered_price_to_wtp > 0.0,
+            "no tower was offered to price against a budget"
+        );
         assert!(
             squeezed.offered_price_to_wtp > generous.offered_price_to_wtp,
             "the same offered tower read {:.3} of a tight budget and {:.3} of a generous one",
@@ -8506,15 +10081,25 @@ mod tests {
         // instrument for that bound.
         let mut cat_free = {
             let genome = SyndicateGenome {
-                cat_model: CatModel { annual_frequency: 0.0, min_damage_fraction: 0.05, tail_alpha: 1.5 },
+                cat_model: CatModel {
+                    annual_frequency: 0.0,
+                    min_damage_fraction: 0.05,
+                    tail_alpha: 1.5,
+                },
                 ..test_genome(0.5)
             };
             Market::new(
-                (0..4).map(|_| SyndicateAgent::new(5_000.0, genome)).collect(),
+                (0..4)
+                    .map(|_| SyndicateAgent::new(5_000.0, genome))
+                    .collect(),
                 vec![Broker::new(vec![1.0; 4], 0.85)],
                 vec![TerritoryMarket {
                     territory: Territory(0),
-                    peril: CatastrophePeril { annual_frequency: 0.0, min_damage_fraction: 0.05, tail_alpha: 1.5 },
+                    peril: CatastrophePeril {
+                        annual_frequency: 0.0,
+                        min_damage_fraction: 0.05,
+                        tail_alpha: 1.5,
+                    },
                     insureds: (0..8)
                         .map(|_| MarketInsured {
                             asset: Asset::new(100.0, Territory(0)),
@@ -8524,7 +10109,10 @@ mod tests {
                         })
                         .collect(),
                 }],
-                AttritionalPeril { occurrence_probability: 0.25, mean_damage_fraction: 0.06 },
+                AttritionalPeril {
+                    occurrence_probability: 0.25,
+                    mean_damage_fraction: 0.06,
+                },
                 0.15,
                 4,
                 Rng::seeded(5),
@@ -8555,12 +10143,20 @@ mod tests {
         // how much of it is the rateable attritional component — moves. At 1.0 it
         // is the reference market itself, year for year.
         let reference = demonstration_market(11).step_year();
-        let unchanged = demonstration_market(11).with_cat_frequency_scale(1.0).step_year();
-        assert_eq!(reference, unchanged, "the identity scaling moved the market");
+        let unchanged = demonstration_market(11)
+            .with_cat_frequency_scale(1.0)
+            .step_year();
+        assert_eq!(
+            reference, unchanged,
+            "the identity scaling moved the market"
+        );
 
         let mut cat_free = demonstration_market(11).with_cat_frequency_scale(0.0);
         let cat_free = cat_free.step_year();
-        assert_eq!(cat_free.cat_events, 0, "a zero-frequency cat process still produced events");
+        assert_eq!(
+            cat_free.cat_events, 0,
+            "a zero-frequency cat process still produced events"
+        );
         assert!(
             cat_free.attritional_share > 0.99,
             "with the cat process switched off the loss cost should be all attritional, not {:.3}",
@@ -8579,9 +10175,14 @@ mod tests {
         let row = run_self_selection_arm(&arm, 11, 3);
 
         assert_eq!(row.arm, "attritional_only");
-        assert!(row.rated_pool_burning_cost > 0.0 && row.unrated_pool_burning_cost > 0.0, "an arm took on no pool at all: {row:?}");
         assert!(
-            (row.selection_gap - (row.unrated_pool_burning_cost - row.rated_pool_burning_cost)).abs() < 1e-12,
+            row.rated_pool_burning_cost > 0.0 && row.unrated_pool_burning_cost > 0.0,
+            "an arm took on no pool at all: {row:?}"
+        );
+        assert!(
+            (row.selection_gap - (row.unrated_pool_burning_cost - row.rated_pool_burning_cost))
+                .abs()
+                < 1e-12,
             "the gap is the unrated pool less the rated one"
         );
         assert!(
@@ -8593,7 +10194,10 @@ mod tests {
         // The reference arm is the reference market: the knobs are at their
         // reference settings and the control is the only thing that differs.
         let reference = run_self_selection_arm(&SelfSelectionArm::reference("reference"), 11, 3);
-        assert!(reference.attritional_share < 0.25, "the reference arm is cat-dominated by construction");
+        assert!(
+            reference.attritional_share < 0.25,
+            "the reference arm is cat-dominated by construction"
+        );
     }
 
     /// The seed panel the self-selection experiment (#9) is read over, fixed in
@@ -8602,7 +10206,10 @@ mod tests {
     const SELECTION_SEEDS: [u64; 8] = [1, 7, 11, 19, 23, 31, 47, 101];
 
     fn selection_panel(arm: &SelfSelectionArm, years: usize) -> Vec<SelfSelectionRow> {
-        SELECTION_SEEDS.iter().map(|&seed| run_self_selection_arm(arm, seed, years)).collect()
+        SELECTION_SEEDS
+            .iter()
+            .map(|&seed| run_self_selection_arm(arm, seed, years))
+            .collect()
     }
 
     fn mean_gap(rows: &[SelfSelectionRow]) -> f64 {
@@ -8610,8 +10217,8 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "slow lane: phenomenon experiment — cargo test -- --ignored"]
-    fn the_reference_market_does_not_self_select_and_the_two_structural_reasons_are_readable() {
+    fn slow_the_reference_market_does_not_self_select_and_the_two_structural_reasons_are_readable()
+    {
         // The honest null, pinned. Experience rating is live and correctly signed
         // in the reference market, but the pool it takes on is not measurably
         // better than the population it was offered — and the emission says why:
@@ -8627,7 +10234,8 @@ mod tests {
              docs/system-design needs revisiting"
         );
 
-        let mean = |of: fn(&SelfSelectionRow) -> f64| rows.iter().map(of).sum::<f64>() / rows.len() as f64;
+        let mean =
+            |of: fn(&SelfSelectionRow) -> f64| rows.iter().map(of).sum::<f64>() / rows.len() as f64;
         assert!(
             mean(|r| r.attritional_share) < 0.25,
             "cause (2): the rateable share of the loss cost reads {:.3}",
@@ -8641,14 +10249,14 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "slow lane: phenomenon experiment — cargo test -- --ignored"]
-    fn releasing_either_structural_cause_alone_still_produces_no_self_selection() {
+    fn slow_releasing_either_structural_cause_alone_still_produces_no_self_selection() {
         // The ranking. Each cause is released on its own, on the same seed panel
         // against the same unrated control, and neither moves the pool: the effect
         // is not a sum of the two causes, it is their interaction. Releasing the
         // cat regime alone even makes the other cause worse — with the cat loss
         // cost gone the price falls further below the budget than it started.
-        let attritional = selection_panel(&SelfSelectionArm::attritional_only("attritional_only"), 40);
+        let attritional =
+            selection_panel(&SelfSelectionArm::attritional_only("attritional_only"), 40);
         let budget = selection_panel(&SelfSelectionArm::tight_budget("tight_budget", 1.1), 40);
 
         assert!(
@@ -8672,8 +10280,8 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "slow lane: phenomenon experiment — cargo test -- --ignored"]
-    fn where_the_loss_cost_is_rateable_and_price_meets_the_budget_the_pool_self_selects_and_declines_never_see_it() {
+    fn slow_where_the_loss_cost_is_rateable_and_price_meets_the_budget_the_pool_self_selects_and_declines_never_see_it()
+     {
         // The diagnostic arm: both structural causes released together. The
         // mechanism is confirmed — the rated market carries a pool burning
         // materially less than the population it was offered, on every seed in the
@@ -8681,11 +10289,18 @@ mod tests {
         // in either arm, in any year: `insured_declines` reads zero throughout
         // while the pool moves by a sixth. That is the instrument failure the
         // diagnosis was looking for.
-        let arm = SelfSelectionArm { name: "diagnostic".to_string(), cat_frequency_scale: 0.0, mean_risk_aversion: 1.1 };
+        let arm = SelfSelectionArm {
+            name: "diagnostic".to_string(),
+            cat_frequency_scale: 0.0,
+            mean_risk_aversion: 1.1,
+        };
         let rows = selection_panel(&arm, 60);
         let gap = mean_gap(&rows);
 
-        assert!(gap > 0.10, "the diagnostic arm self-selected by only {gap:+.4} — the mechanism is suspect");
+        assert!(
+            gap > 0.10,
+            "the diagnostic arm self-selected by only {gap:+.4} — the mechanism is suspect"
+        );
         assert!(
             rows.iter().all(|r| r.selection_gap > 0.0),
             "the sign held on only {} of {} seeds",
@@ -8697,7 +10312,8 @@ mod tests {
             "the rated pool is not below the population it was offered"
         );
         assert!(
-            rows.iter().all(|r| r.rated_declines < 0.5 && r.unrated_declines < 0.5),
+            rows.iter()
+                .all(|r| r.rated_declines < 0.5 && r.unrated_declines < 0.5),
             "the arm expressed through outright declines, so `insured_declines` was not blind after all"
         );
     }
@@ -8718,7 +10334,11 @@ mod tests {
         let n_brokers = brokers.len();
         let territory_market = |t: u32, freq: f64| TerritoryMarket {
             territory: Territory(t),
-            peril: CatastrophePeril { annual_frequency: freq, min_damage_fraction: 0.05, tail_alpha: 1.5 },
+            peril: CatastrophePeril {
+                annual_frequency: freq,
+                min_damage_fraction: 0.05,
+                tail_alpha: 1.5,
+            },
             insureds: (0..8)
                 .map(|i| MarketInsured {
                     asset: Asset::new(100.0, Territory(t)),
@@ -8732,7 +10352,10 @@ mod tests {
             syndicates,
             brokers,
             vec![territory_market(0, 0.4), territory_market(1, 0.4)],
-            AttritionalPeril { occurrence_probability: 0.2, mean_damage_fraction: 0.05 },
+            AttritionalPeril {
+                occurrence_probability: 0.2,
+                mean_damage_fraction: 0.05,
+            },
             0.15,
             n.min(3),
             Rng::seeded(seed),
@@ -8749,9 +10372,15 @@ mod tests {
 
         assert_eq!(report.year, 0, "the first step reports year 0");
         assert!(report.solvent_count > 0, "syndicates start solvent");
-        assert!(report.placements > 0, "demand and supply meet, so cover binds");
+        assert!(
+            report.placements > 0,
+            "demand and supply meet, so cover binds"
+        );
         assert!(report.gross_premium > 0.0, "binding cover earns premium");
-        assert!(report.mean_avt > 0.0, "every syndicate carries a positive ask multiplier");
+        assert!(
+            report.mean_avt > 0.0,
+            "every syndicate carries a positive ask multiplier"
+        );
         assert_eq!(market.year(), 1, "stepping advances the calendar");
     }
 
@@ -8763,12 +10392,30 @@ mod tests {
         // syndicate's headroom together and lifts EVERY one's AvT target above the
         // floor together — market-wide hardening as the aggregate of purely local
         // states, with no coordinator and no market-phase variable.
-        let model = CatModel { annual_frequency: 0.5, min_damage_fraction: 0.05, tail_alpha: 1.5 };
-        let policy = ExposurePolicy { return_period: 200.0, solvency_fraction: 0.6, line_fraction: 0.6, tail_trials: 3_000 };
+        let model = CatModel {
+            annual_frequency: 0.5,
+            min_damage_fraction: 0.05,
+            tail_alpha: 1.5,
+        };
+        let policy = ExposurePolicy {
+            return_period: 200.0,
+            solvency_fraction: 0.6,
+            line_fraction: 0.6,
+            tail_trials: 3_000,
+        };
         // Headroom channel only: feedback_responsiveness = 0.
-        let params = AvtParams { headroom_responsiveness: 0.5, feedback_responsiveness: 0.0, share_appetite: 0.5 };
+        let params = AvtParams {
+            headroom_responsiveness: 0.5,
+            feedback_responsiveness: 0.0,
+            share_appetite: 0.5,
+        };
         // Three syndicates, each holding the same book in the same zone.
-        let book = NetBook { lines: vec![NetLine { territory: Territory(0), net_limit: 30.0 }] };
+        let book = NetBook {
+            lines: vec![NetLine {
+                territory: Territory(0),
+                net_limit: 30.0,
+            }],
+        };
         let mut syndicates = vec![Syndicate::with_capital(200.0); 3];
 
         let read = |s: &Syndicate, rng_seed: u64| {
@@ -8776,8 +10423,13 @@ mod tests {
             policy.capacity_headroom(s, &book, &model, &mut rng)
         };
         // Pre-cat: abundant capital → high headroom, AvT relaxing at or below the floor.
-        let pre_headroom: Vec<f64> = (0..3).map(|i| read(&syndicates[i], 42 + i as u64)).collect();
-        let pre_avt: Vec<f64> = pre_headroom.iter().map(|&h| updated_avt(1.0, h, 0.5, &params)).collect();
+        let pre_headroom: Vec<f64> = (0..3)
+            .map(|i| read(&syndicates[i], 42 + i as u64))
+            .collect();
+        let pre_avt: Vec<f64> = pre_headroom
+            .iter()
+            .map(|&h| updated_avt(1.0, h, 0.5, &params))
+            .collect();
 
         // The shared catastrophe: one occurrence debits every exposed syndicate.
         for s in &mut syndicates {
@@ -8785,13 +10437,32 @@ mod tests {
         }
 
         // Post-cat: the same book now sits against a much smaller budget.
-        let post_headroom: Vec<f64> = (0..3).map(|i| read(&syndicates[i], 42 + i as u64)).collect();
-        let post_avt: Vec<f64> = post_headroom.iter().map(|&h| updated_avt(1.0, h, 0.5, &params)).collect();
+        let post_headroom: Vec<f64> = (0..3)
+            .map(|i| read(&syndicates[i], 42 + i as u64))
+            .collect();
+        let post_avt: Vec<f64> = post_headroom
+            .iter()
+            .map(|&h| updated_avt(1.0, h, 0.5, &params))
+            .collect();
 
         for i in 0..3 {
-            assert!(post_headroom[i] < pre_headroom[i], "syndicate {i} headroom must collapse: {} !< {}", post_headroom[i], pre_headroom[i]);
-            assert!(post_avt[i] > pre_avt[i], "syndicate {i} AvT must harden: {} !> {}", post_avt[i], pre_avt[i]);
-            assert!(post_avt[i] > 1.0, "syndicate {i} holds out above the floor post-cat, got {}", post_avt[i]);
+            assert!(
+                post_headroom[i] < pre_headroom[i],
+                "syndicate {i} headroom must collapse: {} !< {}",
+                post_headroom[i],
+                pre_headroom[i]
+            );
+            assert!(
+                post_avt[i] > pre_avt[i],
+                "syndicate {i} AvT must harden: {} !> {}",
+                post_avt[i],
+                pre_avt[i]
+            );
+            assert!(
+                post_avt[i] > 1.0,
+                "syndicate {i} holds out above the floor post-cat, got {}",
+                post_avt[i]
+            );
         }
     }
 
@@ -8807,16 +10478,37 @@ mod tests {
 
         assert_eq!(reports.len(), 40);
         for id in 0..4 {
-            assert!(market.capital(SyndicateId(id)) >= 0.0, "capital never goes below the zero floor");
+            assert!(
+                market.capital(SyndicateId(id)) >= 0.0,
+                "capital never goes below the zero floor"
+            );
         }
         for r in &reports {
-            assert!(r.combined_ratio >= 0.0 && r.combined_ratio.is_finite(), "combined ratio is physical: {}", r.combined_ratio);
-            assert!(r.mean_avt >= 0.0 && r.mean_avt.is_finite(), "mean AvT is physical: {}", r.mean_avt);
-            assert!((0.0..=1.0).contains(&r.mean_headroom), "headroom is a fraction: {}", r.mean_headroom);
+            assert!(
+                r.combined_ratio >= 0.0 && r.combined_ratio.is_finite(),
+                "combined ratio is physical: {}",
+                r.combined_ratio
+            );
+            assert!(
+                r.mean_avt >= 0.0 && r.mean_avt.is_finite(),
+                "mean AvT is physical: {}",
+                r.mean_avt
+            );
+            assert!(
+                (0.0..=1.0).contains(&r.mean_headroom),
+                "headroom is a fraction: {}",
+                r.mean_headroom
+            );
             assert!(r.year < 40);
         }
-        assert!(reports.iter().any(|r| r.placements > 0), "cover binds over the run");
-        assert!(reports.iter().any(|r| r.cat_events > 0), "the true cat process fires over the run");
+        assert!(
+            reports.iter().any(|r| r.placements > 0),
+            "cover binds over the run"
+        );
+        assert!(
+            reports.iter().any(|r| r.cat_events > 0),
+            "the true cat process fires over the run"
+        );
     }
 
     #[test]
@@ -8825,28 +10517,59 @@ mod tests {
         // CV falls ~1/√N) while its catastrophe peril — a single shared occurrence —
         // does not compress with pool size. If this fails the loss architecture under
         // the run is wrong and no emergent cycle on top of it is trustworthy.
-        let attritional = AttritionalPeril { occurrence_probability: 0.2, mean_damage_fraction: 0.05 };
-        let cat = CatastrophePeril { annual_frequency: 0.4, min_damage_fraction: 0.05, tail_alpha: 1.5 };
+        let attritional = AttritionalPeril {
+            occurrence_probability: 0.2,
+            mean_damage_fraction: 0.05,
+        };
+        let cat = CatastrophePeril {
+            annual_frequency: 0.4,
+            min_damage_fraction: 0.05,
+            tail_alpha: 1.5,
+        };
         let si = 100.0;
         let trials = 6_000;
         let mut rng = Rng::seeded(99);
 
         // Attritional: each quadrupling of N roughly halves the CV.
-        let cv_small = coefficient_of_variation(&attritional_aggregate_samples(200, si, &attritional, trials, &mut rng));
-        let cv_large = coefficient_of_variation(&attritional_aggregate_samples(800, si, &attritional, trials, &mut rng));
-        assert!(cv_large < 0.65 * cv_small, "attritional must pool: {cv_large} not well below {cv_small}");
+        let cv_small = coefficient_of_variation(&attritional_aggregate_samples(
+            200,
+            si,
+            &attritional,
+            trials,
+            &mut rng,
+        ));
+        let cv_large = coefficient_of_variation(&attritional_aggregate_samples(
+            800,
+            si,
+            &attritional,
+            trials,
+            &mut rng,
+        ));
+        assert!(
+            cv_large < 0.65 * cv_small,
+            "attritional must pool: {cv_large} not well below {cv_small}"
+        );
 
         // Catastrophe (one shared occurrence): CV stays ~flat as the pool grows.
-        let cat_small = coefficient_of_variation(&catastrophe_aggregate_samples(1, 200, si, &cat, trials, &mut rng));
-        let cat_large = coefficient_of_variation(&catastrophe_aggregate_samples(1, 800, si, &cat, trials, &mut rng));
-        assert!(cat_large > 0.85 * cat_small, "catastrophe CV must not compress with N: {cat_large} vs {cat_small}");
+        let cat_small = coefficient_of_variation(&catastrophe_aggregate_samples(
+            1, 200, si, &cat, trials, &mut rng,
+        ));
+        let cat_large = coefficient_of_variation(&catastrophe_aggregate_samples(
+            1, 800, si, &cat, trials, &mut rng,
+        ));
+        assert!(
+            cat_large > 0.85 * cat_small,
+            "catastrophe CV must not compress with N: {cat_large} vs {cat_small}"
+        );
     }
 
     /// The seed panel the cycle experiment is read over. Twelve contiguous seeds
     /// fixed in advance — the reference seed the experiment has always used plus
     /// the eleven after it — so the panel is the market's own distribution and not
     /// a set chosen for the answer it gives.
-    const CYCLE_SEEDS: [u64; 12] = [2024, 2025, 2026, 2027, 2028, 2029, 2030, 2031, 2032, 2033, 2034, 2035];
+    const CYCLE_SEEDS: [u64; 12] = [
+        2024, 2025, 2026, 2027, 2028, 2029, 2030, 2031, 2032, 2033, 2034, 2035,
+    ];
     /// The reference seed of the panel: the one the single-trajectory reads
     /// (hard/soft phase, AvT swing, combined-ratio bimodality) are taken on.
     const CYCLE_REFERENCE_SEED: u64 = CYCLE_SEEDS[0];
@@ -8856,12 +10579,13 @@ mod tests {
     /// trace of an oscillation, as against a monotone drift.
     fn mean_crossings(rate: &[f64]) -> usize {
         let mean = rate.iter().sum::<f64>() / rate.len() as f64;
-        rate.windows(2).filter(|w| (w[0] - mean) * (w[1] - mean) < 0.0).count()
+        rate.windows(2)
+            .filter(|w| (w[0] - mean) * (w[1] - mean) < 0.0)
+            .count()
     }
 
     #[test]
-    #[ignore = "slow lane: phenomenon experiment — cargo test -- --ignored"]
-    fn a_multi_decade_run_oscillates_in_rate_and_is_combined_ratio_bimodal() {
+    fn slow_a_multi_decade_run_oscillates_in_rate_and_is_combined_ratio_bimodal() {
         // Criterion 4: over decades the market rate oscillates on a multi-year cycle
         // and the combined ratio is bimodal — benign years cluster low, cat years
         // spike high. Both emerge purely from the population of local AvT rules
@@ -8877,17 +10601,26 @@ mod tests {
         // in it, and the quietest crosses its mean once. The claim that survives
         // that spread is distributional — the typical run oscillates, and almost
         // every run does.
-        let panel: Vec<Vec<YearReport>> =
-            CYCLE_SEEDS.iter().map(|&seed| demonstration_market(seed).run(CYCLE_YEARS)).collect();
+        let panel: Vec<Vec<YearReport>> = CYCLE_SEEDS
+            .iter()
+            .map(|&seed| demonstration_market(seed).run(CYCLE_YEARS))
+            .collect();
 
         let mut crossings: Vec<usize> = panel
             .iter()
-            .map(|reports| mean_crossings(&reports.iter().map(|r| r.rate_index).collect::<Vec<f64>>()))
+            .map(|reports| {
+                mean_crossings(&reports.iter().map(|r| r.rate_index).collect::<Vec<f64>>())
+            })
             .collect();
-        let panel_report: Vec<(u64, usize)> = CYCLE_SEEDS.iter().copied().zip(crossings.iter().copied()).collect();
+        let panel_report: Vec<(u64, usize)> = CYCLE_SEEDS
+            .iter()
+            .copied()
+            .zip(crossings.iter().copied())
+            .collect();
         crossings.sort_unstable();
         let median = crossings[crossings.len() / 2];
-        let mean_crossings_per_run = crossings.iter().sum::<usize>() as f64 / crossings.len() as f64;
+        let mean_crossings_per_run =
+            crossings.iter().sum::<usize>() as f64 / crossings.len() as f64;
         let oscillating = crossings.iter().filter(|&&c| c >= 3).count();
 
         // The typical run oscillates on a multi-year cycle.
@@ -8914,7 +10647,10 @@ mod tests {
 
         // The single-trajectory reads — the shape of one run — stay on the
         // reference seed, where they have always been taken.
-        let reference = CYCLE_SEEDS.iter().position(|&s| s == CYCLE_REFERENCE_SEED).expect("the reference seed is in the panel");
+        let reference = CYCLE_SEEDS
+            .iter()
+            .position(|&s| s == CYCLE_REFERENCE_SEED)
+            .expect("the reference seed is in the panel");
         let reports = &panel[reference];
         let rate: Vec<f64> = reports.iter().map(|r| r.rate_index).collect();
 
@@ -8925,14 +10661,23 @@ mod tests {
         // Above the technical floor with a margin. (The margin was 1.05 while the
         // price-herding channel was inert; with followers conceding on price the
         // run's hard peak sits a shade lower — the phase is still there.)
-        assert!(hard > 1.04, "a hard phase emerges (rate above TP): max {hard}");
-        assert!(soft < 0.97, "a soft phase emerges (rate below TP): min {soft}");
+        assert!(
+            hard > 1.04,
+            "a hard phase emerges (rate above TP): max {hard}"
+        );
+        assert!(
+            soft < 0.97,
+            "a soft phase emerges (rate below TP): min {soft}"
+        );
 
         // The mean AvT itself spans soft and hard over the run.
         let mean_avt: Vec<f64> = reports.iter().map(|r| r.mean_avt).collect();
         let avt_hi = mean_avt.iter().cloned().fold(f64::MIN, f64::max);
         let avt_lo = mean_avt.iter().cloned().fold(f64::MAX, f64::min);
-        assert!(avt_hi > 1.0 && avt_lo < 0.85, "mean AvT swings soft↔hard: {avt_lo}..{avt_hi}");
+        assert!(
+            avt_hi > 1.0 && avt_lo < 0.85,
+            "mean AvT swings soft↔hard: {avt_lo}..{avt_hi}"
+        );
 
         // Combined-ratio bimodality: a dominant benign mode (low median) and a
         // distinct minority of cat years that spike well above unity.
@@ -8941,9 +10686,18 @@ mod tests {
         let median_cr = crs[crs.len() / 2];
         let max_cr = *crs.last().unwrap();
         let cat_years = crs.iter().filter(|&&c| c > 1.0).count();
-        assert!(median_cr < 0.5, "benign years dominate (low median CR): {median_cr}");
-        assert!(max_cr > 1.5, "cat years spike the CR well above unity: {max_cr}");
-        assert!((4..=24).contains(&cat_years), "cat years are a real minority, got {cat_years} of {CYCLE_YEARS}");
+        assert!(
+            median_cr < 0.5,
+            "benign years dominate (low median CR): {median_cr}"
+        );
+        assert!(
+            max_cr > 1.5,
+            "cat years spike the CR well above unity: {max_cr}"
+        );
+        assert!(
+            (4..=24).contains(&cat_years),
+            "cat years are a real minority, got {cat_years} of {CYCLE_YEARS}"
+        );
     }
 
     #[test]
@@ -8957,23 +10711,51 @@ mod tests {
 
         let a = population.sample(&mut rng);
         let b = population.sample(&mut rng);
-        assert!(a != b, "successive draws are heterogeneous, not clones of the centre");
+        assert!(
+            a != b,
+            "successive draws are heterogeneous, not clones of the centre"
+        );
 
         let centre = test_genome(0.5);
         for _ in 0..200 {
             let g = population.sample(&mut rng);
-            let within = |drawn: f64, base: f64| drawn >= base * 0.7 - 1e-9 && drawn <= base * 1.3 + 1e-9;
-            assert!(within(g.avt.share_appetite, centre.avt.share_appetite), "share-appetite inside the population support: {}", g.avt.share_appetite);
-            assert!(within(g.pricing.hurdle_rate, centre.pricing.hurdle_rate), "hurdle rate inside the population support: {}", g.pricing.hurdle_rate);
-            assert!(within(g.cat_model.annual_frequency, centre.cat_model.annual_frequency), "cat-model frequency inside the population support: {}", g.cat_model.annual_frequency);
+            let within =
+                |drawn: f64, base: f64| drawn >= base * 0.7 - 1e-9 && drawn <= base * 1.3 + 1e-9;
+            assert!(
+                within(g.avt.share_appetite, centre.avt.share_appetite),
+                "share-appetite inside the population support: {}",
+                g.avt.share_appetite
+            );
+            assert!(
+                within(g.pricing.hurdle_rate, centre.pricing.hurdle_rate),
+                "hurdle rate inside the population support: {}",
+                g.pricing.hurdle_rate
+            );
+            assert!(
+                within(
+                    g.cat_model.annual_frequency,
+                    centre.cat_model.annual_frequency
+                ),
+                "cat-model frequency inside the population support: {}",
+                g.cat_model.annual_frequency
+            );
             // The tail index is *derived* from the believed minimum and mean damage
             // (the load parameterisation, #14), so the support the spread bounds is
             // the mean damage; alpha follows it and ranges wider.
-            assert!(within(g.cat_model.believed_mean_damage(), centre.cat_model.believed_mean_damage()), "cat-model mean damage inside the population support: {}", g.cat_model.believed_mean_damage());
-            assert!(g.exposure.tail_trials == centre.exposure.tail_trials, "non-selectable calibration is carried, not jittered");
+            assert!(
+                within(
+                    g.cat_model.believed_mean_damage(),
+                    centre.cat_model.believed_mean_damage()
+                ),
+                "cat-model mean damage inside the population support: {}",
+                g.cat_model.believed_mean_damage()
+            );
+            assert!(
+                g.exposure.tail_trials == centre.exposure.tail_trials,
+                "non-selectable calibration is carried, not jittered"
+            );
         }
     }
-
 
     #[test]
     fn committed_capital_only_trades_after_the_formation_lag() {
@@ -8993,9 +10775,16 @@ mod tests {
         let reports = market.run(12);
 
         for r in &reports[..lag] {
-            assert_eq!(r.entrants, 0, "year {} is inside the formation lag, no capacity can trade yet", r.year);
+            assert_eq!(
+                r.entrants, 0,
+                "year {} is inside the formation lag, no capacity can trade yet",
+                r.year
+            );
         }
-        assert!(reports.iter().any(|r| r.entrants > 0), "lagged capital eventually comes online");
+        assert!(
+            reports.iter().any(|r| r.entrants > 0),
+            "lagged capital eventually comes online"
+        );
         assert!(
             reports.last().unwrap().solvent_count > reports[0].solvent_count,
             "the pool grows as entrants come online: {} !> {}",
@@ -9003,7 +10792,6 @@ mod tests {
             reports[0].solvent_count
         );
     }
-
 
     #[test]
     fn an_entrant_starts_with_fresh_capital_and_no_broker_relationships() {
@@ -9023,11 +10811,20 @@ mod tests {
         let incumbents = market.roster_size();
         let reports = market.run(6);
 
-        let entry_year = reports.iter().position(|r| r.entrants > 0).expect("capital comes online");
-        assert!(market.roster_size() > incumbents, "the roster grows with entrants");
+        let entry_year = reports
+            .iter()
+            .position(|r| r.entrants > 0)
+            .expect("capital comes online");
+        assert!(
+            market.roster_size() > incumbents,
+            "the roster grows with entrants"
+        );
 
         let entrant = SyndicateId(incumbents);
-        assert!(market.capital(entrant) > 0.0, "an entrant is founded with fresh capital");
+        assert!(
+            market.capital(entrant) > 0.0,
+            "an entrant is founded with fresh capital"
+        );
         for i in 0..incumbents {
             assert!(
                 market.capital(entrant) < market.capital(SyndicateId(i)),
@@ -9035,17 +10832,16 @@ mod tests {
             );
             for b in 0..2 {
                 assert!(
-                    market.relationship(BrokerId(b), entrant) < market.relationship(BrokerId(b), SyndicateId(i)),
+                    market.relationship(BrokerId(b), entrant)
+                        < market.relationship(BrokerId(b), SyndicateId(i)),
                     "broker {b} still trusts incumbent {i} over the entrant that arrived in year {entry_year} with no relationships"
                 );
             }
         }
     }
 
-
     #[test]
-    #[ignore = "slow lane: phenomenon experiment — cargo test -- --ignored"]
-    fn a_multi_decade_run_grows_capacity_only_through_lagged_entry_and_re_softens() {
+    fn slow_a_multi_decade_run_grows_capacity_only_through_lagged_entry_and_re_softens() {
         // #6/#8 over decades in the reference market. Capacity is supplied by
         // endogenous entry alone: the roster grows ONLY in years lagged capital
         // comes online, never by fiat, and no syndicate ever withdraws (there is no
@@ -9056,7 +10852,10 @@ mod tests {
         let reports = market.run(60);
 
         let entrants: usize = reports.iter().map(|r| r.entrants).sum();
-        assert!(entrants > 0, "capital commits and comes online over the run");
+        assert!(
+            entrants > 0,
+            "capital commits and comes online over the run"
+        );
         assert_eq!(
             market.roster_size(),
             10 + entrants,
@@ -9067,28 +10866,42 @@ mod tests {
         // entry year and never rises on its own.
         for w in reports.windows(2) {
             if w[1].solvent_count > w[0].solvent_count {
-                assert!(w[1].entrants > 0, "year {} gained capacity without an entrant", w[1].year);
+                assert!(
+                    w[1].entrants > 0,
+                    "year {} gained capacity without an entrant",
+                    w[1].year
+                );
             }
         }
 
         // The formation lag: no capacity can trade before capital has committed
         // (year-end of year 0 at the earliest) and been through formation.
-        let lag = market.capital_supply().expect("the reference market has a capital supply").formation_lag;
+        let lag = market
+            .capital_supply()
+            .expect("the reference market has a capital supply")
+            .formation_lag;
         for r in &reports[..=lag] {
             assert_eq!(r.entrants, 0, "year {} is inside the formation lag", r.year);
         }
 
         // Re-softening: the late market carries more free capacity and a softer
         // ask than the early one — the entrants competed the hard phase away.
-        let mean = |slice: &[YearReport], f: fn(&YearReport) -> f64| slice.iter().map(f).sum::<f64>() / slice.len() as f64;
+        let mean = |slice: &[YearReport], f: fn(&YearReport) -> f64| {
+            slice.iter().map(f).sum::<f64>() / slice.len() as f64
+        };
         let early_headroom = mean(&reports[..20], |r| r.mean_headroom);
         let late_headroom = mean(&reports[40..], |r| r.mean_headroom);
         let early_avt = mean(&reports[..20], |r| r.mean_avt);
         let late_avt = mean(&reports[40..], |r| r.mean_avt);
-        assert!(late_headroom > early_headroom, "capacity is restored: headroom {early_headroom} → {late_headroom}");
-        assert!(late_avt < early_avt, "the market re-softens as capacity arrives: AvT {early_avt} → {late_avt}");
+        assert!(
+            late_headroom > early_headroom,
+            "capacity is restored: headroom {early_headroom} → {late_headroom}"
+        );
+        assert!(
+            late_avt < early_avt,
+            "the market re-softens as capacity arrives: AvT {early_avt} → {late_avt}"
+        );
     }
-
 
     #[test]
     fn an_entrant_builds_broker_relationships_from_zero_over_the_years() {
@@ -9100,12 +10913,25 @@ mod tests {
         let founders = market.roster_size();
         market.run(20);
         let entrant = SyndicateId(founders);
-        assert!(market.roster_size() > founders, "an entrant comes online inside 20 years");
+        assert!(
+            market.roster_size() > founders,
+            "an entrant comes online inside 20 years"
+        );
 
-        let ramp: f64 = (0..3).map(|b| market.relationship(BrokerId(b), entrant)).sum();
-        assert!(ramp > 0.0, "the entrant has built relationships from a standing start, got {ramp}");
-        let incumbent: f64 = (0..3).map(|b| market.relationship(BrokerId(b), SyndicateId(0))).sum();
-        assert!(ramp < incumbent, "but still trails a founder's relationships: {ramp} !< {incumbent}");
+        let ramp: f64 = (0..3)
+            .map(|b| market.relationship(BrokerId(b), entrant))
+            .sum();
+        assert!(
+            ramp > 0.0,
+            "the entrant has built relationships from a standing start, got {ramp}"
+        );
+        let incumbent: f64 = (0..3)
+            .map(|b| market.relationship(BrokerId(b), SyndicateId(0)))
+            .sum();
+        assert!(
+            ramp < incumbent,
+            "but still trails a founder's relationships: {ramp} !< {incumbent}"
+        );
     }
 
     #[test]
@@ -9119,19 +10945,29 @@ mod tests {
         let reports = market.run(30);
         let placing: Vec<&YearReport> = reports.iter().filter(|r| r.placements > 0).collect();
         assert!(!placing.is_empty(), "the reference market places layers");
-        let mean: f64 = placing.iter().map(|r| r.mean_panel_size).sum::<f64>() / placing.len() as f64;
-        assert!((5.0..=10.0).contains(&mean), "layers place across a panel of roughly 5-10, got {mean}");
+        let mean: f64 =
+            placing.iter().map(|r| r.mean_panel_size).sum::<f64>() / placing.len() as f64;
+        assert!(
+            (5.0..=10.0).contains(&mean),
+            "layers place across a panel of roughly 5-10, got {mean}"
+        );
 
         // The lead takes the larger line: the domain norm, and the share that
         // carries the reputational signal behind the firm order.
         let central = demonstration_genome().target_line;
-        assert!((0.05..=0.15).contains(&central), "the central follower line is a Lloyd's-scale line, got {central}");
-        assert!(lead_line(central) > central, "a lead writes more than it would as a follower");
+        assert!(
+            (0.05..=0.15).contains(&central),
+            "the central follower line is a Lloyd's-scale line, got {central}"
+        );
+        assert!(
+            lead_line(central) > central,
+            "a lead writes more than it would as a follower"
+        );
     }
 
     #[test]
-    #[ignore = "slow lane: phenomenon experiment — cargo test -- --ignored"]
-    fn share_concentrates_on_the_survivors_of_a_capital_shock_and_erodes_as_entrants_build_relationships() {
+    fn slow_share_concentrates_on_the_survivors_of_a_capital_shock_and_erodes_as_entrants_build_relationships()
+     {
         // #7 and #8 together, and the pair that a two-member panel could not
         // express: when a shared shock puts syndicates into runoff, the placement
         // share they were carrying does not vanish — it redistributes across the
@@ -9151,7 +10987,9 @@ mod tests {
         };
         let mut demonstrated = 0;
         for seed in [1u64, 2, 3, 4, 5, 6] {
-            let mut market = demonstration_market(seed).with_capital_scale(0.65).with_cat_beliefs(beliefs);
+            let mut market = demonstration_market(seed)
+                .with_capital_scale(0.65)
+                .with_cat_beliefs(beliefs);
             let mut roster: Vec<usize> = Vec::new();
             let mut shares: Vec<Vec<f64>> = Vec::new();
             let mut capital: Vec<Vec<f64>> = Vec::new();
@@ -9168,11 +11006,21 @@ mod tests {
             }
             // The first year syndicates hit the zero floor, with enough run left
             // after it to watch the survivors' grip erode.
-            let Some(&shock) = failed_in.iter().find(|&&y| y >= 3 && y + 12 < shares.len()) else { continue };
+            let Some(&shock) = failed_in.iter().find(|&&y| y >= 3 && y + 12 < shares.len()) else {
+                continue;
+            };
             let cohort = roster[shock - 1].min(roster[shock]);
             let survivors: Vec<usize> = (0..cohort).filter(|&i| capital[shock][i] > 0.0).collect();
-            assert!(survivors.len() < cohort, "seed {seed}: the shock year put syndicates into runoff");
-            let held = |y: usize| survivors.iter().map(|&i| shares[y].get(i).copied().unwrap_or(0.0)).sum::<f64>();
+            assert!(
+                survivors.len() < cohort,
+                "seed {seed}: the shock year put syndicates into runoff"
+            );
+            let held = |y: usize| {
+                survivors
+                    .iter()
+                    .map(|&i| shares[y].get(i).copied().unwrap_or(0.0))
+                    .sum::<f64>()
+            };
             // A market that stops writing altogether is a total collapse, not a
             // redistribution — there is no panel left for share to move across.
             if (shock..shock + 12).any(|y| shares[y].iter().sum::<f64>() <= 0.0) {
@@ -9184,12 +11032,24 @@ mod tests {
             let late = held(shock + 11);
             let newcomers: f64 = shares[shock + 11].iter().skip(cohort).sum();
 
-            assert!(peak > before, "seed {seed}: share concentrates onto the survivors, {before:.3} then {peak:.3}");
-            assert!(late < peak - 0.05, "seed {seed}: and the survivors' grip erodes again, {peak:.3} then {late:.3}");
-            assert!(newcomers > 0.05, "seed {seed}: what erodes it is entrants taking share, {newcomers:.3}");
+            assert!(
+                peak > before,
+                "seed {seed}: share concentrates onto the survivors, {before:.3} then {peak:.3}"
+            );
+            assert!(
+                late < peak - 0.05,
+                "seed {seed}: and the survivors' grip erodes again, {peak:.3} then {late:.3}"
+            );
+            assert!(
+                newcomers > 0.05,
+                "seed {seed}: what erodes it is entrants taking share, {newcomers:.3}"
+            );
             demonstrated += 1;
         }
-        assert!(demonstrated > 0, "at least one run carries a capital shock the market trades on through");
+        assert!(
+            demonstrated > 0,
+            "at least one run carries a capital shock the market trades on through"
+        );
     }
 
     #[test]
@@ -9202,9 +11062,16 @@ mod tests {
         let reports = market.run(20);
         let placing: Vec<&YearReport> = reports.iter().filter(|r| r.placements > 0).collect();
         assert!(!placing.is_empty(), "the reference market places layers");
-        let mean: f64 = placing.iter().map(|r| r.mean_placed_portion).sum::<f64>() / placing.len() as f64;
-        assert!(mean < 1.0, "some layers go short of a full subscription, got {mean}");
-        assert!(mean > 0.5, "but the market still places most of what it is shown, got {mean}");
+        let mean: f64 =
+            placing.iter().map(|r| r.mean_placed_portion).sum::<f64>() / placing.len() as f64;
+        assert!(
+            mean < 1.0,
+            "some layers go short of a full subscription, got {mean}"
+        );
+        assert!(
+            mean > 0.5,
+            "but the market still places most of what it is shown, got {mean}"
+        );
     }
 
     #[test]
@@ -9214,14 +11081,27 @@ mod tests {
         // subscribed to the average bound layer.
         let mut market = demonstration_market(2024);
         let reports = market.run(6);
-        assert!(YearReport::CSV_HEADER.split(',').any(|c| c == "mean_panel_size"), "the emission carries a panel-size column");
+        assert!(
+            YearReport::CSV_HEADER
+                .split(',')
+                .any(|c| c == "mean_panel_size"),
+            "the emission carries a panel-size column"
+        );
         let placing: Vec<&YearReport> = reports.iter().filter(|r| r.placements > 0).collect();
         assert!(!placing.is_empty(), "the reference market places layers");
         for r in &placing {
-            assert!(r.mean_panel_size >= 1.0, "a bound layer has at least its lead, got {}", r.mean_panel_size);
+            assert!(
+                r.mean_panel_size >= 1.0,
+                "a bound layer has at least its lead, got {}",
+                r.mean_panel_size
+            );
         }
-        let overall: f64 = placing.iter().map(|r| r.mean_panel_size).sum::<f64>() / placing.len() as f64;
-        assert!(overall > 1.0, "layers are subscribed by followers as well as the lead, got {overall}");
+        let overall: f64 =
+            placing.iter().map(|r| r.mean_panel_size).sum::<f64>() / placing.len() as f64;
+        assert!(
+            overall > 1.0,
+            "layers are subscribed by followers as well as the lead, got {overall}"
+        );
     }
 
     #[test]
@@ -9231,7 +11111,10 @@ mod tests {
         let header_cols = YearReport::CSV_HEADER.split(',').count();
         let row_cols = report.csv_row().split(',').count();
         assert_eq!(header_cols, row_cols, "every header column has a value");
-        assert!(report.csv_row().starts_with("0,"), "the row leads with the year");
+        assert!(
+            report.csv_row().starts_with("0,"),
+            "the row leads with the year"
+        );
     }
 
     #[test]
@@ -9247,7 +11130,11 @@ mod tests {
         assert_eq!(lines[0], YearReport::CSV_HEADER, "first line is the header");
         // Every data line round-trips the report's own csv_row, in order.
         for (line, report) in lines[1..].iter().zip(&reports) {
-            assert_eq!(*line, report.csv_row(), "data line matches the report's csv_row");
+            assert_eq!(
+                *line,
+                report.csv_row(),
+                "data line matches the report's csv_row"
+            );
         }
     }
 
@@ -9260,14 +11147,26 @@ mod tests {
         // A JSON array: one object per report.
         assert!(json.starts_with('['), "JSON is an array");
         assert!(json.ends_with(']'), "JSON is an array");
-        assert_eq!(json.matches('{').count(), reports.len(), "one object per year");
-        assert_eq!(json.matches('}').count(), reports.len(), "one object per year");
+        assert_eq!(
+            json.matches('{').count(),
+            reports.len(),
+            "one object per year"
+        );
+        assert_eq!(
+            json.matches('}').count(),
+            reports.len(),
+            "one object per year"
+        );
 
         // The key set is exactly the documented CSV columns, once per object.
         let keys: Vec<&str> = YearReport::CSV_HEADER.split(',').collect();
         for key in &keys {
             let needle = format!("\"{key}\":");
-            assert_eq!(json.matches(&needle).count(), reports.len(), "key {key} appears once per object");
+            assert_eq!(
+                json.matches(&needle).count(),
+                reports.len(),
+                "key {key} appears once per object"
+            );
         }
 
         // Values round-trip: each column's value in the first object equals the
@@ -9287,7 +11186,13 @@ mod tests {
         // shock silenced, the AR(1) recursion is pure reversion: each step closes
         // `1 - persistence` of the gap to the long-run mean, and the level walks
         // monotonically toward it without ever overshooting.
-        let process = YieldProcess { mean: 0.05, persistence: 0.8, volatility: 0.0, initial: 0.01, seed: 7 };
+        let process = YieldProcess {
+            mean: 0.05,
+            persistence: 0.8,
+            volatility: 0.0,
+            initial: 0.01,
+            seed: 7,
+        };
         let mut rng = Rng::seeded(1);
 
         let mut rate = process.initial;
@@ -9295,12 +11200,24 @@ mod tests {
         for _ in 0..25 {
             rate = next_yield(rate, &process, &mut rng);
             let gap = process.mean - rate;
-            assert!(gap > -1e-12, "the level never overshoots the mean it reverts to: {rate}");
-            assert!(gap < previous_gap, "each step closes part of the gap: {gap} !< {previous_gap}");
-            assert!((gap - process.persistence * previous_gap).abs() < 1e-12, "the gap decays by exactly `persistence`");
+            assert!(
+                gap > -1e-12,
+                "the level never overshoots the mean it reverts to: {rate}"
+            );
+            assert!(
+                gap < previous_gap,
+                "each step closes part of the gap: {gap} !< {previous_gap}"
+            );
+            assert!(
+                (gap - process.persistence * previous_gap).abs() < 1e-12,
+                "the gap decays by exactly `persistence`"
+            );
             previous_gap = gap;
         }
-        assert!((rate - process.mean).abs() < 1e-3, "the level settles at the long-run mean: {rate}");
+        assert!(
+            (rate - process.mean).abs() < 1e-3,
+            "the level settles at the long-run mean: {rate}"
+        );
     }
 
     #[test]
@@ -9310,29 +11227,57 @@ mod tests {
         // dispersion matches the stationary standard deviation
         // `volatility / sqrt(1 - persistence^2)`. Being seeded, the whole macro
         // environment is reproducible: the same scenario input gives the same path.
-        let process = YieldProcess { mean: 0.04, persistence: 0.7, volatility: 0.015, initial: 0.04, seed: 11 };
+        let process = YieldProcess {
+            mean: 0.04,
+            persistence: 0.7,
+            volatility: 0.015,
+            initial: 0.04,
+            seed: 11,
+        };
         let path = |seed: u64| {
             let mut rng = Rng::seeded(seed);
             let mut rate = process.initial;
-            (0..4_000).map(|_| { rate = next_yield(rate, &process, &mut rng); rate }).collect::<Vec<f64>>()
+            (0..4_000)
+                .map(|_| {
+                    rate = next_yield(rate, &process, &mut rng);
+                    rate
+                })
+                .collect::<Vec<f64>>()
         };
 
         let p = path(process.seed);
-        assert_eq!(p, path(process.seed), "the same seed reproduces the same macro path");
-        assert!(p.iter().any(|&r| r > process.mean) && p.iter().any(|&r| r < process.mean), "the path wanders both sides of its mean");
+        assert_eq!(
+            p,
+            path(process.seed),
+            "the same seed reproduces the same macro path"
+        );
+        assert!(
+            p.iter().any(|&r| r > process.mean) && p.iter().any(|&r| r < process.mean),
+            "the path wanders both sides of its mean"
+        );
 
         let sample_mean = p.iter().sum::<f64>() / p.len() as f64;
-        assert!((sample_mean - process.mean).abs() < 0.002, "sample mean sits at the long-run mean: {sample_mean}");
+        assert!(
+            (sample_mean - process.mean).abs() < 0.002,
+            "sample mean sits at the long-run mean: {sample_mean}"
+        );
 
-        let stationary_sd = process.volatility / (1.0 - process.persistence * process.persistence).sqrt();
-        let sample_sd = (p.iter().map(|r| (r - sample_mean).powi(2)).sum::<f64>() / p.len() as f64).sqrt();
-        assert!((sample_sd / stationary_sd - 1.0).abs() < 0.1, "dispersion matches the stationary sd: {sample_sd} vs {stationary_sd}");
+        let stationary_sd =
+            process.volatility / (1.0 - process.persistence * process.persistence).sqrt();
+        let sample_sd =
+            (p.iter().map(|r| (r - sample_mean).powi(2)).sum::<f64>() / p.len() as f64).sqrt();
+        assert!(
+            (sample_sd / stationary_sd - 1.0).abs() < 0.1,
+            "dispersion matches the stationary sd: {sample_sd} vs {stationary_sd}"
+        );
     }
 
     /// Total capital across the whole roster — the base the market's own realised
     /// return on capital is measured over.
     fn roster_capital(market: &Market) -> f64 {
-        (0..market.roster_size()).map(|i| market.capital(SyndicateId(i))).sum()
+        (0..market.roster_size())
+            .map(|i| market.capital(SyndicateId(i)))
+            .sum()
     }
 
     #[test]
@@ -9342,7 +11287,13 @@ mod tests {
         // the macro environment — the yield path has its own stream, so every
         // underwriting draw is identical — and the invested market ends richer.
         // The year's rate and the income it credited are reported diagnostics.
-        let flat = YieldProcess { mean: 0.06, persistence: 0.0, volatility: 0.0, initial: 0.06, seed: 3 };
+        let flat = YieldProcess {
+            mean: 0.06,
+            persistence: 0.0,
+            volatility: 0.0,
+            initial: 0.06,
+            seed: 3,
+        };
 
         let mut uninvested = small_market(7);
         let dry = uninvested.run(3);
@@ -9350,11 +11301,22 @@ mod tests {
         let wet = invested.run(3);
 
         for (year, r) in wet.iter().enumerate() {
-            assert!((r.yield_rate - flat.mean).abs() < 1e-12, "year {year} earns at the exogenous yield: {}", r.yield_rate);
-            assert!(r.investment_income > 0.0, "year {year} credits investment income: {}", r.investment_income);
+            assert!(
+                (r.yield_rate - flat.mean).abs() < 1e-12,
+                "year {year} earns at the exogenous yield: {}",
+                r.yield_rate
+            );
+            assert!(
+                r.investment_income > 0.0,
+                "year {year} credits investment income: {}",
+                r.investment_income
+            );
         }
         for r in &dry {
-            assert_eq!(r.yield_rate, 0.0, "a market with no yield process wired earns nothing");
+            assert_eq!(
+                r.yield_rate, 0.0,
+                "a market with no yield process wired earns nothing"
+            );
             assert_eq!(r.investment_income, 0.0, "and credits no investment income");
         }
 
@@ -9376,7 +11338,13 @@ mod tests {
         // exactly; because they read the total return, part of it is released.
         // The release is gated by RITC (#13), so the run is carried to the close of
         // the first underwriting year account before the capital gap is read.
-        let flat = YieldProcess { mean: 0.08, persistence: 0.0, volatility: 0.0, initial: 0.08, seed: 3 };
+        let flat = YieldProcess {
+            mean: 0.08,
+            persistence: 0.0,
+            volatility: 0.0,
+            initial: 0.08,
+            seed: 3,
+        };
 
         let mut uninvested = small_market(7);
         uninvested.run(OPEN_PERIOD_YEARS);
@@ -9386,7 +11354,10 @@ mod tests {
 
         let retained = roster_capital(&invested) - roster_capital(&uninvested);
         assert!(income > 0.0, "the run credited investment income");
-        assert!(retained > 0.0, "some of the income is retained as capital: {retained}");
+        assert!(
+            retained > 0.0,
+            "some of the income is retained as capital: {retained}"
+        );
         assert!(
             retained < income - 1e-9,
             "and some is distributed out on the total return once the year closes: retained {retained} !< income {income}"
@@ -9409,10 +11380,19 @@ mod tests {
             population: GenomePopulation::new(test_genome(0.5), 0.25),
             inheritance: None,
         };
-        let high_yield = YieldProcess { mean: 0.08, persistence: 0.0, volatility: 0.0, initial: 0.08, seed: 3 };
+        let high_yield = YieldProcess {
+            mean: 0.08,
+            persistence: 0.0,
+            volatility: 0.0,
+            initial: 0.08,
+            seed: 3,
+        };
 
         let dry = small_market(7).with_capital_supply(supply()).run(8);
-        let wet = small_market(7).with_capital_supply(supply()).with_yield_process(high_yield).run(8);
+        let wet = small_market(7)
+            .with_capital_supply(supply())
+            .with_yield_process(high_yield)
+            .run(8);
 
         assert!(
             dry.iter().all(|r| r.entrants == 0),
@@ -9425,8 +11405,7 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "slow lane: phenomenon experiment — cargo test -- --ignored"]
-    fn a_high_yield_regime_leaves_syndicates_softer_than_a_zero_yield_one() {
+    fn slow_a_high_yield_regime_leaves_syndicates_softer_than_a_zero_yield_one() {
         // #9's mechanism, at the agent's own local state: investment income credits
         // capital, capital is what capacity headroom is measured against, and AvT
         // is re-set off post-distribution headroom. So a richer macro environment
@@ -9438,15 +11417,27 @@ mod tests {
         // Read across a spread of seeds: one market's fifteen years is a small
         // sample against the cat noise, and the claim is about the channel, not
         // about any one history.
-        let high_yield = YieldProcess { mean: 0.09, persistence: 0.0, volatility: 0.0, initial: 0.09, seed: 3 };
-        let mean = |rs: &[YearReport], f: fn(&YearReport) -> f64| rs.iter().map(f).sum::<f64>() / rs.len() as f64;
+        let high_yield = YieldProcess {
+            mean: 0.09,
+            persistence: 0.0,
+            volatility: 0.0,
+            initial: 0.09,
+            seed: 3,
+        };
+        let mean = |rs: &[YearReport], f: fn(&YearReport) -> f64| {
+            rs.iter().map(f).sum::<f64>() / rs.len() as f64
+        };
         let seeds = [3u64, 7, 13, 19];
         let across = |f: fn(&YearReport) -> f64, wet: bool| {
             seeds
                 .iter()
                 .map(|&seed| {
                     let market = small_market(seed);
-                    let mut market = if wet { market.with_yield_process(high_yield) } else { market };
+                    let mut market = if wet {
+                        market.with_yield_process(high_yield)
+                    } else {
+                        market
+                    };
                     mean(&market.run(15), f)
                 })
                 .sum::<f64>()
@@ -9457,8 +11448,14 @@ mod tests {
         let dry_avt = across(|r| r.mean_avt, false);
         let wet_avt = across(|r| r.mean_avt, true);
 
-        assert!(wet_headroom > dry_headroom, "investment income buys capacity headroom: {wet_headroom} !> {dry_headroom}");
-        assert!(wet_avt < dry_avt, "and more headroom means a softer ask: {wet_avt} !< {dry_avt}");
+        assert!(
+            wet_headroom > dry_headroom,
+            "investment income buys capacity headroom: {wet_headroom} !> {dry_headroom}"
+        );
+        assert!(
+            wet_avt < dry_avt,
+            "and more headroom means a softer ask: {wet_avt} !< {dry_avt}"
+        );
     }
 
     /// The cycle's shape read off a run's rate index: its **amplitude** (dispersion
@@ -9480,15 +11477,22 @@ mod tests {
             rate[lo..hi].iter().sum::<f64>() / (hi - lo) as f64
         };
         let residual: Vec<f64> = rate.iter().enumerate().map(|(i, r)| r - local(i)).collect();
-        let amplitude = (residual.iter().map(|d| d * d).sum::<f64>() / residual.len() as f64).sqrt();
-        let crossings = reports.windows(2).filter(|w| (w[0].rate_index - mean) * (w[1].rate_index - mean) < 0.0).count();
-        let period = if crossings == 0 { f64::INFINITY } else { 2.0 * reports.len() as f64 / crossings as f64 };
+        let amplitude =
+            (residual.iter().map(|d| d * d).sum::<f64>() / residual.len() as f64).sqrt();
+        let crossings = reports
+            .windows(2)
+            .filter(|w| (w[0].rate_index - mean) * (w[1].rate_index - mean) < 0.0)
+            .count();
+        let period = if crossings == 0 {
+            f64::INFINITY
+        } else {
+            2.0 * reports.len() as f64 / crossings as f64
+        };
         (amplitude, period)
     }
 
     #[test]
-    #[ignore = "slow lane: phenomenon experiment — cargo test -- --ignored"]
-    fn a_high_yield_regime_lengthens_and_damps_the_cycle_against_a_low_yield_one() {
+    fn slow_a_high_yield_regime_lengthens_and_damps_the_cycle_against_a_low_yield_one() {
         // #9's headline claim, as a CONTROLLED experiment: the reference market,
         // the same seeds, every parameter identical — the ONLY difference is the
         // long-run mean of the exogenous yield. Because the yield path runs off its
@@ -9501,8 +11505,16 @@ mod tests {
         // and rebuilt capital re-softens over more years), and its rate index
         // swings LESS. The cycle is still fully emergent — no phase variable
         // anywhere; the yield only ever credits an agent's own capital.
-        let regime = |mean: f64| YieldProcess { mean, initial: mean, ..BASELINE_YIELD };
-        let run = |mean: f64, seed: u64| demonstration_market(seed).with_yield_process(regime(mean)).run(50);
+        let regime = |mean: f64| YieldProcess {
+            mean,
+            initial: mean,
+            ..BASELINE_YIELD
+        };
+        let run = |mean: f64, seed: u64| {
+            demonstration_market(seed)
+                .with_yield_process(regime(mean))
+                .run(50)
+        };
         let seeds = [2024u64, 2025, 2026];
 
         let mut low = (0.0, 0.0, 0.0);
@@ -9520,9 +11532,18 @@ mod tests {
         let (low_amp, low_period, low_avt) = (low.0 / n, low.1 / n, low.2 / n);
         let (high_amp, high_period, high_avt) = (high.0 / n, high.1 / n, high.2 / n);
 
-        assert!(high_avt < low_avt, "the high-yield market runs softer: AvT {high_avt:.3} !< {low_avt:.3}");
-        assert!(high_period > low_period, "and its cycle is longer: period {high_period:.2} !> {low_period:.2}");
-        assert!(high_amp < low_amp, "and its rate index swings less: amplitude {high_amp:.4} !< {low_amp:.4}");
+        assert!(
+            high_avt < low_avt,
+            "the high-yield market runs softer: AvT {high_avt:.3} !< {low_avt:.3}"
+        );
+        assert!(
+            high_period > low_period,
+            "and its cycle is longer: period {high_period:.2} !> {low_period:.2}"
+        );
+        assert!(
+            high_amp < low_amp,
+            "and its rate index swings less: amplitude {high_amp:.4} !< {low_amp:.4}"
+        );
     }
 
     #[test]
@@ -9533,18 +11554,35 @@ mod tests {
         // deep enough to consume the float earns nothing rather than paying a
         // negative return on a negative balance.
         let rate = 0.05;
-        assert!((investment_income(rate, 1_000.0, 0.0) - 50.0).abs() < 1e-12, "opening capital earns the full year");
         assert!(
-            (investment_income(rate, 1_000.0, 200.0) - rate * (1_000.0 + FLOAT_EARNING_FRACTION * 200.0)).abs() < 1e-12,
+            (investment_income(rate, 1_000.0, 0.0) - 50.0).abs() < 1e-12,
+            "opening capital earns the full year"
+        );
+        assert!(
+            (investment_income(rate, 1_000.0, 200.0)
+                - rate * (1_000.0 + FLOAT_EARNING_FRACTION * 200.0))
+                .abs()
+                < 1e-12,
             "the year's float earns the part-year it was held"
         );
         assert!(
             investment_income(rate, 1_000.0, 200.0) < investment_income(rate, 1_200.0, 0.0),
             "float written mid-year earns less than the same money held from the start"
         );
-        assert_eq!(investment_income(rate, 100.0, -5_000.0), 0.0, "a wiped-out balance earns nothing, never a negative base");
-        assert!(investment_income(-0.01, 1_000.0, 0.0) < 0.0, "a negative macro rate charges for holding capital");
-        assert_eq!(investment_income(0.0, 1_000.0, 200.0), 0.0, "a zero-yield environment credits nothing");
+        assert_eq!(
+            investment_income(rate, 100.0, -5_000.0),
+            0.0,
+            "a wiped-out balance earns nothing, never a negative base"
+        );
+        assert!(
+            investment_income(-0.01, 1_000.0, 0.0) < 0.0,
+            "a negative macro rate charges for holding capital"
+        );
+        assert_eq!(
+            investment_income(0.0, 1_000.0, 200.0),
+            0.0,
+            "a zero-yield environment credits nothing"
+        );
     }
 
     #[test]
@@ -9552,7 +11590,10 @@ mod tests {
         let claim = 1_000.0;
         let outstanding = ibnr_outstanding(claim);
         let settled = claim - outstanding;
-        assert!(settled > 0.0 && outstanding > 0.0, "both halves of the split are real");
+        assert!(
+            settled > 0.0 && outstanding > 0.0,
+            "both halves of the split are real"
+        );
         assert!(
             (settled + outstanding - claim).abs() < 1e-9,
             "the split is exhaustive: settled + IBNR outstanding is the whole claim"
@@ -9569,8 +11610,14 @@ mod tests {
         let truth = 500.0;
         let optimistic = booked_reserve(truth, -0.2);
         let conservative = booked_reserve(truth, 0.2);
-        assert!(optimistic < truth, "an optimistic reserver under-books its liability");
-        assert!(conservative > truth, "a conservative reserver over-books it");
+        assert!(
+            optimistic < truth,
+            "an optimistic reserver under-books its liability"
+        );
+        assert!(
+            conservative > truth,
+            "a conservative reserver over-books it"
+        );
         assert_eq!(
             booked_reserve(truth, -5.0),
             0.0,
@@ -9585,7 +11632,10 @@ mod tests {
         let truth = 1_000.0;
         let mut account = UnderwritingYearAccount::open(7, truth, -0.3);
         assert_eq!(account.underwriting_year, 7);
-        assert!(account.booked_reserve() < truth, "opened optimistically under-booked");
+        assert!(
+            account.booked_reserve() < truth,
+            "opened optimistically under-booked"
+        );
         assert!(!account.is_closed(), "the year opens open");
 
         let mut movements = Vec::new();
@@ -9593,7 +11643,11 @@ mod tests {
             movements.push(account.develop());
         }
 
-        assert_eq!(movements.len(), OPEN_PERIOD_YEARS - 1, "development runs over the open period");
+        assert_eq!(
+            movements.len(),
+            OPEN_PERIOD_YEARS - 1,
+            "development runs over the open period"
+        );
         assert!(
             movements.iter().all(|m| *m > 0.0),
             "under-reserving develops adversely: every movement strengthens, {movements:?}"
@@ -9617,16 +11671,24 @@ mod tests {
         let centre = demonstration_genome();
         let population = GenomePopulation::new(centre, 0.2);
         let mut rng = Rng::seeded(11);
-        let biases: Vec<f64> = (0..40).map(|_| population.sample(&mut rng).reserving_bias).collect();
+        let biases: Vec<f64> = (0..40)
+            .map(|_| population.sample(&mut rng).reserving_bias)
+            .collect();
         let min = biases.iter().cloned().fold(f64::INFINITY, f64::min);
         let max = biases.iter().cloned().fold(f64::NEG_INFINITY, f64::max);
-        assert!(max > min, "the population carries a spread of reserving bias for selection to act on");
         assert!(
-            biases.iter().any(|b| *b < centre.reserving_bias) && biases.iter().any(|b| *b > centre.reserving_bias),
+            max > min,
+            "the population carries a spread of reserving bias for selection to act on"
+        );
+        assert!(
+            biases.iter().any(|b| *b < centre.reserving_bias)
+                && biases.iter().any(|b| *b > centre.reserving_bias),
             "the spread straddles the population's central bias: optimists and conservatives both"
         );
         assert!(
-            biases.iter().all(|b| (b - centre.reserving_bias).abs() <= 0.2 + 1e-9),
+            biases
+                .iter()
+                .all(|b| (b - centre.reserving_bias).abs() <= 0.2 + 1e-9),
             "bias jitters additively within the population spread, {min} to {max}"
         );
     }
@@ -9645,14 +11707,22 @@ mod tests {
         // bias additively off its parent's, so the first entrant's own years do
         // develop a little. That is #12 working, not a reserving artefact — the
         // claim here is about the reserver, so it is read before entry.)
-        let first_entrant = base.iter().position(|r| r.entrants > 0).unwrap_or(base.len());
+        let first_entrant = base
+            .iter()
+            .position(|r| r.entrants > 0)
+            .unwrap_or(base.len());
         assert!(
-            base[..first_entrant].iter().all(|r| r.reserve_development.abs() < 1e-9),
+            base[..first_entrant]
+                .iter()
+                .all(|r| r.reserve_development.abs() < 1e-9),
             "an unbiased reserver's estimate is already the truth: nothing develops"
         );
         let stray: f64 = base.iter().map(|r| r.reserve_development.abs()).sum();
         let biased: f64 = opt.iter().map(|r| r.reserve_development.abs()).sum();
-        assert!(stray < 0.01 * biased, "and what an entrant's mutated bias develops is noise beside the optimist's: {stray} vs {biased}");
+        assert!(
+            stray < 0.01 * biased,
+            "and what an entrant's mutated bias develops is noise beside the optimist's: {stray} vs {biased}"
+        );
         assert!(
             opt.iter().map(|r| r.reserve_development).sum::<f64>() > 0.0,
             "under-reserving comes back as adverse development"
@@ -9693,7 +11763,10 @@ mod tests {
             "the first account closes and releases its crystallised profit"
         );
         assert!(
-            reports.iter().skip(OPEN_PERIOD_YEARS - 1).any(|r| r.distributions > 0.0),
+            reports
+                .iter()
+                .skip(OPEN_PERIOD_YEARS - 1)
+                .any(|r| r.distributions > 0.0),
             "closed years keep releasing thereafter"
         );
     }
@@ -9706,11 +11779,26 @@ mod tests {
         // collapsing headroom further and lifting the AvT target the syndicate
         // will ask next renewal. The hard market extends with no new event.
         let bias = -0.4;
-        let policy = ExposurePolicy { return_period: 200.0, solvency_fraction: 0.45, line_fraction: 0.5, tail_trials: 200 };
-        let model = CatModel { annual_frequency: 0.4, min_damage_fraction: 0.07, tail_alpha: 1.35 };
-        let book = NetBook { lines: vec![NetLine { territory: Territory(0), net_limit: 300.0 }] };
+        let policy = ExposurePolicy {
+            return_period: 200.0,
+            solvency_fraction: 0.45,
+            line_fraction: 0.5,
+            tail_trials: 200,
+        };
+        let model = CatModel {
+            annual_frequency: 0.4,
+            min_damage_fraction: 0.07,
+            tail_alpha: 1.35,
+        };
+        let book = NetBook {
+            lines: vec![NetLine {
+                territory: Territory(0),
+                net_limit: 300.0,
+            }],
+        };
         let mut rng = Rng::seeded(31);
-        let headroom = |s: &Syndicate, rng: &mut Rng| policy.capacity_headroom(s, &book, &model, rng);
+        let headroom =
+            |s: &Syndicate, rng: &mut Rng| policy.capacity_headroom(s, &book, &model, rng);
 
         // Year 0: the catastrophe claim is paid, then split — the near-term part
         // stays paid and the rest is re-booked as this syndicate's biased IBNR.
@@ -9725,7 +11813,10 @@ mod tests {
         // Under-booking hands capital back now: an optimist leaves the cat year
         // stronger than the truth warrants.
         optimist.credit(true_outstanding - opt_account.booked_reserve());
-        assert!(optimist.capital() > honest.capital(), "optimism flatters the cat year's balance sheet");
+        assert!(
+            optimist.capital() > honest.capital(),
+            "optimism flatters the cat year's balance sheet"
+        );
 
         let after_cat = headroom(&optimist, &mut rng);
         let ask_after_cat = headroom_target(after_cat);
@@ -9737,11 +11828,18 @@ mod tests {
         while !opt_account.is_closed() {
             let movement = opt_account.develop();
             honest_account.develop();
-            assert!(movement > 0.0, "the true-up on an under-reserved year is adverse");
+            assert!(
+                movement > 0.0,
+                "the true-up on an under-reserved year is adverse"
+            );
             optimist.settle(movement);
             charges.push(movement);
         }
-        assert_eq!(charges.len(), OPEN_PERIOD_YEARS - 1, "the shock arrives over the open period, not at once");
+        assert_eq!(
+            charges.len(),
+            OPEN_PERIOD_YEARS - 1,
+            "the shock arrives over the open period, not at once"
+        );
 
         let after_development = headroom(&optimist, &mut rng);
         assert!(
@@ -9770,7 +11868,10 @@ mod tests {
         // The same lagged shock as it shows up in the running market: years with no
         // catastrophe at all whose entire incurred loss is prior-year development.
         let reports = demonstration_market(1).with_reserving_bias(-0.4).run(12);
-        let quiet: Vec<&YearReport> = reports.iter().filter(|r| r.cat_events == 0 && r.year > 0).collect();
+        let quiet: Vec<&YearReport> = reports
+            .iter()
+            .filter(|r| r.cat_events == 0 && r.year > 0)
+            .collect();
         assert!(!quiet.is_empty(), "the run contains catastrophe-free years");
         assert!(
             quiet.iter().all(|r| r.reserve_development > 0.0),
@@ -9779,8 +11880,7 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "slow lane: phenomenon experiment — cargo test -- --ignored"]
-    fn optimistic_reserving_masks_the_bad_year_then_steps_the_combined_ratio_up() {
+    fn slow_optimistic_reserving_masks_the_bad_year_then_steps_the_combined_ratio_up() {
         // #13, other things equal: same seeds, same population, same everything —
         // only the reserving bias moves. Around each run's worst catastrophe year:
         //   * the optimist's headline combined ratio is FLATTERED in the loss year
@@ -9791,7 +11891,9 @@ mod tests {
         for seed in 0..20u64 {
             let optimist = demonstration_market(seed).with_reserving_bias(-0.4).run(8);
             let honest = demonstration_market(seed).with_reserving_bias(0.0).run(8);
-            let worst = (0..6).max_by_key(|&i| honest[i].cat_events).expect("a non-empty window");
+            let worst = (0..6)
+                .max_by_key(|&i| honest[i].cat_events)
+                .expect("a non-empty window");
             if honest[worst].cat_events < 2 {
                 continue; // no real shock this seed: nothing to mask
             }
@@ -9803,7 +11905,10 @@ mod tests {
                 stepped += 1;
             }
         }
-        assert!(trials >= 12, "the seeds produced enough catastrophe years to compare, got {trials}");
+        assert!(
+            trials >= 12,
+            "the seeds produced enough catastrophe years to compare, got {trials}"
+        );
         assert!(
             masked * 4 >= trials * 3,
             "optimistic reserving masks the loss year's combined ratio in most runs: {masked}/{trials}"
@@ -9837,12 +11942,18 @@ mod tests {
             shortfall += settlement.shortfall;
         }
         assert_eq!(spent.capital(), 0.0, "capital floors at zero, never below");
-        assert!(shortfall > 0.0, "the unpayable development is an unrecovered shortfall");
+        assert!(
+            shortfall > 0.0,
+            "the unpayable development is an unrecovered shortfall"
+        );
         assert!(!spent.is_solvent(), "and the syndicate stays in runoff");
 
         // The market's own engine holds the same line over a full run.
         let reports = demonstration_market(3).with_reserving_bias(-0.6).run(10);
-        assert!(reports.iter().all(|r| r.outstanding_reserves >= 0.0), "a reserve is never a negative liability");
+        assert!(
+            reports.iter().all(|r| r.outstanding_reserves >= 0.0),
+            "a reserve is never a negative liability"
+        );
     }
 
     #[test]
@@ -10307,8 +12418,7 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "slow lane: phenomenon experiment — cargo test -- --ignored"]
-    fn a_shared_reinsurers_failure_topples_primaries_whose_gross_book_was_controlled() {
+    fn slow_a_shared_reinsurers_failure_topples_primaries_whose_gross_book_was_controlled() {
         // Reinsurance contagion (#11) through the market engine, as a controlled
         // experiment: the SAME market, the same seed, the same reinsurers in every
         // respect except how much capital they hold.
@@ -10368,7 +12478,11 @@ mod tests {
                     .count()
             };
             let gross = |rs: &[YearReport]| rs.iter().map(|r| r.gross_incurred_losses).sum::<f64>();
-            let capital_of = |m: &Market| (0..PRIMARIES).map(|i| m.capital(SyndicateId(i))).sum::<f64>();
+            let capital_of = |m: &Market| {
+                (0..PRIMARIES)
+                    .map(|i| m.capital(SyndicateId(i)))
+                    .sum::<f64>()
+            };
             let impairment = capital_of(&thin) / capital_of(&deep);
             assert!(
                 impairment < 0.9,
@@ -10420,7 +12534,11 @@ mod tests {
     fn a_calibrated_belief_population_draws_the_centre_exactly() {
         // The reference calibration: belief centred on the truth, no shared bias,
         // no heterogeneity. Every syndicate then holds the same, correct model.
-        let truth = CatModel { annual_frequency: 0.4, min_damage_fraction: 0.07, tail_alpha: 1.35 };
+        let truth = CatModel {
+            annual_frequency: 0.4,
+            min_damage_fraction: 0.07,
+            tail_alpha: 1.35,
+        };
         let population = CatBeliefPopulation::calibrated(truth);
         let mut rng = Rng::seeded(1);
         for _ in 0..8 {
@@ -10438,24 +12556,51 @@ mod tests {
     fn an_optimistic_shared_bias_offsets_the_whole_population_from_the_truth() {
         // The bias is a *shared* error: every syndicate's belief lands on the same
         // side of the truth. Optimism is rarer, smaller, lighter-tailed cats.
-        let truth = CatModel { annual_frequency: 0.4, min_damage_fraction: 0.07, tail_alpha: 1.35 };
-        let population = CatBeliefPopulation { centre: truth, heterogeneity_spread: 0.05, shared_bias: -0.3 };
+        let truth = CatModel {
+            annual_frequency: 0.4,
+            min_damage_fraction: 0.07,
+            tail_alpha: 1.35,
+        };
+        let population = CatBeliefPopulation {
+            centre: truth,
+            heterogeneity_spread: 0.05,
+            shared_bias: -0.3,
+        };
         let mut rng = Rng::seeded(7);
         for _ in 0..20 {
             let belief = population.sample(&mut rng);
-            assert!(belief.annual_frequency < truth.annual_frequency, "believes cats arrive less often");
-            assert!(belief.min_damage_fraction < truth.min_damage_fraction, "believes cats are smaller");
-            assert!(belief.tail_alpha > truth.tail_alpha, "believes the tail is lighter");
+            assert!(
+                belief.annual_frequency < truth.annual_frequency,
+                "believes cats arrive less often"
+            );
+            assert!(
+                belief.min_damage_fraction < truth.min_damage_fraction,
+                "believes cats are smaller"
+            );
+            assert!(
+                belief.tail_alpha > truth.tail_alpha,
+                "believes the tail is lighter"
+            );
         }
     }
 
     #[test]
     fn the_heterogeneity_spread_scatters_belief_and_zero_spread_makes_it_homogeneous() {
-        let truth = CatModel { annual_frequency: 0.4, min_damage_fraction: 0.07, tail_alpha: 1.35 };
+        let truth = CatModel {
+            annual_frequency: 0.4,
+            min_damage_fraction: 0.07,
+            tail_alpha: 1.35,
+        };
         let draw = |spread: f64| {
-            let population = CatBeliefPopulation { centre: truth, heterogeneity_spread: spread, shared_bias: 0.0 };
+            let population = CatBeliefPopulation {
+                centre: truth,
+                heterogeneity_spread: spread,
+                shared_bias: 0.0,
+            };
             let mut rng = Rng::seeded(11);
-            (0..40).map(|_| population.sample(&mut rng).annual_frequency).collect::<Vec<f64>>()
+            (0..40)
+                .map(|_| population.sample(&mut rng).annual_frequency)
+                .collect::<Vec<f64>>()
         };
         let homogeneous = draw(0.0);
         let scattered = draw(0.4);
@@ -10463,8 +12608,15 @@ mod tests {
             let m = v.iter().sum::<f64>() / v.len() as f64;
             population_std(v, m)
         };
-        assert!(dispersion(&homogeneous) < 1e-12, "zero spread is perfect homogeneity");
-        assert!(dispersion(&scattered) > 0.05, "a wide spread scatters belief: {}", dispersion(&scattered));
+        assert!(
+            dispersion(&homogeneous) < 1e-12,
+            "zero spread is perfect homogeneity"
+        );
+        assert!(
+            dispersion(&scattered) > 0.05,
+            "a wide spread scatters belief: {}",
+            dispersion(&scattered)
+        );
     }
 
     #[test]
@@ -10475,21 +12627,30 @@ mod tests {
         let sample_n = |genome_spread: f64, belief_spread: f64| {
             let population = GenomePopulation {
                 spread: genome_spread,
-                cat_belief: CatBeliefPopulation { centre: centre.cat_model, heterogeneity_spread: belief_spread, shared_bias: 0.0 },
+                cat_belief: CatBeliefPopulation {
+                    centre: centre.cat_model,
+                    heterogeneity_spread: belief_spread,
+                    shared_bias: 0.0,
+                },
                 ..GenomePopulation::new(centre, genome_spread)
             };
             let mut rng = Rng::seeded(3);
-            (0..12).map(|_| population.sample(&mut rng)).collect::<Vec<SyndicateGenome>>()
+            (0..12)
+                .map(|_| population.sample(&mut rng))
+                .collect::<Vec<SyndicateGenome>>()
         };
 
         // Belief scatters while the rest of the genome is pinned.
         let beliefs_only = sample_n(0.0, 0.4);
         assert!(
-            beliefs_only.iter().any(|g| g.cat_model != beliefs_only[0].cat_model),
+            beliefs_only
+                .iter()
+                .any(|g| g.cat_model != beliefs_only[0].cat_model),
             "a wide belief spread scatters cat models"
         );
         assert!(
-            beliefs_only.iter().all(|g| g.pricing.hurdle_rate == beliefs_only[0].pricing.hurdle_rate
+            beliefs_only.iter().all(|g| g.pricing.hurdle_rate
+                == beliefs_only[0].pricing.hurdle_rate
                 && g.avt.share_appetite == beliefs_only[0].avt.share_appetite
                 && g.target_line == beliefs_only[0].target_line),
             "a zero genome spread leaves every other trait identical"
@@ -10502,7 +12663,9 @@ mod tests {
             "a zero belief spread leaves every syndicate holding the same model"
         );
         assert!(
-            traits_only.iter().any(|g| g.avt.share_appetite != traits_only[0].avt.share_appetite),
+            traits_only
+                .iter()
+                .any(|g| g.avt.share_appetite != traits_only[0].avt.share_appetite),
             "the general genome spread still scatters the other traits"
         );
     }
@@ -10512,11 +12675,23 @@ mod tests {
         let truth = demonstration_genome().cat_model;
 
         // Homogeneous and biased: every founder holds the same, optimistic model.
-        let homogeneous = CatBeliefPopulation { centre: truth, heterogeneity_spread: 0.0, shared_bias: -0.4 };
+        let homogeneous = CatBeliefPopulation {
+            centre: truth,
+            heterogeneity_spread: 0.0,
+            shared_bias: -0.4,
+        };
         let market = demonstration_market(1).with_cat_beliefs(homogeneous);
-        let founders: Vec<CatModel> = (0..market.roster_size()).map(|i| market.cat_model(SyndicateId(i))).collect();
-        assert!(founders.iter().all(|b| *b == homogeneous.biased_centre()), "a homogeneous population gives every founder one model");
-        assert!(founders[0].annual_frequency < truth.annual_frequency, "and it sits on the optimistic side of the truth");
+        let founders: Vec<CatModel> = (0..market.roster_size())
+            .map(|i| market.cat_model(SyndicateId(i)))
+            .collect();
+        assert!(
+            founders.iter().all(|b| *b == homogeneous.biased_centre()),
+            "a homogeneous population gives every founder one model"
+        );
+        assert!(
+            founders[0].annual_frequency < truth.annual_frequency,
+            "and it sits on the optimistic side of the truth"
+        );
         assert_eq!(
             market.capital_supply().unwrap().population.cat_belief,
             homogeneous,
@@ -10524,11 +12699,27 @@ mod tests {
         );
 
         // Scattered and unbiased: founders' beliefs straddle the truth.
-        let scattered = CatBeliefPopulation { centre: truth, heterogeneity_spread: 0.45, shared_bias: 0.0 };
+        let scattered = CatBeliefPopulation {
+            centre: truth,
+            heterogeneity_spread: 0.45,
+            shared_bias: 0.0,
+        };
         let market = demonstration_market(1).with_cat_beliefs(scattered);
-        let founders: Vec<CatModel> = (0..market.roster_size()).map(|i| market.cat_model(SyndicateId(i))).collect();
-        assert!(founders.iter().any(|b| b.annual_frequency > truth.annual_frequency), "some founders are pessimistic");
-        assert!(founders.iter().any(|b| b.annual_frequency < truth.annual_frequency), "others optimistic");
+        let founders: Vec<CatModel> = (0..market.roster_size())
+            .map(|i| market.cat_model(SyndicateId(i)))
+            .collect();
+        assert!(
+            founders
+                .iter()
+                .any(|b| b.annual_frequency > truth.annual_frequency),
+            "some founders are pessimistic"
+        );
+        assert!(
+            founders
+                .iter()
+                .any(|b| b.annual_frequency < truth.annual_frequency),
+            "others optimistic"
+        );
     }
 
     #[test]
@@ -10543,7 +12734,10 @@ mod tests {
         );
         // The calibration fact this issue starts from: with belief centred exactly
         // on the truth, the reference market never puts a syndicate on the floor.
-        assert_eq!(failed, 0, "the correctly calibrated reference market produces no insolvency");
+        assert_eq!(
+            failed, 0,
+            "the correctly calibrated reference market produces no insolvency"
+        );
     }
 
     #[test]
@@ -10553,8 +12747,18 @@ mod tests {
             seeds: vec![1, 2],
             capital_scale: 1.0,
             arms: vec![
-                HomogeneityArm { name: "homogeneous_calibrated".into(), heterogeneity_spread: 0.02, shared_bias: 0.0, herding: None },
-                HomogeneityArm { name: "scattered_calibrated".into(), heterogeneity_spread: 0.40, shared_bias: 0.0, herding: None },
+                HomogeneityArm {
+                    name: "homogeneous_calibrated".into(),
+                    heterogeneity_spread: 0.02,
+                    shared_bias: 0.0,
+                    herding: None,
+                },
+                HomogeneityArm {
+                    name: "scattered_calibrated".into(),
+                    heterogeneity_spread: 0.40,
+                    shared_bias: 0.0,
+                    herding: None,
+                },
             ],
         };
         let rows = run_homogeneity_sweep(&sweep);
@@ -10564,14 +12768,27 @@ mod tests {
         // A calibrated population is not biased against the truth, whatever its
         // spread: the market's mean belief carries the true cat load.
         for row in &rows {
-            assert!((row.belief_load_ratio - 1.0).abs() < 0.15, "{} believes {:.2}x the true cat load", row.arm, row.belief_load_ratio);
-            assert_eq!(row.insolvencies, 0, "a calibrated market puts nobody on the floor");
+            assert!(
+                (row.belief_load_ratio - 1.0).abs() < 0.15,
+                "{} believes {:.2}x the true cat load",
+                row.arm,
+                row.belief_load_ratio
+            );
+            assert_eq!(
+                row.insolvencies, 0,
+                "a calibrated market puts nobody on the floor"
+            );
         }
     }
 
     /// The arms the systemic-risk tests below share: everything equal but belief.
     fn belief_arm(name: &str, spread: f64, bias: f64, herding: Option<f64>) -> HomogeneityArm {
-        HomogeneityArm { name: name.to_string(), heterogeneity_spread: spread, shared_bias: bias, herding }
+        HomogeneityArm {
+            name: name.to_string(),
+            heterogeneity_spread: spread,
+            shared_bias: bias,
+            herding,
+        }
     }
 
     /// Seeds a belief arm produced at least one insolvency at, over `SWEEP_YEARS`.
@@ -10598,13 +12815,17 @@ mod tests {
     fn seeds_with_failure_over(seeds: &[u64], arm: &HomogeneityArm) -> usize {
         seeds
             .iter()
-            .filter(|&&seed| run_homogeneity_arm(arm, seed, SWEEP_YEARS, FAILURE_CAPITAL_SCALE).insolvencies > 0)
+            .filter(|&&seed| {
+                run_homogeneity_arm(arm, seed, SWEEP_YEARS, FAILURE_CAPITAL_SCALE).insolvencies > 0
+            })
             .count()
     }
     fn seeds_with_failure(arm: &HomogeneityArm) -> usize {
         SWEEP_SEEDS
             .iter()
-            .filter(|&&seed| run_homogeneity_arm(arm, seed, SWEEP_YEARS, FAILURE_CAPITAL_SCALE).insolvencies > 0)
+            .filter(|&&seed| {
+                run_homogeneity_arm(arm, seed, SWEEP_YEARS, FAILURE_CAPITAL_SCALE).insolvencies > 0
+            })
             .count()
     }
 
@@ -10614,24 +12835,52 @@ mod tests {
         // believes catastrophe costs a fraction of what it does, and — being
         // homogeneous — they all believe the same fraction. The knob is exactly
         // cubic in the believed load, so the mispricing is legible from the row.
-        let biased = run_homogeneity_arm(&belief_arm("homogeneous_biased", 0.02, -0.6, None), 1, 4, 1.0);
-        assert!(biased.belief_load_ratio < 0.1, "the biased market believes {:.3}x the true cat load", biased.belief_load_ratio);
-        assert!(biased.belief_dispersion < 0.02, "and it agrees with itself: dispersion {:.3}", biased.belief_dispersion);
+        let biased = run_homogeneity_arm(
+            &belief_arm("homogeneous_biased", 0.02, -0.6, None),
+            1,
+            4,
+            1.0,
+        );
+        assert!(
+            biased.belief_load_ratio < 0.1,
+            "the biased market believes {:.3}x the true cat load",
+            biased.belief_load_ratio
+        );
+        assert!(
+            biased.belief_dispersion < 0.02,
+            "and it agrees with itself: dispersion {:.3}",
+            biased.belief_dispersion
+        );
 
-        let calibrated = run_homogeneity_arm(&belief_arm("scattered_calibrated", 0.45, 0.0, None), 1, 4, 1.0);
-        assert!((calibrated.belief_load_ratio - 1.0).abs() < 0.2, "an unbiased population carries the true load on average: {:.3}", calibrated.belief_load_ratio);
-        assert!(calibrated.belief_dispersion > 0.1, "while scattering widely around it: {:.3}", calibrated.belief_dispersion);
+        let calibrated = run_homogeneity_arm(
+            &belief_arm("scattered_calibrated", 0.45, 0.0, None),
+            1,
+            4,
+            1.0,
+        );
+        assert!(
+            (calibrated.belief_load_ratio - 1.0).abs() < 0.2,
+            "an unbiased population carries the true load on average: {:.3}",
+            calibrated.belief_load_ratio
+        );
+        assert!(
+            calibrated.belief_dispersion > 0.1,
+            "while scattering widely around it: {:.3}",
+            calibrated.belief_dispersion
+        );
     }
 
     #[test]
-    #[ignore = "slow lane: phenomenon experiment — cargo test -- --ignored"]
-    fn a_homogeneous_and_biased_market_fails_where_a_correctly_calibrated_one_never_does() {
+    fn slow_a_homogeneous_and_biased_market_fails_where_a_correctly_calibrated_one_never_does() {
         // The systemic-risk condition. Same seeds, same true cat process, same
         // insureds, same capital: only belief differs.
         // The claim is about a population of runs, not one trajectory: over a
         // spread of seeds the biased market reaches the zero floor again and again
         // while the calibrated ones never do once.
-        let biased = seeds_with_failure_over(&FAILURE_SEEDS, &belief_arm("homogeneous_biased", 0.02, -0.6, None));
+        let biased = seeds_with_failure_over(
+            &FAILURE_SEEDS,
+            &belief_arm("homogeneous_biased", 0.02, -0.6, None),
+        );
         assert!(
             biased >= 4,
             "the homogeneous, biased market reaches the zero floor repeatedly, on {biased}/{} seeds",
@@ -10640,17 +12889,28 @@ mod tests {
 
         // Homogeneity ALONE is harmless — this is the control that makes the claim
         // about shared *error*, not about agreement.
-        let homogeneous_and_right = seeds_with_failure_over(&FAILURE_SEEDS, &belief_arm("homogeneous_calibrated", 0.02, 0.0, None));
-        assert_eq!(homogeneous_and_right, 0, "a homogeneous but correctly calibrated market never reaches the floor");
+        let homogeneous_and_right = seeds_with_failure_over(
+            &FAILURE_SEEDS,
+            &belief_arm("homogeneous_calibrated", 0.02, 0.0, None),
+        );
+        assert_eq!(
+            homogeneous_and_right, 0,
+            "a homogeneous but correctly calibrated market never reaches the floor"
+        );
 
         // And a population scattered AROUND the truth diversifies its error away.
-        let scattered_and_right = seeds_with_failure_over(&FAILURE_SEEDS, &belief_arm("scattered_calibrated", 0.45, 0.0, None));
-        assert_eq!(scattered_and_right, 0, "a widely scattered, unbiased market never reaches the floor");
+        let scattered_and_right = seeds_with_failure_over(
+            &FAILURE_SEEDS,
+            &belief_arm("scattered_calibrated", 0.45, 0.0, None),
+        );
+        assert_eq!(
+            scattered_and_right, 0,
+            "a widely scattered, unbiased market never reaches the floor"
+        );
     }
 
     #[test]
-    #[ignore = "slow lane: phenomenon experiment — cargo test -- --ignored"]
-    fn the_belief_effect_survives_with_the_price_herding_channel_switched_off() {
+    fn slow_the_belief_effect_survives_with_the_price_herding_channel_switched_off() {
         // #3 is convergence on a shared PRICE; #14 is convergence on a shared MODEL.
         // With herding susceptibility pinned at zero every follower quotes its own
         // blind price and anchors toward nobody — and the belief effect is untouched.
@@ -10661,19 +12921,25 @@ mod tests {
         // removed entirely. Same panel, same threshold, same controls as the
         // herded experiment — so "survives" is a like-for-like comparison of two
         // failure rates rather than a floor the price-off arm only has to clear.
-        let biased = seeds_with_failure_over(&FAILURE_SEEDS, &belief_arm("homogeneous_biased", 0.02, -0.6, Some(0.0)));
+        let biased = seeds_with_failure_over(
+            &FAILURE_SEEDS,
+            &belief_arm("homogeneous_biased", 0.02, -0.6, Some(0.0)),
+        );
         assert!(
             biased >= 4,
             "the biased market still fails repeatedly with no price herding at all: {biased}/{}",
             FAILURE_SEEDS.len()
         );
-        let calibrated = seeds_with_failure_over(&FAILURE_SEEDS, &belief_arm("homogeneous_calibrated", 0.02, 0.0, Some(0.0)));
+        let calibrated = seeds_with_failure_over(
+            &FAILURE_SEEDS,
+            &belief_arm("homogeneous_calibrated", 0.02, 0.0, Some(0.0)),
+        );
         assert_eq!(calibrated, 0, "and the calibrated market still never fails");
     }
 
     #[test]
-    #[ignore = "slow lane: phenomenon experiment — cargo test -- --ignored"]
-    fn varying_price_herding_at_fixed_belief_moves_outcomes_without_reproducing_the_belief_effect() {
+    fn slow_varying_price_herding_at_fixed_belief_moves_outcomes_without_reproducing_the_belief_effect()
+     {
         // The other direction of the orthogonality claim. It used to read as
         // "herding changes nothing", which passed only because the channel was
         // inert: the herding weight moved a quote that panel formation discarded
@@ -10683,8 +12949,18 @@ mod tests {
         let mut herded_failures = 0;
         let mut moves: Vec<f64> = Vec::new();
         for seed in HERDING_SEEDS {
-            let quiet = run_homogeneity_arm(&belief_arm("fixed_belief", 0.02, -0.6, Some(0.0)), seed, SWEEP_YEARS, 1.0);
-            let herded = run_homogeneity_arm(&belief_arm("fixed_belief", 0.02, -0.6, Some(0.95)), seed, SWEEP_YEARS, 1.0);
+            let quiet = run_homogeneity_arm(
+                &belief_arm("fixed_belief", 0.02, -0.6, Some(0.0)),
+                seed,
+                SWEEP_YEARS,
+                1.0,
+            );
+            let herded = run_homogeneity_arm(
+                &belief_arm("fixed_belief", 0.02, -0.6, Some(0.95)),
+                seed,
+                SWEEP_YEARS,
+                1.0,
+            );
             assert_eq!(quiet.herding, 0.0);
             assert_eq!(herded.herding, 0.95);
             quiet_failures += quiet.insolvencies;
@@ -10719,8 +12995,12 @@ mod tests {
         // What it does NOT do is reproduce the belief effect: a correctly
         // calibrated population never reaches the zero floor however hard its
         // followers herd. Shared error is what kills, not shared price.
-        let herded_and_right = seeds_with_failure(&belief_arm("fixed_belief", 0.02, 0.0, Some(0.95)));
-        assert_eq!(herded_and_right, 0, "price herding alone never floors a correctly calibrated market");
+        let herded_and_right =
+            seeds_with_failure(&belief_arm("fixed_belief", 0.02, 0.0, Some(0.95)));
+        assert_eq!(
+            herded_and_right, 0,
+            "price herding alone never floors a correctly calibrated market"
+        );
     }
 
     #[test]
@@ -10732,7 +13012,10 @@ mod tests {
         let mut independent = demonstration_market(2024).with_herding_susceptibility(0.0);
         let quiet = independent.run(10);
         let conceded_quiet: usize = quiet.iter().map(|r| r.concessive_subscriptions).sum();
-        assert_eq!(conceded_quiet, 0, "an independent market never writes below its own view");
+        assert_eq!(
+            conceded_quiet, 0,
+            "an independent market never writes below its own view"
+        );
 
         let mut herded = demonstration_market(2024).with_herding_susceptibility(0.9);
         let loud = herded.run(10);
@@ -10746,29 +13029,61 @@ mod tests {
     #[test]
     fn the_sweep_emission_is_machine_readable_and_csv_and_json_agree() {
         let rows = vec![
-            run_homogeneity_arm(&belief_arm("homogeneous_biased", 0.02, -0.6, Some(0.0)), 1, 3, 1.0),
-            run_homogeneity_arm(&belief_arm("scattered_calibrated", 0.45, 0.0, Some(0.0)), 1, 3, 1.0),
+            run_homogeneity_arm(
+                &belief_arm("homogeneous_biased", 0.02, -0.6, Some(0.0)),
+                1,
+                3,
+                1.0,
+            ),
+            run_homogeneity_arm(
+                &belief_arm("scattered_calibrated", 0.45, 0.0, Some(0.0)),
+                1,
+                3,
+                1.0,
+            ),
         ];
 
         let csv = homogeneity_rows_to_csv(&rows);
         let lines: Vec<&str> = csv.lines().collect();
         assert_eq!(lines.len(), 3, "one header line then one row per arm-seed");
-        assert_eq!(lines[0], HomogeneityRow::CSV_HEADER, "the first line is the documented header");
+        assert_eq!(
+            lines[0],
+            HomogeneityRow::CSV_HEADER,
+            "the first line is the documented header"
+        );
         let width = HomogeneityRow::CSV_HEADER.split(',').count();
         for line in &lines[1..] {
-            assert_eq!(line.split(',').count(), width, "every row has the header's width: {line}");
+            assert_eq!(
+                line.split(',').count(),
+                width,
+                "every row has the header's width: {line}"
+            );
         }
-        assert!(lines[1].starts_with("homogeneous_biased,1,"), "the arm and its seed lead the row: {}", lines[1]);
+        assert!(
+            lines[1].starts_with("homogeneous_biased,1,"),
+            "the arm and its seed lead the row: {}",
+            lines[1]
+        );
 
         // JSON renders the same cells through the same columns, so the two emissions
         // cannot drift: every CSV cell appears verbatim in the JSON object.
         let json = homogeneity_rows_to_json(&rows);
         assert!(json.starts_with('[') && json.ends_with(']'));
-        assert!(json.contains("\"arm\":\"homogeneous_biased\""), "the one string field is quoted: {json}");
+        assert!(
+            json.contains("\"arm\":\"homogeneous_biased\""),
+            "the one string field is quoted: {json}"
+        );
         for (i, line) in lines[1..].iter().enumerate() {
             for (cell, (key, _)) in line.split(',').zip(rows[i].columns().iter()) {
-                let rendered = if *key == "arm" { format!("\"{key}\":\"{cell}\"") } else { format!("\"{key}\":{cell}") };
-                assert!(json.contains(&rendered), "JSON carries the CSV cell {rendered}");
+                let rendered = if *key == "arm" {
+                    format!("\"{key}\":\"{cell}\"")
+                } else {
+                    format!("\"{key}\":{cell}")
+                };
+                assert!(
+                    json.contains(&rendered),
+                    "JSON carries the CSV cell {rendered}"
+                );
             }
         }
     }
@@ -10783,15 +13098,22 @@ mod tests {
         // NOT a draw from the population prior it would have come from under #8.
         let winner = test_genome(0.9);
         let prior = GenomePopulation::new(test_genome(0.2), 0.0);
-        let inheritance = Inheritance { mutation_rate: 0.0, selection_strength: 1.0 };
+        let inheritance = Inheritance {
+            mutation_rate: 0.0,
+            selection_strength: 1.0,
+        };
         let mut rng = Rng::seeded(3);
 
         let child = inheritance.draw(&[(winner, 0.15)], &prior, &mut rng);
 
-        assert_eq!(child, winner, "the entrant inherits the profitable incumbent's genome wholesale");
+        assert_eq!(
+            child, winner,
+            "the entrant inherits the profitable incumbent's genome wholesale"
+        );
     }
     #[test]
-    fn a_loss_making_incumbent_is_never_a_parent_and_an_unprofitable_market_falls_back_to_the_prior() {
+    fn a_loss_making_incumbent_is_never_a_parent_and_an_unprofitable_market_falls_back_to_the_prior()
+     {
         // #12: inheritance is success-weighted, so a genome that lost money cannot
         // seed new capacity however common it is. And when NOTHING in the market is
         // making money there is no success to imitate — the entrant comes off the
@@ -10800,17 +13122,27 @@ mod tests {
         let loser = test_genome(0.2);
         let centre = test_genome(0.35);
         let prior = GenomePopulation::new(centre, 0.0);
-        let inheritance = Inheritance { mutation_rate: 0.0, selection_strength: 1.0 };
+        let inheritance = Inheritance {
+            mutation_rate: 0.0,
+            selection_strength: 1.0,
+        };
         let mut rng = Rng::seeded(11);
 
         let pool = [(loser, -0.2), (winner, 0.1), (loser, -0.05)];
         for _ in 0..50 {
-            assert_eq!(inheritance.draw(&pool, &prior, &mut rng), winner, "only the profitable incumbent can be a parent");
+            assert_eq!(
+                inheritance.draw(&pool, &prior, &mut rng),
+                winner,
+                "only the profitable incumbent can be a parent"
+            );
         }
 
         let all_losing = [(loser, -0.2), (winner, -0.01)];
         let child = inheritance.draw(&all_losing, &prior, &mut rng);
-        assert_eq!(child, centre, "with no profitable incumbent to imitate, the entrant comes off the prior");
+        assert_eq!(
+            child, centre,
+            "with no profitable incumbent to imitate, the entrant comes off the prior"
+        );
     }
 
     #[test]
@@ -10825,16 +13157,31 @@ mod tests {
         let pool = [(weak, 0.02), (strong, 0.20)];
 
         let share = |strength: f64| {
-            let inheritance = Inheritance { mutation_rate: 0.0, selection_strength: strength };
+            let inheritance = Inheritance {
+                mutation_rate: 0.0,
+                selection_strength: strength,
+            };
             let mut rng = Rng::seeded(29);
-            (0..400).filter(|_| inheritance.draw(&pool, &prior, &mut rng) == strong).count() as f64 / 400.0
+            (0..400)
+                .filter(|_| inheritance.draw(&pool, &prior, &mut rng) == strong)
+                .count() as f64
+                / 400.0
         };
 
         let flat = share(0.0);
         let sharp = share(40.0);
-        assert!((flat - 0.5).abs() < 0.1, "zero selection strength imitates the profitable pool uniformly, got {flat}");
-        assert!(sharp > 0.9, "a strong weighting crowds the draw onto the best performer, got {sharp}");
-        assert!(sharp > flat, "raising the weighting concentrates selection: {sharp} !> {flat}");
+        assert!(
+            (flat - 0.5).abs() < 0.1,
+            "zero selection strength imitates the profitable pool uniformly, got {flat}"
+        );
+        assert!(
+            sharp > 0.9,
+            "a strong weighting crowds the draw onto the best performer, got {sharp}"
+        );
+        assert!(
+            sharp > flat,
+            "raising the weighting concentrates selection: {sharp} !> {flat}"
+        );
     }
 
     #[test]
@@ -10847,11 +13194,19 @@ mod tests {
         let parent = test_genome(0.6);
         let prior = GenomePopulation::new(test_genome(0.1), 0.0);
         let rate = 0.2;
-        let inheritance = Inheritance { mutation_rate: rate, selection_strength: 1.0 };
+        let inheritance = Inheritance {
+            mutation_rate: rate,
+            selection_strength: 1.0,
+        };
         let mut rng = Rng::seeded(5);
 
-        let children: Vec<SyndicateGenome> = (0..200).map(|_| inheritance.draw(&[(parent, 0.1)], &prior, &mut rng)).collect();
-        assert!(children.iter().any(|c| *c != parent), "mutation makes a child differ from its parent");
+        let children: Vec<SyndicateGenome> = (0..200)
+            .map(|_| inheritance.draw(&[(parent, 0.1)], &prior, &mut rng))
+            .collect();
+        assert!(
+            children.iter().any(|c| *c != parent),
+            "mutation makes a child differ from its parent"
+        );
 
         let varies = |f: fn(&SyndicateGenome) -> f64| {
             let values: Vec<f64> = children.iter().map(f).collect();
@@ -10860,27 +13215,65 @@ mod tests {
             (lo, hi)
         };
         let within = |(lo, hi): (f64, f64), base: f64| {
-            assert!(lo < base && hi > base, "the trait mutates in both directions around {base}: [{lo}, {hi}]");
-            assert!(lo >= base - base.abs() * rate - 1e-9 && hi <= base + base.abs() * rate + 1e-9, "mutation stays bounded: [{lo}, {hi}] around {base}");
+            assert!(
+                lo < base && hi > base,
+                "the trait mutates in both directions around {base}: [{lo}, {hi}]"
+            );
+            assert!(
+                lo >= base - base.abs() * rate - 1e-9 && hi <= base + base.abs() * rate + 1e-9,
+                "mutation stays bounded: [{lo}, {hi}] around {base}"
+            );
         };
-        within(varies(|g| g.pricing.hurdle_rate), parent.pricing.hurdle_rate);
-        within(varies(|g| g.pricing.credibility_k), parent.pricing.credibility_k);
+        within(
+            varies(|g| g.pricing.hurdle_rate),
+            parent.pricing.hurdle_rate,
+        );
+        within(
+            varies(|g| g.pricing.credibility_k),
+            parent.pricing.credibility_k,
+        );
         within(varies(|g| g.avt.share_appetite), parent.avt.share_appetite);
-        within(varies(|g| g.avt.headroom_responsiveness), parent.avt.headroom_responsiveness);
-        within(varies(|g| g.exposure.solvency_fraction), parent.exposure.solvency_fraction);
-        within(varies(|g| g.distribution.payout_fraction), parent.distribution.payout_fraction);
-        within(varies(|g| g.herding_susceptibility), parent.herding_susceptibility);
+        within(
+            varies(|g| g.avt.headroom_responsiveness),
+            parent.avt.headroom_responsiveness,
+        );
+        within(
+            varies(|g| g.exposure.solvency_fraction),
+            parent.exposure.solvency_fraction,
+        );
+        within(
+            varies(|g| g.distribution.payout_fraction),
+            parent.distribution.payout_fraction,
+        );
+        within(
+            varies(|g| g.herding_susceptibility),
+            parent.herding_susceptibility,
+        );
         within(varies(|g| g.target_line), parent.target_line);
-        within(varies(|g| g.cat_model.annual_frequency), parent.cat_model.annual_frequency);
+        within(
+            varies(|g| g.cat_model.annual_frequency),
+            parent.cat_model.annual_frequency,
+        );
 
         // The reserving bias is a signed error centred near zero, so it mutates
         // ADDITIVELY — a fractional mutation of a zero bias would never move.
         let (lo, hi) = varies(|g| g.reserving_bias);
-        assert!(lo < parent.reserving_bias && hi > parent.reserving_bias, "a zero reserving bias still mutates: [{lo}, {hi}]");
-        assert!(lo >= parent.reserving_bias - rate - 1e-9 && hi <= parent.reserving_bias + rate + 1e-9, "additive mutation stays bounded: [{lo}, {hi}]");
+        assert!(
+            lo < parent.reserving_bias && hi > parent.reserving_bias,
+            "a zero reserving bias still mutates: [{lo}, {hi}]"
+        );
+        assert!(
+            lo >= parent.reserving_bias - rate - 1e-9 && hi <= parent.reserving_bias + rate + 1e-9,
+            "additive mutation stays bounded: [{lo}, {hi}]"
+        );
 
         // Non-selectable numerical calibration is carried across, never mutated.
-        assert!(children.iter().all(|c| c.exposure.tail_trials == parent.exposure.tail_trials), "Monte-Carlo trial counts are calibration, not traits");
+        assert!(
+            children
+                .iter()
+                .all(|c| c.exposure.tail_trials == parent.exposure.tail_trials),
+            "Monte-Carlo trial counts are calibration, not traits"
+        );
     }
 
     #[test]
@@ -10889,7 +13282,10 @@ mod tests {
         // parameters of the incumbents that made money. The prior is deliberately
         // set to a genome no incumbent holds, so an entrant that resembles the
         // incumbents cannot have come off the prior.
-        let alien = SyndicateGenome { target_line: 0.9, ..test_genome(0.5) };
+        let alien = SyndicateGenome {
+            target_line: 0.9,
+            ..test_genome(0.5)
+        };
         let supply = |inheritance| CapitalSupply {
             hurdle_return: 0.002,
             marginal_return_slope: 0.00001,
@@ -10899,7 +13295,10 @@ mod tests {
             inheritance,
         };
 
-        let mut inherited = small_market(5).with_capital_supply(supply(Some(Inheritance { mutation_rate: 0.05, selection_strength: 5.0 })));
+        let mut inherited = small_market(5).with_capital_supply(supply(Some(Inheritance {
+            mutation_rate: 0.05,
+            selection_strength: 5.0,
+        })));
         let incumbents = inherited.roster_size();
         inherited.run(10);
         assert!(inherited.roster_size() > incumbents, "capacity forms");
@@ -10908,7 +13307,10 @@ mod tests {
             let incumbent_line = test_genome(0.5).target_line;
             // Generous against 0.9: later entrants inherit from earlier entrants,
             // so mutation compounds a little down the generations.
-            assert!((line - incumbent_line).abs() < incumbent_line * 0.15, "entrant {i} inherits the incumbents' target line, got {line}");
+            assert!(
+                (line - incumbent_line).abs() < incumbent_line * 0.15,
+                "entrant {i} inherits the incumbents' target line, got {line}"
+            );
         }
 
         // Control: the same market with inheritance switched off replenishes from
@@ -10916,10 +13318,16 @@ mod tests {
         let mut from_prior = small_market(5).with_capital_supply(supply(None));
         let incumbents = from_prior.roster_size();
         from_prior.run(10);
-        assert!(from_prior.roster_size() > incumbents, "capacity forms in the control too");
+        assert!(
+            from_prior.roster_size() > incumbents,
+            "capacity forms in the control too"
+        );
         for i in incumbents..from_prior.roster_size() {
             let line = from_prior.genome(SyndicateId(i)).target_line;
-            assert!((line - 0.9).abs() < 1e-9, "without inheritance the entrant comes off the prior, got {line}");
+            assert!(
+                (line - 0.9).abs() < 1e-9,
+                "without inheritance the entrant comes off the prior, got {line}"
+            );
         }
     }
 
@@ -10935,12 +13343,19 @@ mod tests {
             formation_lag: 2,
             entrant_capital: 400.0,
             population: GenomePopulation::new(test_genome(0.5), 0.2),
-            inheritance: Some(Inheritance { mutation_rate: 0.05, selection_strength: 8.0 }),
+            inheritance: Some(Inheritance {
+                mutation_rate: 0.05,
+                selection_strength: 8.0,
+            }),
         };
         let mut market = small_market(5).with_capital_supply(supply);
         let founders = market.roster_size();
         for i in 0..founders {
-            assert_eq!(market.realised_return(SyndicateId(i)), 0.0, "a founder opens with no track record");
+            assert_eq!(
+                market.realised_return(SyndicateId(i)),
+                0.0,
+                "a founder opens with no track record"
+            );
         }
 
         let mut entrant: Option<SyndicateId> = None;
@@ -10948,12 +13363,19 @@ mod tests {
             let report = market.step_year();
             if report.entrants > 0 && entrant.is_none() {
                 let id = SyndicateId(market.roster_size() - 1);
-                assert_eq!(market.realised_return(id), 0.0, "an entrant's first year is its first record, not an inherited one");
+                assert_eq!(
+                    market.realised_return(id),
+                    0.0,
+                    "an entrant's first year is its first record, not an inherited one"
+                );
                 entrant = Some(id);
             }
         }
         let entrant = entrant.expect("capacity forms");
-        assert!(market.realised_return(entrant) != 0.0, "once it has traded, the entrant carries its own record");
+        assert!(
+            market.realised_return(entrant) != 0.0,
+            "once it has traded, the entrant carries its own record"
+        );
         assert!(
             (0..founders).any(|i| market.realised_return(SyndicateId(i)) > 0.0),
             "incumbents that made money carry a positive track record for capital to imitate"
@@ -10977,8 +13399,8 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "slow lane: phenomenon experiment — cargo test -- --ignored"]
-    fn over_two_centuries_the_genome_distribution_settles_on_an_attractor_rather_than_diffusing() {
+    fn slow_over_two_centuries_the_genome_distribution_settles_on_an_attractor_rather_than_diffusing()
+     {
         // #12, the whole point. Over a 200+ year horizon, insolvency culling and
         // success-weighted inheritance together hold the genome distribution
         // somewhere the market found for itself: the population mean is stationary
@@ -11000,12 +13422,19 @@ mod tests {
         // held for four years or four rewrites. If one of them breaks, something
         // real has changed; that is a finding, not a test to relax.
         let years = 205;
-        let evolutionary = demonstration_market(7).capital_supply().expect("the reference market has entry wired").inheritance;
-        assert!(evolutionary.is_some(), "the reference market evolves its genome by default (#12)");
+        let evolutionary = demonstration_market(7)
+            .capital_supply()
+            .expect("the reference market has entry wired")
+            .inheritance;
+        assert!(
+            evolutionary.is_some(),
+            "the reference market evolves its genome by default (#12)"
+        );
 
         // The traits are read together: selection acts on the WHOLE genome, so the
         // claim is about the genome distribution, not one lucky parameter.
-        let traits: [(&str, fn(&SyndicateGenome) -> f64); 6] = [
+        type Trait = (&'static str, fn(&SyndicateGenome) -> f64);
+        let traits: [Trait; 6] = [
             ("hurdle rate", |g| g.pricing.hurdle_rate),
             ("reserving bias", |g| g.reserving_bias),
             ("herding susceptibility", |g| g.herding_susceptibility),
@@ -11019,7 +13448,12 @@ mod tests {
             let mut path: Vec<Vec<(f64, f64)>> = Vec::with_capacity(years);
             for _ in 0..years {
                 market.step_year();
-                path.push(traits.iter().map(|&(_, f)| genome_distribution(&market, f)).collect());
+                path.push(
+                    traits
+                        .iter()
+                        .map(|&(_, f)| genome_distribution(&market, f))
+                        .collect(),
+                );
             }
             path
         };
@@ -11088,7 +13522,7 @@ mod tests {
         // favours, and which way. That claim moved three times (#12 to #31 to #36)
         // and ended up asserted on a 0.005 margin on one seed; it now lives on its
         // own, over a fixed seed panel, in
-        // `selection_shows_no_consistent_direction_in_the_reserving_bias_across_the_seed_panel`
+        // `slow_selection_shows_no_consistent_direction_in_the_reserving_bias_across_the_seed_panel`
         // (#44). Splitting it out costs the three claims above nothing: they are
         // about where the distribution sits and how wide it is, not about which way
         // it was pushed.
@@ -11112,8 +13546,7 @@ mod tests {
     const DIRECTIONAL_SELECTION_AGREEING_SEEDS: usize = 7;
 
     #[test]
-    #[ignore = "slow lane: phenomenon experiment — cargo test -- --ignored"]
-    fn selection_shows_no_consistent_direction_in_the_reserving_bias_across_the_seed_panel() {
+    fn slow_selection_shows_no_consistent_direction_in_the_reserving_bias_across_the_seed_panel() {
         // #44. The DIRECTION of selection, split out of the attractor test above
         // and read the only way a direction can honestly be read: over a panel of
         // seeds fixed in advance, counting how many agree on the sign.
@@ -11144,7 +13577,10 @@ mod tests {
             .capital_supply()
             .expect("the reference market has entry wired")
             .inheritance;
-        assert!(evolutionary.is_some(), "the reference market evolves its genome by default (#12)");
+        assert!(
+            evolutionary.is_some(),
+            "the reference market evolves its genome by default (#12)"
+        );
 
         // The population's mean reserving bias, averaged over the run's second
         // half so the reading is of the settled population, not the founders.
@@ -11165,7 +13601,12 @@ mod tests {
         // the same market replenishing its entrants from the fixed prior.
         let gaps: Vec<(u64, f64)> = DIRECTIONAL_SELECTION_SEEDS
             .iter()
-            .map(|&seed| (seed, settled_mean_bias(seed, evolutionary) - settled_mean_bias(seed, None)))
+            .map(|&seed| {
+                (
+                    seed,
+                    settled_mean_bias(seed, evolutionary) - settled_mean_bias(seed, None),
+                )
+            })
             .collect();
         let agreeing = gaps.iter().filter(|(_, gap)| *gap > 0.0).count();
         assert!(
@@ -11177,7 +13618,11 @@ mod tests {
         // And the panel mean is inside its own noise: not merely short of the
         // agreement bar, but statistically indistinguishable from no push at all.
         let mean_gap = gaps.iter().map(|(_, g)| g).sum::<f64>() / gaps.len() as f64;
-        let variance = gaps.iter().map(|(_, g)| (g - mean_gap).powi(2)).sum::<f64>() / (gaps.len() - 1) as f64;
+        let variance = gaps
+            .iter()
+            .map(|(_, g)| (g - mean_gap).powi(2))
+            .sum::<f64>()
+            / (gaps.len() - 1) as f64;
         let standard_error = (variance / gaps.len() as f64).sqrt();
         assert!(
             mean_gap.abs() < 2.0 * standard_error,
@@ -11201,16 +13646,38 @@ mod tests {
         let mean = |f: fn(&SyndicateGenome) -> f64| {
             solvent.iter().map(|&id| f(&market.genome(id))).sum::<f64>() / solvent.len() as f64
         };
-        assert!((report.mean_hurdle_rate - mean(|g| g.pricing.hurdle_rate)).abs() < 1e-9, "the row carries the population's mean hurdle rate");
-        assert!((report.mean_share_appetite - mean(|g| g.avt.share_appetite)).abs() < 1e-9, "and its mean share-appetite");
-        assert!((report.mean_reserving_bias - mean(|g| g.reserving_bias)).abs() < 1e-9, "and its mean reserving bias");
-        assert!((report.mean_herding_susceptibility - mean(|g| g.herding_susceptibility)).abs() < 1e-9, "and its mean herding susceptibility");
-        assert!(report.hurdle_rate_spread > 0.0, "the founders are heterogeneous, so the distribution has width");
+        assert!(
+            (report.mean_hurdle_rate - mean(|g| g.pricing.hurdle_rate)).abs() < 1e-9,
+            "the row carries the population's mean hurdle rate"
+        );
+        assert!(
+            (report.mean_share_appetite - mean(|g| g.avt.share_appetite)).abs() < 1e-9,
+            "and its mean share-appetite"
+        );
+        assert!(
+            (report.mean_reserving_bias - mean(|g| g.reserving_bias)).abs() < 1e-9,
+            "and its mean reserving bias"
+        );
+        assert!(
+            (report.mean_herding_susceptibility - mean(|g| g.herding_susceptibility)).abs() < 1e-9,
+            "and its mean herding susceptibility"
+        );
+        assert!(
+            report.hurdle_rate_spread > 0.0,
+            "the founders are heterogeneous, so the distribution has width"
+        );
 
-        for column in ["mean_hurdle_rate", "hurdle_rate_spread", "mean_share_appetite", "mean_reserving_bias", "mean_herding_susceptibility"] {
-            assert!(YearReport::CSV_HEADER.split(',').any(|c| c == column), "{column} is emitted in the documented header");
+        for column in [
+            "mean_hurdle_rate",
+            "hurdle_rate_spread",
+            "mean_share_appetite",
+            "mean_reserving_bias",
+            "mean_herding_susceptibility",
+        ] {
+            assert!(
+                YearReport::CSV_HEADER.split(',').any(|c| c == column),
+                "{column} is emitted in the documented header"
+            );
         }
     }
-
 }
-

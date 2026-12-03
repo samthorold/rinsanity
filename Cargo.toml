@@ -4,3 +4,12 @@ version = "0.1.0"
 edition = "2024"
 
 [dependencies]
+
+# The tests run multi-decade market simulations, so they build optimised (the
+# Commons' Rust Guide, Tooling). Dependencies compile once and rarely change;
+# this crate is the hot one. `cargo build` and `cargo run` stay debug builds.
+[profile.test.package."*"]
+opt-level = 3
+
+[profile.test.package.rinsanity]
+opt-level = 3

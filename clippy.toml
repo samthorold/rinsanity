@@ -1,0 +1,4 @@
+disallowed-types = [
+    { path = "std::collections::HashMap", reason = "output must not depend on hash order (the Commons' Rust Guide, Testing): use BTreeMap, or rustc_hash::FxHashMap for lookups only" },
+    { path = "std::collections::HashSet", reason = "output must not depend on hash order (the Commons' Rust Guide, Testing): use BTreeSet, or rustc_hash::FxHashSet for lookups only" },
+]

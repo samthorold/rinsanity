@@ -1,6 +1,6 @@
 # rinsanity — System Design
 
-How we model the Lloyd's of London specialty insurance market. This layer is our opinion about which domain rules (see [`domain-source-material.md`](../../domain-source-material.md)) we carry forward, which we simplify, and what shape the model takes. It is the bridge between the domain and the code, and it describes the design as a whole — the end state — and why it must be that way. It does not track build order or implementation status; the code is the record of what currently exists.
+How we model the Lloyd's of London specialty insurance market. This layer is our opinion about which domain rules (see [the domain material](../lloyds/README.md)) we carry forward, which we simplify, and what shape the model takes. It is the bridge between the domain and the code, and it describes the design as a whole — the end state — and why it must be that way. It does not track build order or implementation status; the code is the record of what currently exists.
 
 ## Purpose
 

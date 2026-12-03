@@ -161,7 +161,7 @@ A subscription bound at a firm order **below the subscriber's own price** — a 
 _Avoid_: reading it as a discount given to the insured; the insured pays the firm order either way, and it is the follower's margin, not the price, that moves.
 
 **Fast lane / slow lane**:
-The two halves of the test suite. The **fast lane** (`cargo test`) is every unit test and **diagnostic invariant** — instrument readings that must be instant, so they can be run continuously. The **slow lane** (`cargo test -- --ignored`) is the **phenomenon experiments** — multi-decade runs read over seed panels, run before opening a PR. The split rule is the tier the test belongs to: a test that steps a market for years and asserts on *emergent statistics* is an experiment; one that checks a function's output, or an invariant that must hold in every year regardless, is an instrument reading.
+The two halves of the test suite. The **fast lane** is every unit test and **diagnostic invariant** — instrument readings that must be instant, so they can be run continuously. The **slow lane** (tests named `slow_…`) is the **phenomenon experiments** — multi-decade runs read over seed panels, run before opening a PR. The split rule is the tier the test belongs to: a test that steps a market for years and asserts on *emergent statistics* is an experiment; one that checks a function's output, or an invariant that must hold in every year regardless, is an instrument reading.
 _Avoid_: reading the slow lane as optional — it is deferred, not skipped, and both lanes must pass.
 
 **Seed panel**:

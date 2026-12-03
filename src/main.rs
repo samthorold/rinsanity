@@ -16,12 +16,12 @@
 use std::process::ExitCode;
 
 use rinsanity::{
+    AttritionalPeril, BASELINE_YIELD, Broker, CatBeliefPopulation, CatastrophePeril,
+    HomogeneitySweep, Inheritance, RelationshipOutcome, Rng, SyndicateId, YieldProcess,
     anchored_quote, attritional_aggregate_samples, catastrophe_aggregate_samples,
-    coefficient_of_variation, demonstration_genome, demonstration_market, follower_weight, homogeneity_rows_to_csv,
-    homogeneity_rows_to_json, reference_insured_population, reports_to_csv, reports_to_json, run_homogeneity_sweep,
-    AttritionalPeril, Broker, CatBeliefPopulation, CatastrophePeril, HomogeneitySweep, Inheritance,
-    RelationshipOutcome, Rng,
-    SyndicateId, YieldProcess, BASELINE_YIELD,
+    coefficient_of_variation, demonstration_genome, demonstration_market, follower_weight,
+    homogeneity_rows_to_csv, homogeneity_rows_to_json, reference_insured_population,
+    reports_to_csv, reports_to_json, run_homogeneity_sweep,
 };
 
 const USAGE: &str = "\
@@ -154,20 +154,28 @@ fn run_cycle(args: &[String]) -> Result<(), String> {
     while i < args.len() {
         let flag = args[i].as_str();
         let value = |i: usize| -> Result<&String, String> {
-            args.get(i + 1).ok_or_else(|| format!("{flag} requires a value"))
+            args.get(i + 1)
+                .ok_or_else(|| format!("{flag} requires a value"))
         };
         match flag {
             "--seed" => {
-                seed = value(i)?.parse().map_err(|_| format!("invalid --seed '{}'", value(i).unwrap()))?;
+                seed = value(i)?
+                    .parse()
+                    .map_err(|_| format!("invalid --seed '{}'", value(i).unwrap()))?;
                 i += 2;
             }
             "--years" => {
-                years = value(i)?.parse().map_err(|_| format!("invalid --years '{}'", value(i).unwrap()))?;
+                years = value(i)?
+                    .parse()
+                    .map_err(|_| format!("invalid --years '{}'", value(i).unwrap()))?;
                 i += 2;
             }
             "--yield-mean" => {
                 let raw = value(i)?;
-                yield_mean = Some(raw.parse().map_err(|_| format!("invalid --yield-mean '{raw}'"))?);
+                yield_mean = Some(
+                    raw.parse()
+                        .map_err(|_| format!("invalid --yield-mean '{raw}'"))?,
+                );
                 i += 2;
             }
             "--bias" => {
@@ -177,32 +185,49 @@ fn run_cycle(args: &[String]) -> Result<(), String> {
             }
             "--spread" => {
                 let raw = value(i)?;
-                spread = raw.parse().map_err(|_| format!("invalid --spread '{raw}'"))?;
+                spread = raw
+                    .parse()
+                    .map_err(|_| format!("invalid --spread '{raw}'"))?;
                 i += 2;
             }
             "--herding" => {
                 let raw = value(i)?;
-                herding = Some(raw.parse().map_err(|_| format!("invalid --herding '{raw}'"))?);
+                herding = Some(
+                    raw.parse()
+                        .map_err(|_| format!("invalid --herding '{raw}'"))?,
+                );
                 i += 2;
             }
             "--mutation" => {
                 let raw = value(i)?;
-                mutation = Some(raw.parse().map_err(|_| format!("invalid --mutation '{raw}'"))?);
+                mutation = Some(
+                    raw.parse()
+                        .map_err(|_| format!("invalid --mutation '{raw}'"))?,
+                );
                 i += 2;
             }
             "--selection" => {
                 let raw = value(i)?;
-                selection = Some(raw.parse().map_err(|_| format!("invalid --selection '{raw}'"))?);
+                selection = Some(
+                    raw.parse()
+                        .map_err(|_| format!("invalid --selection '{raw}'"))?,
+                );
                 i += 2;
             }
             "--insured-spread" => {
                 let raw = value(i)?;
-                insured_spread = Some(raw.parse().map_err(|_| format!("invalid --insured-spread '{raw}'"))?);
+                insured_spread = Some(
+                    raw.parse()
+                        .map_err(|_| format!("invalid --insured-spread '{raw}'"))?,
+                );
                 i += 2;
             }
             "--credibility-k" => {
                 let raw = value(i)?;
-                credibility_k = Some(raw.parse().map_err(|_| format!("invalid --credibility-k '{raw}'"))?);
+                credibility_k = Some(
+                    raw.parse()
+                        .map_err(|_| format!("invalid --credibility-k '{raw}'"))?,
+                );
                 i += 2;
             }
             "--no-inheritance" => {
@@ -245,7 +270,10 @@ fn run_cycle(args: &[String]) -> Result<(), String> {
         let base = market
             .capital_supply()
             .and_then(|s| s.inheritance)
-            .unwrap_or(Inheritance { mutation_rate: 0.0, selection_strength: 0.0 });
+            .unwrap_or(Inheritance {
+                mutation_rate: 0.0,
+                selection_strength: 0.0,
+            });
         market = market.with_inheritance(Some(Inheritance {
             mutation_rate: mutation.unwrap_or(base.mutation_rate),
             selection_strength: selection.unwrap_or(base.selection_strength),
@@ -254,7 +282,9 @@ fn run_cycle(args: &[String]) -> Result<(), String> {
     // The insured population (#35): how widely the risks in the market differ.
     // Zero puts the market back on a cohort of carbon copies — the control arm.
     if let Some(spread) = insured_spread {
-        market = market.with_insured_population(reference_insured_population(seed).dispersed(spread, seed ^ 0x1D_5E_A5_ED));
+        market = market.with_insured_population(
+            reference_insured_population(seed).dispersed(spread, seed ^ 0x1D_5E_A5_ED),
+        );
     }
     // Experience rating's own control arm (#36): pinning k switches the credibility
     // weight on both channels, so the reference run can be read against a market
@@ -263,7 +293,11 @@ fn run_cycle(args: &[String]) -> Result<(), String> {
         market = market.with_credibility_k(k);
     }
     if let Some(mean) = yield_mean {
-        market = market.with_yield_process(YieldProcess { mean, initial: mean, ..BASELINE_YIELD });
+        market = market.with_yield_process(YieldProcess {
+            mean,
+            initial: mean,
+            ..BASELINE_YIELD
+        });
     }
     let reports = market.run(years);
     let body = match format {
@@ -272,7 +306,8 @@ fn run_cycle(args: &[String]) -> Result<(), String> {
     };
 
     match out {
-        Some(path) => std::fs::write(&path, format!("{body}\n")).map_err(|e| format!("writing {path}: {e}"))?,
+        Some(path) => std::fs::write(&path, format!("{body}\n"))
+            .map_err(|e| format!("writing {path}: {e}"))?,
         None => println!("{body}"),
     }
     Ok(())
@@ -299,7 +334,8 @@ fn run_homogeneity(args: &[String]) -> Result<(), String> {
     while i < args.len() {
         let flag = args[i].as_str();
         let value = |i: usize| -> Result<&String, String> {
-            args.get(i + 1).ok_or_else(|| format!("{flag} requires a value"))
+            args.get(i + 1)
+                .ok_or_else(|| format!("{flag} requires a value"))
         };
         let number = |i: usize| -> Result<f64, String> {
             let raw = value(i)?;
@@ -313,12 +349,16 @@ fn run_homogeneity(args: &[String]) -> Result<(), String> {
             }
             "--seeds" => {
                 let raw = value(i)?;
-                seeds = raw.parse().map_err(|_| format!("invalid --seeds '{raw}'"))?;
+                seeds = raw
+                    .parse()
+                    .map_err(|_| format!("invalid --seeds '{raw}'"))?;
                 i += 2;
             }
             "--years" => {
                 let raw = value(i)?;
-                years = raw.parse().map_err(|_| format!("invalid --years '{raw}'"))?;
+                years = raw
+                    .parse()
+                    .map_err(|_| format!("invalid --years '{raw}'"))?;
                 i += 2;
             }
             "--bias" => {
@@ -363,7 +403,8 @@ fn run_homogeneity(args: &[String]) -> Result<(), String> {
         Format::Json => homogeneity_rows_to_json(&rows),
     };
     match out {
-        Some(path) => std::fs::write(&path, format!("{body}\n")).map_err(|e| format!("writing {path}: {e}"))?,
+        Some(path) => std::fs::write(&path, format!("{body}\n"))
+            .map_err(|e| format!("writing {path}: {e}"))?,
         None => println!("{body}"),
     }
     Ok(())
@@ -397,7 +438,9 @@ fn cycle_demonstration() {
     let reports = market.run(years);
 
     println!("Underwriting cycle (#1) — emergent AvT over a {years}-year run");
-    println!("AP = TP · AvT; AvT is per-syndicate, driven only by local headroom + placement feedback.");
+    println!(
+        "AP = TP · AvT; AvT is per-syndicate, driven only by local headroom + placement feedback."
+    );
     println!();
     println!("{}", reports_to_csv(&reports));
     println!();
@@ -407,7 +450,10 @@ fn cycle_demonstration() {
     let mean_rate = rate.iter().sum::<f64>() / rate.len() as f64;
     let hard = rate.iter().cloned().fold(f64::MIN, f64::max);
     let soft = rate.iter().cloned().fold(f64::MAX, f64::min);
-    let crossings = rate.windows(2).filter(|w| (w[0] - mean_rate) * (w[1] - mean_rate) < 0.0).count();
+    let crossings = rate
+        .windows(2)
+        .filter(|w| (w[0] - mean_rate) * (w[1] - mean_rate) < 0.0)
+        .count();
     let mut crs: Vec<f64> = reports.iter().map(|r| r.combined_ratio).collect();
     crs.sort_by(|a, b| a.partial_cmp(b).unwrap());
     let median_cr = crs[crs.len() / 2];
@@ -415,26 +461,52 @@ fn cycle_demonstration() {
     let cat_years = crs.iter().filter(|&&c| c > 1.0).count();
 
     let entrants: usize = reports.iter().map(|r| r.entrants).sum();
-    let entry_years: Vec<usize> = reports.iter().filter(|r| r.entrants > 0).map(|r| r.year).collect();
+    let entry_years: Vec<usize> = reports
+        .iter()
+        .filter(|r| r.entrants > 0)
+        .map(|r| r.year)
+        .collect();
     let first_capacity = reports[0].solvent_count;
     let last_capacity = reports.last().unwrap().solvent_count;
 
     println!("Qualitative read:");
-    println!("  rate index swings {soft:.2} (soft, below TP) … {hard:.2} (hard, above TP), mean {mean_rate:.2}");
+    println!(
+        "  rate index swings {soft:.2} (soft, below TP) … {hard:.2} (hard, above TP), mean {mean_rate:.2}"
+    );
     println!("  crossing its mean {crossings} times — a multi-year oscillation, not a drift");
-    println!("  combined ratio is bimodal: benign-year median {median_cr:.2}, {cat_years} cat years spiking to {max_cr:.2}");
-    println!("  capacity {first_capacity} -> {last_capacity} syndicates: {entrants} lagged entrants came online in years {entry_years:?}");
+    println!(
+        "  combined ratio is bimodal: benign-year median {median_cr:.2}, {cat_years} cat years spiking to {max_cr:.2}"
+    );
+    println!(
+        "  capacity {first_capacity} -> {last_capacity} syndicates: {entrants} lagged entrants came online in years {entry_years:?}"
+    );
     let mean_yield = reports.iter().map(|r| r.yield_rate).sum::<f64>() / reports.len() as f64;
     let investment: f64 = reports.iter().map(|r| r.investment_income).sum();
-    let underwriting: f64 = reports.iter().map(|r| r.gross_premium - r.incurred_losses).sum();
-    println!("  exogenous yield averaged {mean_yield:.3}: {investment:.0} of investment income against {underwriting:.0} of underwriting result");
+    let underwriting: f64 = reports
+        .iter()
+        .map(|r| r.gross_premium - r.incurred_losses)
+        .sum();
+    println!(
+        "  exogenous yield averaged {mean_yield:.3}: {investment:.0} of investment income against {underwriting:.0} of underwriting result"
+    );
     let development: f64 = reports.iter().map(|r| r.reserve_development).sum();
-    let quiet_adverse = reports.iter().filter(|r| r.cat_events == 0 && r.reserve_development > 0.0).count();
+    let quiet_adverse = reports
+        .iter()
+        .filter(|r| r.cat_events == 0 && r.reserve_development > 0.0)
+        .count();
     let distributed: f64 = reports.iter().map(|r| r.distributions).sum();
-    println!("  reserve development totalled {development:+.0} on the 3-year account, adverse in {quiet_adverse} catastrophe-free years");
-    println!("  {distributed:.0} distributed, released only as each underwriting year reached RITC");
-    println!("=> soft markets compete AvT below the floor; a cat collapses headroom and hardens it above;");
-    println!("   recovered capital re-softens. Human review confirms the soft → shock → hard → soft shape.");
+    println!(
+        "  reserve development totalled {development:+.0} on the 3-year account, adverse in {quiet_adverse} catastrophe-free years"
+    );
+    println!(
+        "  {distributed:.0} distributed, released only as each underwriting year reached RITC"
+    );
+    println!(
+        "=> soft markets compete AvT below the floor; a cat collapses headroom and hardens it above;"
+    );
+    println!(
+        "   recovered capital re-softens. Human review confirms the soft → shock → hard → soft shape."
+    );
 }
 
 /// The human demonstrations: substrate diagnostics (pooling, catastrophe), the
@@ -451,15 +523,24 @@ fn run_diagnostics() {
 }
 
 fn attritional_diagnostic() {
-    let peril = AttritionalPeril { occurrence_probability: 0.25, mean_damage_fraction: 0.1 };
+    let peril = AttritionalPeril {
+        occurrence_probability: 0.25,
+        mean_damage_fraction: 0.1,
+    };
     let sum_insured = 1_000.0;
     let trials = 4_000;
     let mut rng = Rng::seeded(2024);
 
     println!("Risk-pooling diagnostic — attritional aggregate CV vs pool size N");
-    println!("(peril: P(occurrence)={}, mean damage fraction={}, trials/N={trials})", peril.occurrence_probability, peril.mean_damage_fraction);
+    println!(
+        "(peril: P(occurrence)={}, mean damage fraction={}, trials/N={trials})",
+        peril.occurrence_probability, peril.mean_damage_fraction
+    );
     println!();
-    println!("{:>8}  {:>12}  {:>14}  {:>16}", "N", "CV", "CV x sqrt(N)", "ratio to prev");
+    println!(
+        "{:>8}  {:>12}  {:>14}  {:>16}",
+        "N", "CV", "CV x sqrt(N)", "ratio to prev"
+    );
 
     let mut prev_cv: Option<f64> = None;
     for &n in &[50usize, 200, 800, 3_200, 12_800] {
@@ -480,7 +561,11 @@ fn attritional_diagnostic() {
 }
 
 fn catastrophe_diagnostic() {
-    let peril = CatastrophePeril { annual_frequency: 0.6, min_damage_fraction: 0.02, tail_alpha: 1.4 };
+    let peril = CatastrophePeril {
+        annual_frequency: 0.6,
+        min_damage_fraction: 0.02,
+        tail_alpha: 1.4,
+    };
     let sum_insured = 1_000.0;
     let trials = 12_000;
     let mut rng = Rng::seeded(2024);
@@ -496,7 +581,14 @@ fn catastrophe_diagnostic() {
     println!("{:>8}  {:>12}  {:>16}", "N", "cat CV", "ratio to prev");
     let mut prev: Option<f64> = None;
     for &n in &[50usize, 100, 200, 800] {
-        let cv = coefficient_of_variation(&catastrophe_aggregate_samples(1, n, sum_insured, &peril, trials, &mut rng));
+        let cv = coefficient_of_variation(&catastrophe_aggregate_samples(
+            1,
+            n,
+            sum_insured,
+            &peril,
+            trials,
+            &mut rng,
+        ));
         match prev {
             Some(p) => println!("{n:>8}  {cv:>12.5}  {:>16.4}", cv / p),
             None => println!("{n:>8}  {cv:>12.5}  {:>16}", "-"),
@@ -505,12 +597,21 @@ fn catastrophe_diagnostic() {
     }
 
     println!();
-    println!("Same total exposure spread across T uncorrelated territories — CV should fall ~1/sqrt(T):");
+    println!(
+        "Same total exposure spread across T uncorrelated territories — CV should fall ~1/sqrt(T):"
+    );
     println!("{:>8}  {:>12}  {:>16}", "T", "cat CV", "ratio to prev");
     let total = 1_024usize;
     let mut prev: Option<f64> = None;
     for &t in &[1usize, 4, 16, 64] {
-        let cv = coefficient_of_variation(&catastrophe_aggregate_samples(t, total / t, sum_insured, &peril, trials, &mut rng));
+        let cv = coefficient_of_variation(&catastrophe_aggregate_samples(
+            t,
+            total / t,
+            sum_insured,
+            &peril,
+            trials,
+            &mut rng,
+        ));
         match prev {
             Some(p) => println!("{t:>8}  {cv:>12.5}  {:>16.4}", cv / p),
             None => println!("{t:>8}  {cv:>12.5}  {:>16}", "-"),
@@ -534,11 +635,28 @@ fn placement_demonstration() {
     let lead_quote = 100.0;
     let w_herd = follower_weight(0.1, 0.9, 1.0); // low own-confidence, reputable lead
     let w_indep = follower_weight(0.95, 0.9, 1.0); // confident followers
-    let clustered: Vec<f64> = own_beliefs.iter().map(|&p| anchored_quote(p, lead_quote, w_herd)).collect();
-    let dispersed: Vec<f64> = own_beliefs.iter().map(|&p| anchored_quote(p, lead_quote, w_indep)).collect();
-    println!("Follower beliefs (dispersed):    {own_beliefs:?}  CV={:.3}", coefficient_of_variation(&own_beliefs));
-    println!("Low confidence, reputable lead:  w={w_herd:.2} -> quotes {:?}  CV={:.3}", round2(&clustered), coefficient_of_variation(&clustered));
-    println!("High confidence (own info good): w={w_indep:.2} -> quotes {:?}  CV={:.3}", round2(&dispersed), coefficient_of_variation(&dispersed));
+    let clustered: Vec<f64> = own_beliefs
+        .iter()
+        .map(|&p| anchored_quote(p, lead_quote, w_herd))
+        .collect();
+    let dispersed: Vec<f64> = own_beliefs
+        .iter()
+        .map(|&p| anchored_quote(p, lead_quote, w_indep))
+        .collect();
+    println!(
+        "Follower beliefs (dispersed):    {own_beliefs:?}  CV={:.3}",
+        coefficient_of_variation(&own_beliefs)
+    );
+    println!(
+        "Low confidence, reputable lead:  w={w_herd:.2} -> quotes {:?}  CV={:.3}",
+        round2(&clustered),
+        coefficient_of_variation(&clustered)
+    );
+    println!(
+        "High confidence (own info good): w={w_indep:.2} -> quotes {:?}  CV={:.3}",
+        round2(&dispersed),
+        coefficient_of_variation(&dispersed)
+    );
     println!("=> w is derived; poor info + reputable lead clusters PRICE (beliefs untouched).");
     println!();
 
@@ -547,12 +665,37 @@ fn placement_demonstration() {
     let mut broker = Broker::new(vec![0.8, 0.0], 0.9);
     let (incumbent, challenger) = (SyndicateId(0), SyndicateId(1));
     println!("Year-end relationship scores (incumbent vs winning challenger), inertia=0.9:");
-    println!("{:>5}  {:>10}  {:>10}  {:>8}", "year", "incumbent", "challenger", "lead");
+    println!(
+        "{:>5}  {:>10}  {:>10}  {:>8}",
+        "year", "incumbent", "challenger", "lead"
+    );
     for year in 0..12 {
-        let lead = if broker.relationship(incumbent) >= broker.relationship(challenger) { "incumbent" } else { "challenger" };
-        println!("{year:>5}  {:>10.3}  {:>10.3}  {lead:>8}", broker.relationship(incumbent), broker.relationship(challenger));
-        broker.update_relationship(challenger, RelationshipOutcome { quoted: true, won: true, solvent: true });
-        broker.update_relationship(incumbent, RelationshipOutcome { quoted: true, won: false, solvent: true });
+        let lead = if broker.relationship(incumbent) >= broker.relationship(challenger) {
+            "incumbent"
+        } else {
+            "challenger"
+        };
+        println!(
+            "{year:>5}  {:>10.3}  {:>10.3}  {lead:>8}",
+            broker.relationship(incumbent),
+            broker.relationship(challenger)
+        );
+        broker.update_relationship(
+            challenger,
+            RelationshipOutcome {
+                quoted: true,
+                won: true,
+                solvent: true,
+            },
+        );
+        broker.update_relationship(
+            incumbent,
+            RelationshipOutcome {
+                quoted: true,
+                won: false,
+                solvent: true,
+            },
+        );
     }
     println!("=> the incumbent retains the lead for years; share adjusts slowly, not instantly.");
 }

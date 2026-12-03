@@ -343,11 +343,11 @@ Only once these hold is the macro behaviour above read as a result rather than a
 
 The two tiers of behaviour above are also the split of the test suite, because they want opposite things from a test run. A **diagnostic invariant** is an exact instrument reading and wants to be instant; a **phenomenon experiment** asserts something about the model's emergent behaviour and wants many seeds and long horizons. Forced into one lane, the fast checks stop being fast and the experiments are held to one seed — and single-seed statistics in this model swing hard enough that a threshold passed on one seed is a seed, not a margin.
 
-- **Fast lane** — `cargo test`. Every unit test, every diagnostic invariant, every settlement and risk-pooling instrument reading, and the report/emission plumbing. This is the loop you run continuously while working.
-- **Slow lane** — `cargo test -- --ignored`. The multi-decade phenomenon experiments. Run before opening a PR, and whenever a change could plausibly move market behaviour.
+- **Fast lane** — `cargo test -- --skip slow_`. Every unit test, every diagnostic invariant, every settlement and risk-pooling instrument reading, and the report/emission plumbing. This is the loop you run continuously while working.
+- **Slow lane** — `cargo test slow_`. The multi-decade phenomenon experiments. Run before opening a PR, and whenever a change could plausibly move market behaviour. A plain `cargo test` runs both lanes.
 
 **The classification rule**: does the test step a market for years and assert on *emergent statistics*? Slow lane. Does it call a function and check its output, or step a market and check an invariant that must hold in every year regardless? Fast lane. A long-horizon run asserting only that the physics holds — settlement invariants, placed portions in bounds, the market still trading — stays in the fast lane; it is an instrument reading over a long window, not an experiment.
 
-Slow-lane tests carry `#[ignore = "slow lane: phenomenon experiment — cargo test -- --ignored"]`. Both lanes must pass; the slow lane is not optional, only deferred.
+Slow-lane tests carry a `slow_` name prefix, rather than `#[ignore]`, so a full run includes them and the inner loop skips them by name. Both lanes must pass; the slow lane is not optional, only deferred.
 
 Because the experiments are off the fast lane's critical path, they are read over **seed panels** fixed in advance rather than a single trajectory — a panel chosen before the numbers are seen, with every seed in it counted. A claim that only survives on a hand-picked seed is not a finding.

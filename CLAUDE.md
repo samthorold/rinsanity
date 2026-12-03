@@ -27,7 +27,8 @@ The toolchain is pinned in `rust-toolchain.toml`, and the crate builds optimised
 
 ## Deviations
 
-- **CI runs one job beyond the hooks** (Global Guide, *Checks and CI*: CI runs exactly the hooks). `.github/workflows/readings.yml`'s `readings` job runs the slow lane as a report: `continue-on-error`, so it stays green whatever the readings, and never a required check. The slow lane reads emergent phenomena, and a result outside its line is a finding that changes the design (the end-state Stance), not a regression that fails a build. Exact substrate checks belong in the fast lane, where they block. The job runs on `macos-15` so its readings are of the same trajectories the slow lane reads on a Mac (libm's last bits move every later year of a run); no test pins such bits, so nothing needs re-pinning if it moves.
+- **CI runs one job beyond the hooks** (Global Guide, *Checks and CI*: CI runs exactly the hooks). `.github/workflows/readings.yml`'s `readings` job runs the slow lane as a report: `continue-on-error`, so it stays green whatever the readings, and never a required check. The slow lane reads emergent phenomena, and a result outside its line is a finding that changes the design (the end-state Stance), not a regression that fails a build. Exact substrate checks belong in the fast lane, where they block.
+- **The readings run on Linux** (`ubuntu-latest`), and a value captured on a Mac may read differently there: glibc's transcendental functions can differ from Apple's libm in the last bits.
 
 ## End state
 

@@ -24,12 +24,11 @@ concurrency:
 
 jobs:
   readings:
-    # macOS on Apple silicon, where the slow lane is read locally. The runs
-    # are multi-decade simulations through exp, ln, powf and cos, whose last
-    # bits differ between Apple's libm and glibc, and a last-bit difference
-    # moves every later year of a run. On Linux the readings would be of other
-    # trajectories than the ones `cargo test slow_` reads on a Mac.
-    runs-on: macos-15
+    # Linux, like the pre-commit job: a macOS runner queues for minutes
+    # against under a minute of work. glibc's exp, ln, powf and cos can
+    # differ from Apple's libm in the last bits, so a reading here may differ
+    # from the one `cargo test slow_` gives on a Mac; it is still a reading.
+    runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7.0.1
 

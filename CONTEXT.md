@@ -1,6 +1,6 @@
 # rinsanity — Ubiquitous Language
 
-The shared vocabulary of the `rinsanity` model. Definitions only — no design, no implementation. The domain's institutional terms (insured, asset, peril, occurrence, ground-up loss, layer, syndicate, panel, capital, …) are catalogued in [the domain material](./docs/lloyds/README.md) §1; this file holds the terms whose meaning is project-specific or has been deliberately sharpened, and flags ambiguities.
+The shared vocabulary of the `rinsanity` model. Definitions only — no design, no implementation. The domain's institutional terms (insured, asset, peril, occurrence, ground-up loss, layer, syndicate, panel, capital, …) are catalogued in [the domain material](./docs/lloyds/README.md) §1; this file holds the terms whose meaning is project-specific or has been deliberately sharpened, and flags ambiguities. The terms for the end state (end state, hypothesis, reading rule, reading, Due, register) are the Commons' ([*End states and hypotheses*](https://github.com/samthorold/commons/blob/main/CONTEXT.md#end-states-and-hypotheses)) and are not restated here.
 
 ## Language
 
@@ -109,7 +109,7 @@ An insured dropping the worst value-for-money band from its tower while continui
 _Avoid_: calling band-shedding an "exit" — the risk is still in the market, just carrying more of its own loss.
 
 **Selection gap**:
-The difference between the burning cost of the pool an **unrated** market takes on and the pool the **rated** market takes on, at the same seed and the same population. The effect size phenomenon #9 is claimed on. Positive is rating leaving the worse risks behind. Because both arms see the same risks, none of it can be heterogeneity.
+The difference between the burning cost of the pool an **unrated** market takes on and the pool the **rated** market takes on, at the same seed and the same population. The effect size the #9 hypothesis is read on. Positive is rating leaving the worse risks behind. Because both arms see the same risks, none of it can be heterogeneity.
 _Avoid_: reading a rated pool's burning cost on its own as self-selection; without the control arm it is a statement about the population, not about rating.
 
 **Track record**:
@@ -162,11 +162,11 @@ _Avoid_: reading it as a discount given to the insured; the insured pays the fir
 
 **Fast lane / slow lane**:
 The two halves of the test suite. The **fast lane** is every unit test and **diagnostic invariant** — instrument readings that must be instant, so they can be run continuously. The **slow lane** (tests named `slow_…`) is the **phenomenon experiments** — multi-decade runs read over seed panels, run before opening a PR. The split rule is the tier the test belongs to: a test that steps a market for years and asserts on *emergent statistics* is an experiment; one that checks a function's output, or an invariant that must hold in every year regardless, is an instrument reading.
-_Avoid_: reading the slow lane as optional — it is deferred, not skipped, and both lanes must pass.
+_Avoid_: reading the slow lane as optional — it is run, not skipped; it reports rather than blocks.
 
 **Seed panel**:
-The set of seeds a phenomenon experiment is read over, **fixed in advance** and counted in full. A phenomenon's claim is about a population of runs, so it is stated distributionally over the panel — a median, a mean, or a count of seeds clearing a bar — never as a threshold one trajectory happens to pass.
-_Avoid_: widening or narrowing a panel after seeing the numbers; a claim that survives only on a chosen panel is not a finding.
+The set of seeds a phenomenon experiment is read over, **fixed in advance** and counted in full. A phenomenon hypothesis is about a population of runs, so its reading rule is stated distributionally over the panel — a median, a mean, or a count of seeds clearing a bar — never as a threshold one trajectory happens to pass.
+_Avoid_: widening or narrowing a panel after seeing the numbers; a hypothesis that holds only on a chosen panel is not a finding.
 
 ## Flagged ambiguities
 

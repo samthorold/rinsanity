@@ -1,0 +1,7 @@
+# The Rust toolchain, pinned exactly (the Commons' Rust Guide, Tooling).
+# rustup installs it on first use, locally and in CI. Upgrade it deliberately
+# in its own PR, fixing whatever new clippy lints it brings.
+[toolchain]
+channel = "1.95.0"
+profile = "minimal"
+components = ["clippy", "rustfmt"]

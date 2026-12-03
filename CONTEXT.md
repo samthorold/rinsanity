@@ -1,6 +1,6 @@
 # rinsanity — Ubiquitous Language
 
-The shared vocabulary of the `rinsanity` model. Definitions only — no design, no implementation. The domain's institutional terms (insured, asset, peril, occurrence, ground-up loss, layer, syndicate, panel, capital, …) are catalogued in [`domain-source-material.md`](./domain-source-material.md) §1; this file holds the terms whose meaning is project-specific or has been deliberately sharpened, and flags ambiguities.
+The shared vocabulary of the `rinsanity` model. Definitions only — no design, no implementation. The domain's institutional terms (insured, asset, peril, occurrence, ground-up loss, layer, syndicate, panel, capital, …) are catalogued in [the domain material](./docs/lloyds/README.md) §1; this file holds the terms whose meaning is project-specific or has been deliberately sharpened, and flags ambiguities.
 
 ## Language
 

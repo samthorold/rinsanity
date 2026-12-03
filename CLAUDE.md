@@ -8,7 +8,7 @@ An agent-based model of the Lloyd's insurance market, in which the underwriting 
 
 ## Where things live
 
-- **Code**: `src/lib.rs` (the engine, with its tests in `mod tests`) and `src/main.rs` (the CLI).
+- **Code**: `src/lib.rs` (the engine, with its tests in `mod tests`), `src/readings.rs` (what a slow test stores, and the register derived from it) and `src/main.rs` (the CLI).
 - **System design**: [docs/system-design/README.md](docs/system-design/README.md), the model and why it has its shape, including the two test lanes.
 - **End state**: [docs/system-design/end-state.md](docs/system-design/end-state.md), the end state as hypotheses with reading rules, each with a stable id (`S…`, `C…`, `P…`).
 - **Domain**: [docs/lloyds/README.md](docs/lloyds/README.md), the market as it is, with its sources.
@@ -17,7 +17,8 @@ An agent-based model of the Lloyd's insurance market, in which the underwriting 
 ## Commands
 
 - **Inner loop, and the check before committing** (fast lane): `cargo test -- --skip slow_`
-- **Slow lane** (the phenomenon experiments): `cargo test slow_`. It reports rather than blocks: CI's `readings` job runs it on every PR touching `src/`, `Cargo.*` or the toolchain and lists each test's outcome in the job summary; a failing experiment is a reading, not a reason to hold the PR.
+- **Slow lane** (the phenomenon experiments): `cargo test slow_`. It reports rather than blocks: each test stores one reading per hypothesis in `readings/<id>.json` (gitignored) and stays green when the phenomenon is outside its line; it fails only on a broken run or an exact (`E`) counterexample. CI's `readings` job runs it on every PR touching `src/`, `Cargo.*` or the toolchain, uploads `readings/` as an artifact and prints the register in the job summary; nothing there holds the PR.
+- **Register**: `cargo run -- register [readings]`, derived from the stored readings alone (no model run); a hypothesis with no file shows "no reading".
 - **Full run**: `cargo test` (both lanes).
 - **Lint**: `cargo fmt --all --check` and `cargo clippy --all-targets --all-features -- -D warnings`.
 - **Checks**: pre-commit 4.7.0, a uv tool: `uv tool install pre-commit==4.7.0`, then `pre-commit install` once per fresh clone. `pre-commit run --all-files` runs the hooks: file hygiene, actionlint, shellcheck, cargo fmt, clippy and the fast lane (never a `slow_` test). CI's `pre-commit` job (`.github/workflows/ci.yml`, `ubuntu-latest`) runs exactly those, and is the required check.
@@ -32,5 +33,5 @@ The toolchain is pinned in `rust-toolchain.toml`, and the crate builds optimised
 
 ## End state
 
-- **The end state is a draft.** Only the owner declares it; an agent never marks it declared. While it is a draft there is no Due review and no register: no change waits on reading a hypothesis, and the phenomenon tests (the slow lane) report rather than block (CI's `readings` job, under *Deviations*).
+- **The end state is a draft.** Only the owner declares it; an agent never marks it declared. While it is a draft there is no Due review and the register binds nothing (it can be derived, under *Commands*): no change waits on reading a hypothesis, and the phenomenon tests (the slow lane) report rather than block (CI's `readings` job, under *Deviations*).
 - **House rule (a Deviation, stricter than the Project knowledge Guide's draft stage):** an agent may add a finer hypothesis under an existing one, but doesn't change an existing hypothesis, its rule or its lines on its own judgement; it proposes the change in its PR body for the owner to accept. *Why:* work here is delegated, and a draft rewritten freely by agents would let the hypotheses be fitted to results instead of shaping the work.

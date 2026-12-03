@@ -1,0 +1,1014 @@
+//! Readings: what a phenomenon test stores, and the register derived from them.
+//!
+//! Each `slow_` test reads one or more hypotheses of the end state
+//! (`docs/system-design/end-state.md`) and stores one [`Reading`] per hypothesis:
+//! a small JSON file at `<readings dir>/<id>.json`. The test *reports* the
+//! phenomenon rather than asserting on it: a phenomenon outside its line is
+//! recorded as such and the test stays green. What still fails a test is a
+//! broken run (a panic, a substrate invariant violated mid-run) and an exact
+//! (`E`) hypothesis's counterexample, which is recorded first and then asserted.
+//!
+//! The register ([`register`]) is derived from the files alone, beside the list
+//! of hypotheses the design states, without running the model. The format is
+//! flat on purpose: one object of strings, numbers, nulls and arrays of those,
+//! keys sorted, one key per line, ending in a newline (written as the hooks
+//! would leave it), and the parser here accepts exactly that and nothing looser.
+
+use std::collections::BTreeMap;
+use std::fmt::Write as _;
+use std::path::{Path, PathBuf};
+
+/// The Commons' three outcomes of reading a hypothesis against its rule.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Outcome {
+    Supported,
+    Refuted,
+    Undecided,
+}
+
+impl Outcome {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Outcome::Supported => "supported",
+            Outcome::Refuted => "refuted",
+            Outcome::Undecided => "undecided",
+        }
+    }
+
+    fn parse(s: &str) -> Result<Self, String> {
+        match s {
+            "supported" => Ok(Outcome::Supported),
+            "refuted" => Ok(Outcome::Refuted),
+            "undecided" => Ok(Outcome::Undecided),
+            other => Err(format!("unknown outcome '{other}'")),
+        }
+    }
+}
+
+/// How a test's checks turn into an outcome: the end state's rule kinds, as far
+/// as a test can apply them today.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Rule {
+    /// `E`: supported if every check holds, refuted by any one counterexample.
+    Exact,
+    /// `T`, where the refuted line is "not yet declared", or is `D` with no
+    /// measured sensitivity (#54): supported if every check holds, otherwise
+    /// undecided. Never refuted: no refuted line is declared to cross.
+    TestLine,
+    /// `D`, where the test asserts less than D's supported clause and can't
+    /// compute its interval: the checks are a necessary condition, which can
+    /// block *supported* but never give it. Undecided whatever they say.
+    NecessaryCondition,
+}
+
+impl Rule {
+    pub fn outcome(self, checks: &[bool]) -> Outcome {
+        let all_hold = checks.iter().all(|&c| c);
+        match self {
+            Rule::Exact if all_hold => Outcome::Supported,
+            Rule::Exact => Outcome::Refuted,
+            Rule::TestLine if all_hold => Outcome::Supported,
+            Rule::TestLine | Rule::NecessaryCondition => Outcome::Undecided,
+        }
+    }
+
+    /// The rule's letter in the end state.
+    pub fn code(self) -> &'static str {
+        match self {
+            Rule::Exact => "E",
+            Rule::TestLine => "T",
+            Rule::NecessaryCondition => "D",
+        }
+    }
+
+    fn parse(s: &str) -> Result<Self, String> {
+        match s {
+            "E" => Ok(Rule::Exact),
+            "T" => Ok(Rule::TestLine),
+            "D" => Ok(Rule::NecessaryCondition),
+            other => Err(format!("unknown rule '{other}'")),
+        }
+    }
+}
+
+/// One hypothesis's reading, as stored.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Reading {
+    /// The hypothesis's id in the end state (`P1.1`).
+    pub hypothesis: String,
+    /// The test that took the reading.
+    pub test: String,
+    pub rule: Rule,
+    pub seeds: Vec<u64>,
+    pub horizon_years: usize,
+    /// What the rule reads, in words.
+    pub quantity: String,
+    /// Its value: the panel mean over seeds, or the one seed's value.
+    pub value: Option<f64>,
+    /// The panel mean ± 2 standard errors over seeds (the seed is the
+    /// independent unit); `None` on one seed or where the test can't compute it.
+    pub interval: Option<(f64, f64)>,
+    /// Each clause of the line, prefixed `holds:` or `fails:`.
+    pub lines: Vec<String>,
+    pub outcome: Outcome,
+    pub note: String,
+    pub commit: String,
+}
+
+/// What a test builds while it reads: the clauses of a hypothesis's line and
+/// the quantity it reads, turned into a [`Reading`] (and stored) at the end.
+#[derive(Debug, Clone)]
+pub struct Reader {
+    hypothesis: String,
+    test: String,
+    rule: Rule,
+    seeds: Vec<u64>,
+    horizon_years: usize,
+    quantity: String,
+    value: Option<f64>,
+    interval: Option<(f64, f64)>,
+    checks: Vec<(String, bool)>,
+    note: String,
+}
+
+impl Reader {
+    pub fn new(
+        hypothesis: &str,
+        test: &str,
+        rule: Rule,
+        seeds: &[u64],
+        horizon_years: usize,
+        quantity: &str,
+    ) -> Self {
+        Reader {
+            hypothesis: hypothesis.to_string(),
+            test: test.to_string(),
+            rule,
+            seeds: seeds.to_vec(),
+            horizon_years,
+            quantity: quantity.to_string(),
+            value: None,
+            interval: None,
+            checks: Vec::new(),
+            note: String::new(),
+        }
+    }
+
+    /// The quantity as one value, with no interval.
+    pub fn value(mut self, value: f64) -> Self {
+        self.value = Some(value);
+        self
+    }
+
+    /// The quantity as one statistic per seed: the value is their mean and the
+    /// interval the mean ± 2 standard errors of it (none on fewer than two).
+    pub fn per_seed(mut self, values: &[f64]) -> Self {
+        let n = values.len() as f64;
+        if values.is_empty() {
+            return self;
+        }
+        let mean = values.iter().sum::<f64>() / n;
+        self.value = Some(mean);
+        self.interval = if values.len() >= 2 {
+            let variance = values.iter().map(|v| (v - mean).powi(2)).sum::<f64>() / (n - 1.0);
+            let half = 2.0 * (variance / n).sqrt();
+            Some((mean - half, mean + half))
+        } else {
+            None
+        };
+        self
+    }
+
+    pub fn note(mut self, note: &str) -> Self {
+        self.note = note.to_string();
+        self
+    }
+
+    /// One clause of the line, and whether it holds. Returns `holds`, so an
+    /// exact clause can be asserted on after the reading is stored.
+    pub fn check(&mut self, clause: impl Into<String>, holds: bool) -> bool {
+        self.checks.push((clause.into(), holds));
+        holds
+    }
+
+    pub fn reading(&self, commit: &str) -> Reading {
+        let holds: Vec<bool> = self.checks.iter().map(|(_, h)| *h).collect();
+        Reading {
+            hypothesis: self.hypothesis.clone(),
+            test: self.test.clone(),
+            rule: self.rule,
+            seeds: self.seeds.clone(),
+            horizon_years: self.horizon_years,
+            quantity: self.quantity.clone(),
+            value: self.value,
+            interval: self.interval,
+            lines: self
+                .checks
+                .iter()
+                .map(|(clause, h)| format!("{}: {clause}", if *h { "holds" } else { "fails" }))
+                .collect(),
+            outcome: self.rule.outcome(&holds),
+            note: self.note.clone(),
+            commit: commit.to_string(),
+        }
+    }
+
+    /// Store the reading in [`readings_dir`], under the hypothesis's id, and
+    /// return it. A reading that can't be stored is lost, so that panics.
+    pub fn record(&self) -> Reading {
+        self.record_in(&readings_dir())
+    }
+
+    /// Store the reading in `dir`, under the hypothesis's id.
+    pub fn record_in(&self, dir: &Path) -> Reading {
+        let reading = self.reading(&current_commit());
+        std::fs::create_dir_all(dir).unwrap_or_else(|e| panic!("creating {}: {e}", dir.display()));
+        let path = dir.join(format!("{}.json", reading.hypothesis));
+        std::fs::write(&path, reading.to_json())
+            .unwrap_or_else(|e| panic!("writing {}: {e}", path.display()));
+        reading
+    }
+}
+
+/// Where readings are stored: `$RINSANITY_READINGS_DIR`, or `readings/` at the
+/// crate root (gitignored: readings change on every run).
+pub fn readings_dir() -> PathBuf {
+    match std::env::var_os("RINSANITY_READINGS_DIR") {
+        Some(dir) if !dir.is_empty() => PathBuf::from(dir),
+        _ => Path::new(env!("CARGO_MANIFEST_DIR")).join("readings"),
+    }
+}
+
+/// The commit a reading was taken on: `GITHUB_SHA` where CI sets it, else the
+/// working tree's `HEAD` (marked `-dirty` if tracked files differ from it),
+/// else `unknown`. Never fails a test.
+pub fn current_commit() -> String {
+    if let Ok(sha) = std::env::var("GITHUB_SHA")
+        && !sha.is_empty()
+    {
+        return sha;
+    }
+    let git = |args: &[&str]| {
+        std::process::Command::new("git")
+            .args(args)
+            .current_dir(env!("CARGO_MANIFEST_DIR"))
+            .output()
+            .ok()
+            .filter(|o| o.status.success())
+            .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string())
+    };
+    match git(&["rev-parse", "HEAD"]) {
+        Some(head) if !head.is_empty() => {
+            match git(&["status", "--porcelain", "--untracked-files=no"]) {
+                Some(status) if !status.is_empty() => format!("{head}-dirty"),
+                _ => head,
+            }
+        }
+        _ => "unknown".to_string(),
+    }
+}
+
+// --- The file format -------------------------------------------------------
+
+/// A flat JSON value: the only kinds a reading's file holds.
+#[derive(Debug, Clone, PartialEq)]
+enum Value {
+    Str(String),
+    /// A number, kept as its token so integers parse exactly.
+    Num(String),
+    Null,
+    Array(Vec<Value>),
+}
+
+fn json_string(s: &str) -> String {
+    let mut out = String::with_capacity(s.len() + 2);
+    out.push('"');
+    for c in s.chars() {
+        match c {
+            '"' => out.push_str("\\\""),
+            '\\' => out.push_str("\\\\"),
+            '\n' => out.push_str("\\n"),
+            '\t' => out.push_str("\\t"),
+            '\r' => out.push_str("\\r"),
+            c if (c as u32) < 0x20 => {
+                let _ = write!(out, "\\u{:04x}", c as u32);
+            }
+            c => out.push(c),
+        }
+    }
+    out.push('"');
+    out
+}
+
+/// A finite float as its shortest round-trip form; anything else is `null`.
+fn json_number(x: Option<f64>) -> String {
+    match x {
+        Some(v) if v.is_finite() => format!("{v:?}"),
+        _ => "null".to_string(),
+    }
+}
+
+impl Reading {
+    /// The file's bytes: keys sorted, one per line, ending in a newline.
+    pub fn to_json(&self) -> String {
+        let seeds = self
+            .seeds
+            .iter()
+            .map(u64::to_string)
+            .collect::<Vec<_>>()
+            .join(", ");
+        let lines = self
+            .lines
+            .iter()
+            .map(|l| json_string(l))
+            .collect::<Vec<_>>()
+            .join(", ");
+        let fields: [(&str, String); 13] = [
+            ("commit", json_string(&self.commit)),
+            ("horizon_years", self.horizon_years.to_string()),
+            ("hypothesis", json_string(&self.hypothesis)),
+            ("interval_high", json_number(self.interval.map(|i| i.1))),
+            ("interval_low", json_number(self.interval.map(|i| i.0))),
+            ("lines", format!("[{lines}]")),
+            ("note", json_string(&self.note)),
+            ("outcome", json_string(self.outcome.as_str())),
+            ("quantity", json_string(&self.quantity)),
+            ("rule", json_string(self.rule.code())),
+            ("seeds", format!("[{seeds}]")),
+            ("test", json_string(&self.test)),
+            ("value", json_number(self.value)),
+        ];
+        let body = fields
+            .iter()
+            .map(|(k, v)| format!("  {}: {v}", json_string(k)))
+            .collect::<Vec<_>>()
+            .join(",\n");
+        format!("{{\n{body}\n}}\n")
+    }
+
+    /// Parse a stored reading. Strict: one flat object, exactly the keys
+    /// [`Reading::to_json`] writes, each of its kind.
+    pub fn from_json(text: &str) -> Result<Reading, String> {
+        let mut fields = parse_object(text)?;
+        let mut take = |key: &str| {
+            fields
+                .remove(key)
+                .ok_or_else(|| format!("missing key '{key}'"))
+        };
+        let string = |key: &str, v: Value| match v {
+            Value::Str(s) => Ok(s),
+            other => Err(format!("'{key}' must be a string, got {other:?}")),
+        };
+        let number = |key: &str, v: Value| match v {
+            Value::Num(t) => t
+                .parse::<f64>()
+                .map(Some)
+                .map_err(|_| format!("'{key}' is not a number: {t}")),
+            Value::Null => Ok(None),
+            other => Err(format!("'{key}' must be a number or null, got {other:?}")),
+        };
+        let commit = string("commit", take("commit")?)?;
+        let horizon_years = match take("horizon_years")? {
+            Value::Num(t) => t
+                .parse::<usize>()
+                .map_err(|_| format!("'horizon_years' is not a whole number: {t}"))?,
+            other => return Err(format!("'horizon_years' must be a number, got {other:?}")),
+        };
+        let hypothesis = string("hypothesis", take("hypothesis")?)?;
+        let high = number("interval_high", take("interval_high")?)?;
+        let low = number("interval_low", take("interval_low")?)?;
+        let interval = match (low, high) {
+            (Some(l), Some(h)) => Some((l, h)),
+            (None, None) => None,
+            _ => return Err("an interval needs both ends or neither".to_string()),
+        };
+        let lines = match take("lines")? {
+            Value::Array(items) => items
+                .into_iter()
+                .map(|v| string("lines", v))
+                .collect::<Result<Vec<_>, _>>()?,
+            other => return Err(format!("'lines' must be an array, got {other:?}")),
+        };
+        let note = string("note", take("note")?)?;
+        let outcome = Outcome::parse(&string("outcome", take("outcome")?)?)?;
+        let quantity = string("quantity", take("quantity")?)?;
+        let rule = Rule::parse(&string("rule", take("rule")?)?)?;
+        let seeds = match take("seeds")? {
+            Value::Array(items) => items
+                .into_iter()
+                .map(|v| match v {
+                    Value::Num(t) => t
+                        .parse::<u64>()
+                        .map_err(|_| format!("a seed is not a whole number: {t}")),
+                    other => Err(format!("a seed must be a number, got {other:?}")),
+                })
+                .collect::<Result<Vec<_>, _>>()?,
+            other => return Err(format!("'seeds' must be an array, got {other:?}")),
+        };
+        let test = string("test", take("test")?)?;
+        let value = number("value", take("value")?)?;
+        if let Some(extra) = fields.keys().next() {
+            return Err(format!("unknown key '{extra}'"));
+        }
+        Ok(Reading {
+            hypothesis,
+            test,
+            rule,
+            seeds,
+            horizon_years,
+            quantity,
+            value,
+            interval,
+            lines,
+            outcome,
+            note,
+            commit,
+        })
+    }
+}
+
+struct Parser<'a> {
+    bytes: &'a [u8],
+    at: usize,
+}
+
+impl Parser<'_> {
+    fn skip_ws(&mut self) {
+        while self.at < self.bytes.len()
+            && matches!(self.bytes[self.at], b' ' | b'\n' | b'\r' | b'\t')
+        {
+            self.at += 1;
+        }
+    }
+
+    fn peek(&self) -> Option<u8> {
+        self.bytes.get(self.at).copied()
+    }
+
+    fn expect(&mut self, b: u8) -> Result<(), String> {
+        self.skip_ws();
+        if self.peek() == Some(b) {
+            self.at += 1;
+            Ok(())
+        } else {
+            Err(format!("expected '{}' at byte {}", b as char, self.at))
+        }
+    }
+
+    fn string(&mut self) -> Result<String, String> {
+        self.expect(b'"')?;
+        let mut out = Vec::new();
+        loop {
+            let b = self.peek().ok_or("unterminated string")?;
+            self.at += 1;
+            match b {
+                b'"' => break,
+                b'\\' => {
+                    let e = self.peek().ok_or("unterminated escape")?;
+                    self.at += 1;
+                    match e {
+                        b'"' => out.push(b'"'),
+                        b'\\' => out.push(b'\\'),
+                        b'/' => out.push(b'/'),
+                        b'n' => out.push(b'\n'),
+                        b't' => out.push(b'\t'),
+                        b'r' => out.push(b'\r'),
+                        b'u' => {
+                            let hex = self
+                                .bytes
+                                .get(self.at..self.at + 4)
+                                .and_then(|h| std::str::from_utf8(h).ok())
+                                .ok_or("short \\u escape")?;
+                            let code = u32::from_str_radix(hex, 16)
+                                .map_err(|_| format!("bad \\u escape '{hex}'"))?;
+                            let c = char::from_u32(code)
+                                .ok_or_else(|| format!("\\u{hex} is not a character"))?;
+                            let mut buf = [0u8; 4];
+                            out.extend_from_slice(c.encode_utf8(&mut buf).as_bytes());
+                            self.at += 4;
+                        }
+                        other => return Err(format!("bad escape '\\{}'", other as char)),
+                    }
+                }
+                b if b < 0x20 => return Err("raw control character in a string".to_string()),
+                b => out.push(b),
+            }
+        }
+        String::from_utf8(out).map_err(|_| "a string is not UTF-8".to_string())
+    }
+
+    fn number(&mut self) -> Result<String, String> {
+        let start = self.at;
+        while matches!(
+            self.peek(),
+            Some(b'-' | b'+' | b'.' | b'e' | b'E' | b'0'..=b'9')
+        ) {
+            self.at += 1;
+        }
+        let token = std::str::from_utf8(&self.bytes[start..self.at]).expect("ASCII");
+        if token.parse::<f64>().is_err() {
+            return Err(format!("bad number '{token}' at byte {start}"));
+        }
+        Ok(token.to_string())
+    }
+
+    fn scalar(&mut self) -> Result<Value, String> {
+        self.skip_ws();
+        match self.peek() {
+            Some(b'"') => Ok(Value::Str(self.string()?)),
+            Some(b'n') if self.bytes[self.at..].starts_with(b"null") => {
+                self.at += 4;
+                Ok(Value::Null)
+            }
+            Some(b'-' | b'0'..=b'9') => Ok(Value::Num(self.number()?)),
+            _ => Err(format!("unexpected value at byte {}", self.at)),
+        }
+    }
+
+    fn value(&mut self) -> Result<Value, String> {
+        self.skip_ws();
+        if self.peek() != Some(b'[') {
+            return self.scalar();
+        }
+        self.at += 1;
+        let mut items = Vec::new();
+        self.skip_ws();
+        if self.peek() == Some(b']') {
+            self.at += 1;
+            return Ok(Value::Array(items));
+        }
+        loop {
+            // Arrays hold scalars only: the format is flat.
+            items.push(self.scalar()?);
+            self.skip_ws();
+            match self.peek() {
+                Some(b',') => self.at += 1,
+                Some(b']') => {
+                    self.at += 1;
+                    return Ok(Value::Array(items));
+                }
+                _ => return Err(format!("expected ',' or ']' at byte {}", self.at)),
+            }
+        }
+    }
+}
+
+fn parse_object(text: &str) -> Result<BTreeMap<String, Value>, String> {
+    let mut p = Parser {
+        bytes: text.as_bytes(),
+        at: 0,
+    };
+    p.expect(b'{')?;
+    let mut fields = BTreeMap::new();
+    p.skip_ws();
+    if p.peek() == Some(b'}') {
+        p.at += 1;
+    } else {
+        loop {
+            p.skip_ws();
+            let key = p.string()?;
+            p.expect(b':')?;
+            let value = p.value()?;
+            if fields.insert(key.clone(), value).is_some() {
+                return Err(format!("duplicate key '{key}'"));
+            }
+            p.skip_ws();
+            match p.peek() {
+                Some(b',') => p.at += 1,
+                Some(b'}') => {
+                    p.at += 1;
+                    break;
+                }
+                _ => return Err(format!("expected ',' or '}}' at byte {}", p.at)),
+            }
+        }
+    }
+    p.skip_ws();
+    if p.at != p.bytes.len() {
+        return Err(format!("trailing content at byte {}", p.at));
+    }
+    Ok(fields)
+}
+
+// --- The register ------------------------------------------------------------
+
+/// A hypothesis the design states, and the part of the end state it hangs under.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Hypothesis {
+    pub id: String,
+    pub part: String,
+}
+
+/// The hypotheses of an end-state document, in order: every bold id
+/// (`**S1.**`, `**P1.**`, `**P1.1.**`), under the heading it sits beneath.
+pub fn hypotheses_in(design: &str) -> Vec<Hypothesis> {
+    let mut part = String::new();
+    let mut out: Vec<Hypothesis> = Vec::new();
+    for line in design.lines() {
+        if let Some(h) = line
+            .strip_prefix("### ")
+            .or_else(|| line.strip_prefix("## "))
+        {
+            part = h.trim().to_string();
+            continue;
+        }
+        let mut rest = line;
+        while let Some(start) = rest.find("**") {
+            let after = &rest[start + 2..];
+            let Some(end) = after.find("**") else { break };
+            let token = &after[..end];
+            if let Some(id) = token.strip_suffix('.').filter(|id| is_hypothesis_id(id))
+                && !out.iter().any(|h| h.id == id)
+            {
+                out.push(Hypothesis {
+                    id: id.to_string(),
+                    part: part.clone(),
+                });
+            }
+            rest = &after[end + 2..];
+        }
+    }
+    out
+}
+
+/// A commit as the register prints it: the hash cut to 12 characters, with any
+/// `-dirty` mark kept.
+fn short_commit(commit: &str) -> String {
+    let (hash, dirty) = match commit.strip_suffix("-dirty") {
+        Some(hash) => (hash, "-dirty"),
+        None => (commit, ""),
+    };
+    format!("{}{dirty}", hash.chars().take(12).collect::<String>())
+}
+
+/// `S`, `C` or `P`, then dot-separated whole numbers: `S1`, `P1`, `P14.1`.
+fn is_hypothesis_id(s: &str) -> bool {
+    let mut chars = s.chars();
+    matches!(chars.next(), Some('S' | 'C' | 'P'))
+        && chars
+            .as_str()
+            .split('.')
+            .all(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()))
+}
+
+/// The register: one row per hypothesis the design states, with its stored
+/// reading or "no reading", then any reading whose hypothesis the design no
+/// longer states. Read from the files alone, as a Markdown table.
+pub fn register(design: &str, dir: &Path) -> Result<String, String> {
+    let mut stored: BTreeMap<String, Reading> = BTreeMap::new();
+    if dir.exists() {
+        let entries =
+            std::fs::read_dir(dir).map_err(|e| format!("reading {}: {e}", dir.display()))?;
+        for entry in entries {
+            let path = entry.map_err(|e| e.to_string())?.path();
+            if path.extension().and_then(|e| e.to_str()) != Some("json") {
+                continue;
+            }
+            let text = std::fs::read_to_string(&path)
+                .map_err(|e| format!("reading {}: {e}", path.display()))?;
+            let reading =
+                Reading::from_json(&text).map_err(|e| format!("{}: {e}", path.display()))?;
+            let stem = path.file_stem().and_then(|s| s.to_str()).unwrap_or("");
+            if stem != reading.hypothesis {
+                return Err(format!(
+                    "{} holds a reading of {}",
+                    path.display(),
+                    reading.hypothesis
+                ));
+            }
+            stored.insert(reading.hypothesis.clone(), reading);
+        }
+    }
+
+    let cell = |s: &str| s.replace('|', "\\|").replace('\n', " ");
+    let mut out = String::from(
+        "| Part | Hypothesis | Outcome | Rule | Quantity | Lines | Note | Commit |\n|---|---|---|---|---|---|---|---|\n",
+    );
+    let mut row = |part: &str, id: &str, reading: Option<&Reading>| match reading {
+        None => {
+            let _ = writeln!(out, "| {} | {id} | no reading |  |  |  |  |  |", cell(part));
+        }
+        Some(r) => {
+            let mut quantity = r.quantity.clone();
+            if let Some(v) = r.value {
+                let _ = write!(quantity, " = {v:.4}");
+            }
+            if let Some((lo, hi)) = r.interval {
+                let _ = write!(quantity, " [{lo:.4}, {hi:.4}]");
+            }
+            let _ = write!(
+                quantity,
+                " ({} seed{}, {} years)",
+                r.seeds.len(),
+                if r.seeds.len() == 1 { "" } else { "s" },
+                r.horizon_years
+            );
+            let commit = short_commit(&r.commit);
+            let _ = writeln!(
+                out,
+                "| {} | {id} | {} | {} | {} | {} | {} | {} |",
+                cell(part),
+                r.outcome.as_str(),
+                r.rule.code(),
+                cell(&quantity),
+                cell(&r.lines.join("; ")),
+                cell(&r.note),
+                cell(&commit)
+            );
+        }
+    };
+    let hypotheses = hypotheses_in(design);
+    for h in &hypotheses {
+        row(&h.part, &h.id, stored.get(&h.id));
+    }
+    for (id, reading) in &stored {
+        if !hypotheses.iter().any(|h| &h.id == id) {
+            row("(not in the design)", id, Some(reading));
+        }
+    }
+    Ok(out)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn an_exact_rule_is_supported_when_every_check_holds_and_refuted_by_one_that_fails() {
+        assert_eq!(Rule::Exact.outcome(&[true, true]), Outcome::Supported);
+        assert_eq!(Rule::Exact.outcome(&[true, false]), Outcome::Refuted);
+    }
+
+    #[test]
+    fn a_test_line_with_no_declared_refuted_line_never_infers_refuted() {
+        assert_eq!(Rule::TestLine.outcome(&[true, true]), Outcome::Supported);
+        assert_eq!(Rule::TestLine.outcome(&[false, true]), Outcome::Undecided);
+    }
+
+    #[test]
+    fn a_necessary_condition_alone_is_undecided_at_best() {
+        assert_eq!(
+            Rule::NecessaryCondition.outcome(&[true, true]),
+            Outcome::Undecided
+        );
+        assert_eq!(
+            Rule::NecessaryCondition.outcome(&[false]),
+            Outcome::Undecided
+        );
+    }
+
+    fn panel_reader() -> Reader {
+        let mut reader = Reader::new(
+            "P1.1",
+            "slow_example",
+            Rule::TestLine,
+            &[1, 2, 3, 4],
+            80,
+            "mean crossings per seed",
+        )
+        .per_seed(&[4.0, 6.0, 5.0, 5.0]);
+        reader.check("median 5 >= 4", true);
+        reader.check("every seed crosses \"at least\" once", false);
+        reader
+    }
+
+    #[test]
+    fn a_panel_reads_its_mean_with_two_standard_errors_over_seeds() {
+        let r = panel_reader().reading("abc");
+        assert_eq!(r.value, Some(5.0));
+        // Sample sd of [4, 6, 5, 5] is sqrt(2/3); SE is that over 2; ±2 SE.
+        let half = 2.0 * ((2.0f64 / 3.0) / 4.0).sqrt();
+        let (lo, hi) = r.interval.expect("four seeds give an interval");
+        assert!((lo - (5.0 - half)).abs() < 1e-12 && (hi - (5.0 + half)).abs() < 1e-12);
+
+        let one = Reader::new("P1.2", "t", Rule::TestLine, &[2024], 80, "q").per_seed(&[3.0]);
+        assert_eq!(
+            one.reading("abc").interval,
+            None,
+            "one seed has no interval"
+        );
+    }
+
+    #[test]
+    fn a_reading_records_each_clause_and_the_outcome_its_rule_gives() {
+        let r = panel_reader().reading("abc");
+        assert_eq!(
+            r.lines,
+            vec![
+                "holds: median 5 >= 4".to_string(),
+                "fails: every seed crosses \"at least\" once".to_string()
+            ]
+        );
+        assert_eq!(r.outcome, Outcome::Undecided, "T never infers refuted");
+    }
+
+    #[test]
+    fn the_file_is_flat_sorted_and_ends_as_the_hooks_leave_it() {
+        let r = Reader::new("P9.3", "slow_t", Rule::TestLine, &[7], 80, "ratio")
+            .value(1.5)
+            .note("one seed")
+            .reading("deadbeef");
+        let mut r = r;
+        r.lines = vec!["holds: ratio 1.5 > 1.2".to_string()];
+        r.outcome = Outcome::Supported;
+        let expected = "{\n  \"commit\": \"deadbeef\",\n  \"horizon_years\": 80,\n  \"hypothesis\": \"P9.3\",\n  \"interval_high\": null,\n  \"interval_low\": null,\n  \"lines\": [\"holds: ratio 1.5 > 1.2\"],\n  \"note\": \"one seed\",\n  \"outcome\": \"supported\",\n  \"quantity\": \"ratio\",\n  \"rule\": \"T\",\n  \"seeds\": [7],\n  \"test\": \"slow_t\",\n  \"value\": 1.5\n}\n";
+        assert_eq!(r.to_json(), expected);
+        assert!(
+            r.to_json().lines().all(|l| l == l.trim_end()),
+            "no trailing whitespace"
+        );
+    }
+
+    #[test]
+    fn a_stored_reading_parses_back_to_what_was_written() {
+        let r = panel_reader()
+            .note("tab\there, newline\nthere")
+            .reading("abc-dirty");
+        assert_eq!(Reading::from_json(&r.to_json()), Ok(r));
+    }
+
+    #[test]
+    fn a_value_that_is_not_finite_is_stored_as_null() {
+        let r = Reader::new("P1.4", "t", Rule::NecessaryCondition, &[1], 50, "period")
+            .value(f64::INFINITY)
+            .reading("abc");
+        let back = Reading::from_json(&r.to_json()).expect("parses");
+        assert_eq!(back.value, None);
+    }
+
+    #[test]
+    fn the_parser_is_strict() {
+        let good = panel_reader().reading("abc").to_json();
+        assert!(Reading::from_json(&good).is_ok());
+        let cases = [
+            good.replace("\"note\"", "\"nite\""), // unknown + missing key
+            good.replace("\n}\n", ",\n  \"extra\": 1\n}\n"), // unknown key
+            good.replace("\"rule\": \"T\"", "\"rule\": \"X\""), // unknown rule
+            good.replace("\"outcome\": \"undecided\"", "\"outcome\": \"maybe\""),
+            good.replace("\"horizon_years\": 80", "\"horizon_years\": 80.5"),
+            good.replace("\"seeds\": [1, 2, 3, 4]", "\"seeds\": [[1]]"), // nested
+            good.replace("\"seeds\": [1, 2, 3, 4]", "\"seeds\": {}"),
+            good.replace("\"commit\": \"abc\"", "\"commit\": true"),
+            format!("{good}x"), // trailing content
+            good.replace("\"interval_low\": ", "\"interval_low\": null, \"x\": "),
+            good.replacen(
+                "\"commit\": \"abc\",",
+                "\"commit\": \"abc\",\n  \"commit\": \"abc\",",
+                1,
+            ), // duplicate
+        ];
+        for (i, bad) in cases.iter().enumerate() {
+            assert!(
+                Reading::from_json(bad).is_err(),
+                "case {i} parsed but should not: {bad}"
+            );
+        }
+    }
+
+    const DESIGN: &str = "\
+# End state
+
+## The substrate is physically correct
+
+- **S1.** Ground-up loss never exceeds sum insured. *Rule* E.
+- **S2.** No claim below attachment, unlike S1 (not bold).
+
+## The phenomena
+
+### P1: underwriting cycle
+
+Coverage map **#1**. **P1.** The model reproduces the cycle.
+
+- **P1.1.** The rate index oscillates.
+- **P1.2.** One run shows a hard phase. *Test* the same as **P1.1.**
+
+### P14: cat-model homogeneity
+
+- **P14.1.** The belief effect survives.
+";
+
+    #[test]
+    fn the_design_states_its_hypotheses_under_their_parts() {
+        let hs = hypotheses_in(DESIGN);
+        let got: Vec<(&str, &str)> = hs
+            .iter()
+            .map(|h| (h.id.as_str(), h.part.as_str()))
+            .collect();
+        assert_eq!(
+            got,
+            vec![
+                ("S1", "The substrate is physically correct"),
+                ("S2", "The substrate is physically correct"),
+                ("P1", "P1: underwriting cycle"),
+                ("P1.1", "P1: underwriting cycle"),
+                ("P1.2", "P1: underwriting cycle"),
+                ("P14.1", "P14: cat-model homogeneity"),
+            ]
+        );
+    }
+
+    #[test]
+    fn the_real_end_state_states_its_hypotheses() {
+        let design = include_str!("../docs/system-design/end-state.md");
+        let ids: Vec<String> = hypotheses_in(design).into_iter().map(|h| h.id).collect();
+        for id in [
+            "S1", "S9", "C1", "C8", "P1", "P1.4", "P6.2", "P9.3", "P14.1",
+        ] {
+            assert!(ids.iter().any(|i| i == id), "{id} missing from {ids:?}");
+        }
+    }
+
+    fn fixture_dir(name: &str) -> PathBuf {
+        let dir =
+            std::env::temp_dir().join(format!("rinsanity-readings-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    #[test]
+    fn the_register_is_derived_from_the_files_alone() {
+        let dir = fixture_dir("register");
+        let reading = panel_reader().reading("0123456789abcdef");
+        std::fs::write(dir.join("P1.1.json"), reading.to_json()).unwrap();
+        let mut orphan = reading.clone();
+        orphan.hypothesis = "P99".to_string();
+        std::fs::write(dir.join("P99.json"), orphan.to_json()).unwrap();
+        std::fs::write(dir.join("notes.txt"), "ignored").unwrap();
+
+        let table = register(DESIGN, &dir).expect("the register derives");
+        let rows: Vec<&str> = table.lines().collect();
+        assert!(rows[0].starts_with("| Part | Hypothesis | Outcome |"));
+        let row = |id: &str| {
+            rows.iter()
+                .find(|r| r.contains(&format!("| {id} |")))
+                .unwrap_or_else(|| panic!("no row for {id}: {table}"))
+                .to_string()
+        };
+        assert!(row("S1").contains("| no reading |"));
+        assert!(row("P1.2").contains("| no reading |"));
+        let p11 = row("P1.1");
+        assert!(p11.contains("| undecided | T |"), "{p11}");
+        assert!(p11.contains("mean crossings per seed = 5.0000 ["), "{p11}");
+        assert!(p11.contains("(4 seeds, 80 years)"), "{p11}");
+        assert!(
+            p11.contains("| 0123456789ab |"),
+            "the commit, shortened: {p11}"
+        );
+        assert!(row("P99").starts_with("| (not in the design) |"));
+        assert_eq!(rows.len(), 2 + 6 + 1, "header, six hypotheses, one orphan");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_phenomenon_outside_its_line_is_stored_as_such_rather_than_raised() {
+        let dir = fixture_dir("outside");
+        // A test line that fails: recording neither panics nor infers refuted.
+        let reading = panel_reader().record_in(&dir);
+        assert_eq!(reading.outcome, Outcome::Undecided);
+        let stored =
+            Reading::from_json(&std::fs::read_to_string(dir.join("P1.1.json")).unwrap()).unwrap();
+        assert_eq!(stored.outcome, Outcome::Undecided);
+        assert!(stored.lines.iter().any(|l| l.starts_with("fails: ")));
+        assert!(!stored.commit.is_empty(), "the commit is always written");
+
+        // An exact rule's counterexample is stored as refuted; the test then
+        // asserts on the check, which is what fails it.
+        let mut exact = Reader::new("P6.1", "t", Rule::Exact, &[2024], 60, "q");
+        let holds = exact.check("nothing trades inside the lag", false);
+        assert_eq!(exact.record_in(&dir).outcome, Outcome::Refuted);
+        assert!(!holds);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn the_register_shortens_a_commit_but_keeps_its_dirty_mark() {
+        assert_eq!(short_commit("0123456789abcdef"), "0123456789ab");
+        assert_eq!(short_commit("0123456789abcdef-dirty"), "0123456789ab-dirty");
+        assert_eq!(short_commit("unknown"), "unknown");
+    }
+
+    #[test]
+    fn the_register_refuses_a_malformed_or_misfiled_reading() {
+        let dir = fixture_dir("malformed");
+        std::fs::write(dir.join("P1.1.json"), "{\"hypothesis\": \"P1.1\"}\n").unwrap();
+        assert!(
+            register(DESIGN, &dir).is_err(),
+            "a malformed file is an error"
+        );
+
+        let dir = fixture_dir("misfiled");
+        std::fs::write(dir.join("P1.2.json"), panel_reader().reading("a").to_json()).unwrap();
+        assert!(
+            register(DESIGN, &dir).is_err(),
+            "a file under another id is an error"
+        );
+    }
+
+    #[test]
+    fn with_no_readings_every_hypothesis_shows_no_reading() {
+        let missing = std::env::temp_dir().join("rinsanity-readings-none-at-all");
+        let table = register(DESIGN, &missing).expect("an absent directory is no readings");
+        assert_eq!(table.matches("| no reading |").count(), 6);
+    }
+}

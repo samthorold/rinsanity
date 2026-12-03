@@ -1,6 +1,6 @@
 # rinsanity — End state
 
-**Draft.** The owner is still designing this end state: its hypotheses, reading rules and lines are rewritten with the design, and no reading binds them. There is no Due review and no register while it is a draft. (The terms are the Commons' *End states and hypotheses*; the stage is set only by the owner, and an agent never marks it declared.)
+**Draft.** The owner is still designing this end state: its hypotheses, reading rules and lines are rewritten with the design, and no reading binds them. There is no Due review while it is a draft, and the register derived from the slow lane's stored readings ([*Two test lanes*](README.md#two-test-lanes--the-same-split-in-the-test-suite)) binds nothing. (The terms are the Commons' *End states and hypotheses*; the stage is set only by the owner, and an agent never marks it declared.)
 
 The end state is a tree. Its top is the **Purpose** in the [system design](README.md#purpose): the market's macro behaviours emerge from first-principles agent behaviour, not from hardcoded response functions. Under it hang three kinds of part, and each part's hypotheses hang under the part:
 

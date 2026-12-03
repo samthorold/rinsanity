@@ -36,6 +36,7 @@ USAGE:
     rinsanity homogeneity [--seed <u64>] [--seeds <usize>] [--years <usize>]
                           [--bias <f64>] [--spread <f64>] [--herding <f64>]
                           [--format csv|json] [--out <path>]
+    rinsanity register [--design <path>] [<readings-dir>]
     rinsanity diagnostics            # human demonstrations + qualitative cycle read
     rinsanity [--explain]            # alias for diagnostics (default)
 
@@ -98,6 +99,17 @@ homogeneity:
                         experiment runs in is (default 1.0, the reference market)
     --format csv|json   csv (header + rows) or json (array of objects) (default csv)
     --out     <path>    write to a file instead of stdout
+
+register:
+    The register of the end state, derived from the stored readings alone (it
+    runs no model): one Markdown table row per hypothesis the design states,
+    with its outcome, the quantity read, the line's clauses and the commit it
+    was read on, or \"no reading\". The slow lane (`cargo test slow_`) stores
+    one reading per hypothesis, as <readings-dir>/<id>.json.
+
+    <readings-dir>      the stored readings (default readings)
+    --design <path>     the end state the hypotheses are listed from
+                        (default docs/system-design/end-state.md)
 ";
 
 fn main() -> ExitCode {
@@ -111,6 +123,13 @@ fn main() -> ExitCode {
             }
         },
         Some("homogeneity") => match run_homogeneity(&args[1..]) {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(msg) => {
+                eprintln!("error: {msg}\n\n{USAGE}");
+                ExitCode::FAILURE
+            }
+        },
+        Some("register") => match run_register(&args[1..]) {
             Ok(()) => ExitCode::SUCCESS,
             Err(msg) => {
                 eprintln!("error: {msg}\n\n{USAGE}");
@@ -407,6 +426,37 @@ fn run_homogeneity(args: &[String]) -> Result<(), String> {
             .map_err(|e| format!("writing {path}: {e}"))?,
         None => println!("{body}"),
     }
+    Ok(())
+}
+
+/// The register (#60): the end state's hypotheses beside their stored readings,
+/// read from the files alone.
+fn run_register(args: &[String]) -> Result<(), String> {
+    let mut design = String::from("docs/system-design/end-state.md");
+    let mut dir: Option<String> = None;
+    let mut i = 0;
+    while i < args.len() {
+        match args[i].as_str() {
+            "--design" => {
+                design = args.get(i + 1).ok_or("--design requires a value")?.clone();
+                i += 2;
+            }
+            flag if flag.starts_with("--") => {
+                return Err(format!("unknown register option '{flag}'"));
+            }
+            path if dir.is_none() => {
+                dir = Some(path.to_string());
+                i += 1;
+            }
+            extra => return Err(format!("unexpected argument '{extra}'")),
+        }
+    }
+    let text = std::fs::read_to_string(&design).map_err(|e| format!("reading {design}: {e}"))?;
+    let dir = dir.unwrap_or_else(|| "readings".to_string());
+    print!(
+        "{}",
+        rinsanity::readings::register(&text, std::path::Path::new(&dir))?
+    );
     Ok(())
 }
 

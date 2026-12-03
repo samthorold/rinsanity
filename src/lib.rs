@@ -8,6 +8,8 @@
 //! *Panels and the settlement cascade*, *Capital, insolvency, and runoff*,
 //! *Diagnostic invariants*) and `CONTEXT.md` for the vocabulary used here.
 
+pub mod readings;
+
 /// The ground-up loss of an occurrence on an asset: the physical damage,
 /// independent of any insurance. `GUL = damage_fraction × sum_insured`, and
 /// the damage fraction lives in `[0, 1]` so `GUL ≤ sum_insured` (the physical
@@ -5959,15 +5961,18 @@ fn population_std(values: &[f64], mean: f64) -> f64 {
 ///   run continuously.
 /// * **Slow lane** — `cargo test slow_`. The multi-decade phenomenon
 ///   experiments, read over seed panels. A plain `cargo test` runs both lanes.
+///   Each stores its reading of the hypotheses it tests ([`readings`]) and
+///   reports the phenomenon rather than asserting on it: it fails only on a
+///   broken run or an exact (`E`) counterexample.
 ///
 /// The classification rule: does the test step a market for years and assert on
 /// *emergent statistics*? Slow lane. Does it call a function and check its
 /// output — or step a market and check an invariant that must hold in every year
 /// regardless? Fast lane. Slow-lane tests carry a `slow_` name prefix, and no
-/// fast-lane test does. Both lanes must pass; the slow lane is deferred, never
-/// skipped.
+/// fast-lane test does. The slow lane is deferred, never skipped.
 mod tests {
     use super::*;
+    use crate::readings::{Reader, Rule};
 
     #[test]
     fn bühlmann_straub_credibility_rises_with_information_content() {
@@ -9741,12 +9746,26 @@ mod tests {
         let years = 80;
         market.run(years);
         let insureds: Vec<MarketInsured> = market.insureds().copied().collect();
+        let mut reader = Reader::new(
+            "P9.3",
+            "slow_the_broker_presented_loss_record_accumulates_with_the_risk_across_the_years",
+            Rule::TestLine,
+            &[7],
+            years,
+            "the most loss-prone third's mean relativity over the most benign third's",
+        );
+        let full_records = insureds
+            .iter()
+            .filter(|i| i.loss_record.years() == years as f64)
+            .count();
+        let full = reader.check(
+            format!(
+                "every risk carries a full record of exposure-years: {full_records} of {}",
+                insureds.len()
+            ),
+            full_records == insureds.len(),
+        );
         for insured in &insureds {
-            assert_eq!(
-                insured.loss_record.years(),
-                years as f64,
-                "every risk has a full record of exposure-years"
-            );
             assert!(insured.loss_record.relativity() > 0.0);
         }
 
@@ -9771,10 +9790,15 @@ mod tests {
         };
         let benign = mean_relativity(&sorted[..third]);
         let chronic = mean_relativity(&sorted[sorted.len() - third..]);
-        assert!(
+        reader.check(
+            format!("chronic third {chronic:.4} > 1.2 x benign third {benign:.4}"),
             chronic > benign * 1.2,
-            "the record failed to trace the hazard: benign third {benign}, chronic third {chronic}"
         );
+        reader.value(chronic / benign).record();
+        // The record's length is exact substrate (the fast lane's
+        // `every_risk_accumulates_one_exposure_year_of_loss_record_per_year_cover_or_not`):
+        // a short record is a broken run, so it still fails the test.
+        assert!(full, "every risk has a full record of exposure-years");
     }
 
     #[test]
@@ -10249,24 +10273,38 @@ mod tests {
         // anything out.
         let rows = selection_panel(&SelfSelectionArm::reference("reference"), 60);
         let gap = mean_gap(&rows);
-        assert!(
+        let gaps: Vec<f64> = rows.iter().map(|r| r.selection_gap).collect();
+        let mut reader = Reader::new(
+            "P9.1",
+            "slow_the_reference_market_does_not_self_select_and_the_two_structural_reasons_are_readable",
+            Rule::TestLine,
+            &SELECTION_SEEDS,
+            60,
+            "selection gap, the unrated pool's burning cost less the rated pool's",
+        )
+        .per_seed(&gaps);
+        reader.check(
+            format!("the mean gap's magnitude {:.4} < 0.05", gap.abs()),
             gap.abs() < 0.05,
-            "the reference market self-selected by {gap:+.4} — the recorded null has moved and the decision in \
-             docs/system-design needs revisiting"
         );
 
         let mean =
             |of: fn(&SelfSelectionRow) -> f64| rows.iter().map(of).sum::<f64>() / rows.len() as f64;
-        assert!(
+        reader.check(
+            format!(
+                "the mean attritional share {:.4} < 0.25",
+                mean(|r| r.attritional_share)
+            ),
             mean(|r| r.attritional_share) < 0.25,
-            "cause (2): the rateable share of the loss cost reads {:.3}",
-            mean(|r| r.attritional_share)
         );
-        assert!(
+        reader.check(
+            format!(
+                "the mean offered price {:.4} < 1.0 of willingness-to-pay",
+                mean(|r| r.offered_price_to_wtp)
+            ),
             mean(|r| r.offered_price_to_wtp) < 1.0,
-            "cause (1): the offered tower reads {:.3} of the budget, so there is no slack left to explain the null",
-            mean(|r| r.offered_price_to_wtp)
         );
+        reader.record();
     }
 
     #[test]
@@ -10280,24 +10318,53 @@ mod tests {
             selection_panel(&SelfSelectionArm::attritional_only("attritional_only"), 40);
         let budget = selection_panel(&SelfSelectionArm::tight_budget("tight_budget", 1.1), 40);
 
-        assert!(
+        let gaps: Vec<f64> = attritional.iter().map(|r| r.selection_gap).collect();
+        let mut reader = Reader::new(
+            "P9.2",
+            "slow_releasing_either_structural_cause_alone_still_produces_no_self_selection",
+            Rule::TestLine,
+            &SELECTION_SEEDS,
+            40,
+            "selection gap in the attritional-only arm (the tight-budget arm's is in the lines)",
+        )
+        .per_seed(&gaps);
+        reader.check(
+            format!(
+                "the attritional-only arm releases the cat component on every seed: {} of {}",
+                attritional
+                    .iter()
+                    .filter(|r| r.attritional_share > 0.99)
+                    .count(),
+                attritional.len()
+            ),
             attritional.iter().all(|r| r.attritional_share > 0.99),
-            "the attritional-only arm did not actually release the cat component"
         );
-        assert!(
+        reader.check(
+            format!(
+                "the tight-budget arm brings price above the budget on every seed: {} of {}",
+                budget
+                    .iter()
+                    .filter(|r| r.offered_price_to_wtp > 1.0)
+                    .count(),
+                budget.len()
+            ),
             budget.iter().all(|r| r.offered_price_to_wtp > 1.0),
-            "the tight-budget arm did not actually bring price up to the budget"
         );
-        assert!(
+        reader.check(
+            format!(
+                "the attritional-only arm's mean gap magnitude {:.4} < 0.06",
+                mean_gap(&attritional).abs()
+            ),
             mean_gap(&attritional).abs() < 0.06,
-            "an attritional-only loss cost alone self-selected by {:+.4}",
-            mean_gap(&attritional)
         );
-        assert!(
+        reader.check(
+            format!(
+                "the tight-budget arm's mean gap magnitude {:.4} < 0.06",
+                mean_gap(&budget).abs()
+            ),
             mean_gap(&budget).abs() < 0.06,
-            "a budget-tight market alone self-selected by {:+.4}",
-            mean_gap(&budget)
         );
+        reader.record();
     }
 
     #[test]
@@ -10317,26 +10384,48 @@ mod tests {
         };
         let rows = selection_panel(&arm, 60);
         let gap = mean_gap(&rows);
+        let gaps: Vec<f64> = rows.iter().map(|r| r.selection_gap).collect();
+        let mut reader = Reader::new(
+            "P9",
+            "slow_where_the_loss_cost_is_rateable_and_price_meets_the_budget_the_pool_self_selects_and_declines_never_see_it",
+            Rule::TestLine,
+            &SELECTION_SEEDS,
+            60,
+            "selection gap in the diagnostic arm, the unrated pool's burning cost less the rated pool's",
+        )
+        .per_seed(&gaps);
 
-        assert!(
-            gap > 0.10,
-            "the diagnostic arm self-selected by only {gap:+.4} — the mechanism is suspect"
-        );
-        assert!(
+        reader.check(format!("the mean gap {gap:.4} > 0.10"), gap > 0.10);
+        reader.check(
+            format!(
+                "the gap is positive on every seed: {} of {}",
+                rows.iter().filter(|r| r.selection_gap > 0.0).count(),
+                rows.len()
+            ),
             rows.iter().all(|r| r.selection_gap > 0.0),
-            "the sign held on only {} of {} seeds",
-            rows.iter().filter(|r| r.selection_gap > 0.0).count(),
-            rows.len()
         );
-        assert!(
+        reader.check(
+            format!(
+                "the rated pool burns below 0.95 of the population on every seed: {} of {}",
+                rows.iter()
+                    .filter(|r| r.rated_pool_burning_cost < 0.95)
+                    .count(),
+                rows.len()
+            ),
             rows.iter().all(|r| r.rated_pool_burning_cost < 0.95),
-            "the rated pool is not below the population it was offered"
         );
-        assert!(
+        reader.check(
+            format!(
+                "declines stay below 0.5 a year in both arms on every seed: {} of {}",
+                rows.iter()
+                    .filter(|r| r.rated_declines < 0.5 && r.unrated_declines < 0.5)
+                    .count(),
+                rows.len()
+            ),
             rows.iter()
                 .all(|r| r.rated_declines < 0.5 && r.unrated_declines < 0.5),
-            "the arm expressed through outright declines, so `insured_declines` was not blind after all"
         );
+        reader.record();
     }
 
     fn small_market(seed: u64) -> Market {
@@ -10633,6 +10722,7 @@ mod tests {
                 mean_crossings(&reports.iter().map(|r| r.rate_index).collect::<Vec<f64>>())
             })
             .collect();
+        let per_seed: Vec<f64> = crossings.iter().map(|&c| c as f64).collect();
         let panel_report: Vec<(u64, usize)> = CYCLE_SEEDS
             .iter()
             .copied()
@@ -10643,28 +10733,42 @@ mod tests {
         let mean_crossings_per_run =
             crossings.iter().sum::<usize>() as f64 / crossings.len() as f64;
         let oscillating = crossings.iter().filter(|&&c| c >= 3).count();
+        let mut p1_1 = Reader::new(
+            "P1.1",
+            "slow_a_multi_decade_run_oscillates_in_rate_and_is_combined_ratio_bimodal",
+            Rule::TestLine,
+            &CYCLE_SEEDS,
+            CYCLE_YEARS,
+            "crossings of the run's own mean rate index, per seed",
+        )
+        .per_seed(&per_seed)
+        .note(&format!("per seed (seed, crossings): {panel_report:?}"));
 
         // The typical run oscillates on a multi-year cycle.
-        assert!(
+        p1_1.check(
+            format!("the median run's crossings {median} >= 4"),
             median >= 4,
-            "the median run must oscillate: median {median} mean-crossings over {CYCLE_YEARS} years, panel {panel_report:?}"
         );
-        assert!(
+        p1_1.check(
+            format!("the panel mean {mean_crossings_per_run:.4} >= 4"),
             mean_crossings_per_run >= 4.0,
-            "and the panel average with it: {mean_crossings_per_run:.2}, panel {panel_report:?}"
         );
         // And oscillation is the rule rather than a minority of lucky runs. Three
         // crossings over eighty years is the floor for calling a path oscillatory
         // at all; the claim is that all but the odd quiet run clears it.
-        assert!(
+        p1_1.check(
+            format!("{oscillating} of 12 seeds cross at least 3 times (at least 9)"),
             oscillating >= 9,
-            "at least nine of twelve runs must oscillate, only {oscillating} cleared three crossings: panel {panel_report:?}"
         );
         // Nothing in the panel drifts monotonically off its own mean.
-        assert!(
+        p1_1.check(
+            format!(
+                "every seed crosses at least once: the fewest is {}",
+                crossings[0]
+            ),
             crossings[0] >= 1,
-            "every run crosses its own mean at least once: panel {panel_report:?}"
         );
+        p1_1.record();
 
         // The single-trajectory reads — the shape of one run — stay on the
         // reference seed, where they have always been taken.
@@ -10674,6 +10778,14 @@ mod tests {
             .expect("the reference seed is in the panel");
         let reports = &panel[reference];
         let rate: Vec<f64> = reports.iter().map(|r| r.rate_index).collect();
+        let mut p1_2 = Reader::new(
+            "P1.2",
+            "slow_a_multi_decade_run_oscillates_in_rate_and_is_combined_ratio_bimodal",
+            Rule::TestLine,
+            &[CYCLE_REFERENCE_SEED],
+            CYCLE_YEARS,
+            "the reference seed's rate index, mean AvT and combined ratio (one seed: no interval)",
+        );
 
         // A hard phase (rate above the technical floor) AND a soft phase (rate
         // competed below it) both appear — the market is not stuck on one side.
@@ -10682,22 +10794,23 @@ mod tests {
         // Above the technical floor with a margin. (The margin was 1.05 while the
         // price-herding channel was inert; with followers conceding on price the
         // run's hard peak sits a shade lower — the phase is still there.)
-        assert!(
+        p1_2.check(
+            format!("the rate index peaks at {hard:.4} > 1.04"),
             hard > 1.04,
-            "a hard phase emerges (rate above TP): max {hard}"
         );
-        assert!(
+        p1_2.check(
+            format!("the rate index falls to {soft:.4} < 0.97"),
             soft < 0.97,
-            "a soft phase emerges (rate below TP): min {soft}"
         );
 
         // The mean AvT itself spans soft and hard over the run.
         let mean_avt: Vec<f64> = reports.iter().map(|r| r.mean_avt).collect();
         let avt_hi = mean_avt.iter().cloned().fold(f64::MIN, f64::max);
         let avt_lo = mean_avt.iter().cloned().fold(f64::MAX, f64::min);
-        assert!(
-            avt_hi > 1.0 && avt_lo < 0.85,
-            "mean AvT swings soft↔hard: {avt_lo}..{avt_hi}"
+        p1_2.check(format!("mean AvT reaches {avt_hi:.4} > 1.0"), avt_hi > 1.0);
+        p1_2.check(
+            format!("mean AvT falls to {avt_lo:.4} < 0.85"),
+            avt_lo < 0.85,
         );
 
         // Combined-ratio bimodality: a dominant benign mode (low median) and a
@@ -10707,18 +10820,19 @@ mod tests {
         let median_cr = crs[crs.len() / 2];
         let max_cr = *crs.last().unwrap();
         let cat_years = crs.iter().filter(|&&c| c > 1.0).count();
-        assert!(
+        p1_2.check(
+            format!("the median combined ratio {median_cr:.4} < 0.5"),
             median_cr < 0.5,
-            "benign years dominate (low median CR): {median_cr}"
         );
-        assert!(
+        p1_2.check(
+            format!("the maximum combined ratio {max_cr:.4} > 1.5"),
             max_cr > 1.5,
-            "cat years spike the CR well above unity: {max_cr}"
         );
-        assert!(
+        p1_2.check(
+            format!("{cat_years} of {CYCLE_YEARS} years run above 1.0 (between 4 and 24)"),
             (4..=24).contains(&cat_years),
-            "cat years are a real minority, got {cat_years} of {CYCLE_YEARS}"
         );
+        p1_2.record();
     }
 
     #[test]
@@ -10896,31 +11010,43 @@ mod tests {
         // exit mechanism — a departure could only be the zero floor). As entrants
         // build capacity the market re-softens: headroom is abundant and the mean
         // ask sits further below the technical floor late in the run than early.
+        const TEST: &str =
+            "slow_a_multi_decade_run_grows_capacity_only_through_lagged_entry_and_re_softens";
         let mut market = demonstration_market(2024);
         let reports = market.run(60);
+        let mut p6_1 = Reader::new(
+            "P6.1",
+            TEST,
+            Rule::Exact,
+            &[2024],
+            60,
+            "entrants over the run (one seed: no interval)",
+        );
 
         let entrants: usize = reports.iter().map(|r| r.entrants).sum();
-        assert!(
+        let some_entry = p6_1.check(
+            format!("some entry occurs: {entrants} entrants"),
             entrants > 0,
-            "capital commits and comes online over the run"
         );
-        assert_eq!(
-            market.roster_size(),
-            10 + entrants,
-            "the roster is the founders plus every entrant — nothing ever leaves it"
+        let roster = market.roster_size();
+        let roster_holds = p6_1.check(
+            format!("the roster {roster} is the 10 founders plus {entrants} entrants"),
+            roster == 10 + entrants,
         );
 
         // Capacity only ever arrives through formation: solvent_count rises in an
         // entry year and never rises on its own.
-        for w in reports.windows(2) {
-            if w[1].solvent_count > w[0].solvent_count {
-                assert!(
-                    w[1].entrants > 0,
-                    "year {} gained capacity without an entrant",
-                    w[1].year
-                );
-            }
-        }
+        let unexplained: Vec<usize> = reports
+            .windows(2)
+            .filter(|w| w[1].solvent_count > w[0].solvent_count && w[1].entrants == 0)
+            .map(|w| w[1].year)
+            .collect();
+        let rises_hold = p6_1.check(
+            format!(
+                "solvent capacity rises only in a year an entrant comes online: years without one {unexplained:?}"
+            ),
+            unexplained.is_empty(),
+        );
 
         // The formation lag: no capacity can trade before capital has committed
         // (year-end of year 0 at the earliest) and been through formation.
@@ -10928,9 +11054,18 @@ mod tests {
             .capital_supply()
             .expect("the reference market has a capital supply")
             .formation_lag;
-        for r in &reports[..=lag] {
-            assert_eq!(r.entrants, 0, "year {} is inside the formation lag", r.year);
-        }
+        let early_entry: Vec<usize> = reports[..=lag]
+            .iter()
+            .filter(|r| r.entrants > 0)
+            .map(|r| r.year)
+            .collect();
+        let lag_holds = p6_1.check(
+            format!(
+                "nothing trades inside the {lag}-year formation lag: entry years inside it {early_entry:?}"
+            ),
+            early_entry.is_empty(),
+        );
+        p6_1.value(entrants as f64).record();
 
         // Re-softening: the late market carries more free capacity and a softer
         // ask than the early one — the entrants competed the hard phase away.
@@ -10941,13 +11076,42 @@ mod tests {
         let late_headroom = mean(&reports[40..], |r| r.mean_headroom);
         let early_avt = mean(&reports[..20], |r| r.mean_avt);
         let late_avt = mean(&reports[40..], |r| r.mean_avt);
-        assert!(
+        let mut p6_2 = Reader::new(
+            "P6.2",
+            TEST,
+            Rule::NecessaryCondition,
+            &[2024],
+            60,
+            "mean headroom over the last 20 years less the first 20 (one seed: no interval)",
+        )
+        .value(late_headroom - early_headroom)
+        .note(
+            "D needs a panel's interval; this test reads one seed, so its signs are a necessary \
+             condition only and the reading stops undecided (#67 brings it up to D's panel)",
+        );
+        p6_2.check(
+            format!("late headroom {late_headroom:.4} > early headroom {early_headroom:.4}"),
             late_headroom > early_headroom,
-            "capacity is restored: headroom {early_headroom} → {late_headroom}"
+        );
+        p6_2.check(
+            format!("late mean AvT {late_avt:.4} < early mean AvT {early_avt:.4}"),
+            late_avt < early_avt,
+        );
+        p6_2.record();
+
+        // P6.1 is exact: a counterexample is recorded above and fails the test.
+        assert!(some_entry, "capital commits and comes online over the run");
+        assert!(
+            roster_holds,
+            "the roster is the founders plus every entrant — nothing ever leaves it"
         );
         assert!(
-            late_avt < early_avt,
-            "the market re-softens as capacity arrives: AvT {early_avt} → {late_avt}"
+            rises_hold,
+            "years {unexplained:?} gained capacity without an entrant"
+        );
+        assert!(
+            lag_holds,
+            "years {early_entry:?} are inside the formation lag"
         );
     }
 
@@ -11033,8 +11197,18 @@ mod tests {
             heterogeneity_spread: 0.02,
             shared_bias: -0.6,
         };
-        let mut demonstrated = 0;
-        for seed in [1u64, 2, 3, 4, 5, 6] {
+        const SEEDS: [u64; 6] = [1, 2, 3, 4, 5, 6];
+        /// What one counted seed read.
+        struct Counted {
+            seed: u64,
+            runoff: bool,
+            before: f64,
+            peak: f64,
+            late: f64,
+            newcomers: f64,
+        }
+        let mut counted: Vec<Counted> = Vec::new();
+        for seed in SEEDS {
             let mut market = demonstration_market(seed)
                 .with_capital_scale(0.65)
                 .with_cat_beliefs(beliefs);
@@ -11059,10 +11233,7 @@ mod tests {
             };
             let cohort = roster[shock - 1].min(roster[shock]);
             let survivors: Vec<usize> = (0..cohort).filter(|&i| capital[shock][i] > 0.0).collect();
-            assert!(
-                survivors.len() < cohort,
-                "seed {seed}: the shock year put syndicates into runoff"
-            );
+            let runoff = survivors.len() < cohort;
             let held = |y: usize| {
                 survivors
                     .iter()
@@ -11079,25 +11250,79 @@ mod tests {
             let peak = (shock..shock + 4).map(held).fold(f64::MIN, f64::max);
             let late = held(shock + 11);
             let newcomers: f64 = shares[shock + 11].iter().skip(cohort).sum();
-
-            assert!(
-                peak > before,
-                "seed {seed}: share concentrates onto the survivors, {before:.3} then {peak:.3}"
-            );
-            assert!(
-                late < peak - 0.05,
-                "seed {seed}: and the survivors' grip erodes again, {peak:.3} then {late:.3}"
-            );
-            assert!(
-                newcomers > 0.05,
-                "seed {seed}: what erodes it is entrants taking share, {newcomers:.3}"
-            );
-            demonstrated += 1;
+            counted.push(Counted {
+                seed,
+                runoff,
+                before,
+                peak,
+                late,
+                newcomers,
+            });
         }
-        assert!(
-            demonstrated > 0,
-            "at least one run carries a capital shock the market trades on through"
+
+        let erosion: Vec<f64> = counted.iter().map(|c| c.peak - c.late).collect();
+        let mut reader = Reader::new(
+            "P7",
+            "slow_share_concentrates_on_the_survivors_of_a_capital_shock_and_erodes_as_entrants_build_relationships",
+            Rule::TestLine,
+            &SEEDS,
+            35,
+            "the survivors' peak share less their share 11 years on, per counted seed",
+        )
+        .per_seed(&erosion)
+        .note(&format!(
+            "counted seeds {:?}",
+            counted.iter().map(|c| c.seed).collect::<Vec<_>>()
+        ));
+        let on_every = |what: &str, f: &dyn Fn(&Counted) -> (bool, String)| {
+            let each: Vec<(bool, String)> = counted.iter().map(f).collect();
+            (
+                format!(
+                    "on every counted seed {what}: {}",
+                    each.iter()
+                        .map(|(_, s)| s.as_str())
+                        .collect::<Vec<_>>()
+                        .join(", ")
+                ),
+                each.iter().all(|(h, _)| *h),
+            )
+        };
+        reader.check(
+            format!("at least one seed counts: {}", counted.len()),
+            !counted.is_empty(),
         );
+        let (clause, holds) = on_every("the shock puts syndicates into runoff", &|c| {
+            (c.runoff, format!("seed {} {}", c.seed, c.runoff))
+        });
+        reader.check(clause, holds);
+        let (clause, holds) = on_every(
+            "the survivors' peak share exceeds their mean over the 3 years before",
+            &|c| {
+                (
+                    c.peak > c.before,
+                    format!("seed {} {:.3} > {:.3}", c.seed, c.peak, c.before),
+                )
+            },
+        );
+        reader.check(clause, holds);
+        let (clause, holds) = on_every(
+            "their share 11 years on is more than 0.05 below the peak",
+            &|c| {
+                (
+                    c.late < c.peak - 0.05,
+                    format!("seed {} {:.3} vs {:.3}", c.seed, c.late, c.peak),
+                )
+            },
+        );
+        reader.check(clause, holds);
+        let (clause, holds) = on_every("entrants then hold more than 0.05", &|c| {
+            (
+                c.newcomers > 0.05,
+                format!("seed {} {:.3}", c.seed, c.newcomers),
+            )
+        });
+        reader.check(clause, holds);
+        reader.record();
     }
 
     #[test]
@@ -11496,14 +11721,29 @@ mod tests {
         let dry_avt = across(|r| r.mean_avt, false);
         let wet_avt = across(|r| r.mean_avt, true);
 
-        assert!(
+        let mut reader = Reader::new(
+            "P1.3",
+            "slow_a_high_yield_regime_leaves_syndicates_softer_than_a_zero_yield_one",
+            Rule::NecessaryCondition,
+            &seeds,
+            15,
+            "panel mean headroom, high yield less zero yield",
+        )
+        .value(wet_headroom - dry_headroom)
+        .note(
+            "D needs most seeds to agree on the sign and the panel mean's interval to exclude \
+             zero; this test compares panel means only, so its signs are a necessary condition \
+             and the reading stops undecided (#67 brings it up to D's panel)",
+        );
+        reader.check(
+            format!("high-yield headroom {wet_headroom:.4} > zero-yield {dry_headroom:.4}"),
             wet_headroom > dry_headroom,
-            "investment income buys capacity headroom: {wet_headroom} !> {dry_headroom}"
         );
-        assert!(
+        reader.check(
+            format!("high-yield mean AvT {wet_avt:.4} < zero-yield {dry_avt:.4}"),
             wet_avt < dry_avt,
-            "and more headroom means a softer ask: {wet_avt} !< {dry_avt}"
         );
+        reader.record();
     }
 
     /// The cycle's shape read off a run's rate index: its **amplitude** (dispersion
@@ -11580,18 +11820,33 @@ mod tests {
         let (low_amp, low_period, low_avt) = (low.0 / n, low.1 / n, low.2 / n);
         let (high_amp, high_period, high_avt) = (high.0 / n, high.1 / n, high.2 / n);
 
-        assert!(
+        let mut reader = Reader::new(
+            "P1.4",
+            "slow_a_high_yield_regime_lengthens_and_damps_the_cycle_against_a_low_yield_one",
+            Rule::NecessaryCondition,
+            &seeds,
+            50,
+            "panel mean AvT, 3% yield less 0% (period and amplitude are in the lines)",
+        )
+        .value(high_avt - low_avt)
+        .note(
+            "D needs most seeds to agree on the sign and the panel mean's interval to exclude \
+             zero; this test compares panel means only, so its signs are a necessary condition \
+             and the reading stops undecided (#67 brings it up to D's panel)",
+        );
+        reader.check(
+            format!("high-yield mean AvT {high_avt:.4} < low-yield {low_avt:.4}"),
             high_avt < low_avt,
-            "the high-yield market runs softer: AvT {high_avt:.3} !< {low_avt:.3}"
         );
-        assert!(
+        reader.check(
+            format!("high-yield period {high_period:.4} > low-yield {low_period:.4}"),
             high_period > low_period,
-            "and its cycle is longer: period {high_period:.2} !> {low_period:.2}"
         );
-        assert!(
+        reader.check(
+            format!("high-yield amplitude {high_amp:.4} < low-yield {low_amp:.4}"),
             high_amp < low_amp,
-            "and its rate index swings less: amplitude {high_amp:.4} !< {low_amp:.4}"
         );
+        reader.record();
     }
 
     #[test]
@@ -11953,23 +12208,35 @@ mod tests {
                 stepped += 1;
             }
         }
-        assert!(
-            trials >= 12,
-            "the seeds produced enough catastrophe years to compare, got {trials}"
-        );
-        assert!(
+        let seeds: Vec<u64> = (0..20).collect();
+        let mut reader = Reader::new(
+            "P13",
+            "slow_optimistic_reserving_masks_the_bad_year_then_steps_the_combined_ratio_up",
+            Rule::TestLine,
+            &seeds,
+            8,
+            "share of counted seeds on which the optimist's loss-year combined ratio is lower",
+        )
+        .value(if trials > 0 {
+            masked as f64 / trials as f64
+        } else {
+            f64::NAN
+        });
+        reader.check(format!("{trials} seeds count (at least 12)"), trials >= 12);
+        reader.check(
+            format!("the loss year is masked on {masked} of {trials} (at least three quarters)"),
             masked * 4 >= trials * 3,
-            "optimistic reserving masks the loss year's combined ratio in most runs: {masked}/{trials}"
         );
         // The step-up is a majority effect rather than a near-universal one: the
         // true-up competes with whatever else the following year brings, and with
         // the price-herding channel live (#31) the following year's book is itself
         // moved by which followers subscribed. Measured over a wide seed set so the
         // claim is about the population of runs, not one trajectory.
-        assert!(
+        reader.check(
+            format!("the year after steps up on {stepped} of {trials} (more than half)"),
             stepped * 2 > trials,
-            "and the combined ratio steps up the year after, when the true-up lands: {stepped}/{trials}"
         );
+        reader.record();
     }
 
     #[test]
@@ -12477,7 +12744,22 @@ mod tests {
         // and every one of them has to show it. Nothing about the claim moves.
         const PRIMARIES: usize = 8;
         const FOUNDING: f64 = 100.0;
-        for seed in [1u64, 5, 9] {
+        const SEEDS: [u64; 3] = [1, 5, 9];
+        // Each clause of the line, with whether it held on each seed.
+        let mut clauses: Vec<(&str, Vec<String>, bool)> = Vec::new();
+        let mut clause = |name: &'static str, seed: u64, holds: bool, value: String| {
+            let entry = match clauses.iter().position(|c| c.0 == name) {
+                Some(i) => &mut clauses[i],
+                None => {
+                    clauses.push((name, Vec::new(), true));
+                    clauses.last_mut().unwrap()
+                }
+            };
+            entry.1.push(format!("seed {seed} {value}"));
+            entry.2 &= holds;
+        };
+        let mut impairments: Vec<f64> = Vec::new();
+        for seed in SEEDS {
             let mut thin = contagion_scenario(seed, 50.0);
             let thin_reports = thin.run(25);
             let mut deep = contagion_scenario(seed, 200_000.0);
@@ -12485,22 +12767,29 @@ mod tests {
 
             // 1. The shared reinsurers fail, and their failure is felt by SEVERAL
             //    primaries in the same year — one balance sheet, many cedents.
-            assert_eq!(
-                thin_reports.last().unwrap().solvent_reinsurers,
-                0,
-                "the thin pool is wiped out"
+            let solvent_reinsurers = thin_reports.last().unwrap().solvent_reinsurers;
+            clause(
+                "the thin reinsurers all fail",
+                seed,
+                solvent_reinsurers == 0,
+                format!("{solvent_reinsurers} solvent"),
             );
             let simultaneous = thin_reports.iter().map(|r| r.cedents_short).max().unwrap();
-            assert!(
+            clause(
+                "more than one cedent is short in some year",
+                seed,
                 simultaneous > 1,
-                "a single reinsurer failure strips {simultaneous} primaries at once"
+                format!("{simultaneous}"),
             );
-            assert!(
-                thin_reports
-                    .iter()
-                    .map(|r| r.reinsurance_shortfall)
-                    .sum::<f64>()
-                    > 0.0
+            let never_received = thin_reports
+                .iter()
+                .map(|r| r.reinsurance_shortfall)
+                .sum::<f64>();
+            clause(
+                "the recoveries never received are positive",
+                seed,
+                never_received > 0.0,
+                format!("{never_received:.1}"),
             );
 
             // 2. The thin arm's primaries end FAR poorer than the deep arm's —
@@ -12532,48 +12821,78 @@ mod tests {
                     .sum::<f64>()
             };
             let impairment = capital_of(&thin) / capital_of(&deep);
-            assert!(
+            impairments.push(impairment);
+            clause(
+                "the thin arm's primaries end with below 0.9 of the deep arm's capital",
+                seed,
                 impairment < 0.9,
-                "the stripped cedents end far poorer than the covered ones: {impairment:.3} of the deep arm's capital"
+                format!("{impairment:.4}"),
             );
-            assert_eq!(failed(&deep), 0, "with the cover honoured, nobody fails");
-            assert!(
+            clause(
+                "no deep-arm primary fails",
+                seed,
+                failed(&deep) == 0,
+                format!("{} failed", failed(&deep)),
+            );
+            clause(
+                "the deep arm carried more gross loss",
+                seed,
                 gross(&deep_reports) > gross(&thin_reports),
-                "the surviving arm carried MORE gross loss ({:.0}) than the failing one ({:.0})",
-                gross(&deep_reports),
-                gross(&thin_reports)
+                format!("{:.0} vs {:.0}", gross(&deep_reports), gross(&thin_reports)),
             );
 
             // 3. Attribution: every primary that failed had been stripped of recoveries
             //    worth more than its entire founding capital. Its gross book was inside
             //    what it had arranged to retain; what killed it was the recovery that
             //    never arrived.
-            for i in 0..PRIMARIES {
-                if thin.capital(SyndicateId(i)) <= 0.0 {
-                    let stripped = thin.retained_shortfall(SyndicateId(i));
-                    // A failed primary was denied cover worth at least the entire
-                    // treaty limit it had bought against its founding capital (the
-                    // programme's 0.9 limit fraction) — a whole balance sheet's worth
-                    // of recovery, from the counterparty alone. With granular panels
-                    // the fatal strip lands earlier in the run, while retentions are
-                    // still sized off founding capital, so it is the whole limit
-                    // exactly rather than the larger limit a grown book buys.
-                    assert!(
-                        stripped >= 0.9 * FOUNDING - 1e-9,
-                        "primary {i} was denied {stripped:.0} of bought cover against {FOUNDING:.0} of founding capital"
-                    );
-                }
-            }
+            // A failed primary was denied cover worth at least the entire
+            // treaty limit it had bought against its founding capital (the
+            // programme's 0.9 limit fraction) — a whole balance sheet's worth
+            // of recovery, from the counterparty alone. With granular panels
+            // the fatal strip lands earlier in the run, while retentions are
+            // still sized off founding capital, so it is the whole limit
+            // exactly rather than the larger limit a grown book buys.
+            let under_stripped: Vec<usize> = (0..PRIMARIES)
+                .filter(|&i| {
+                    thin.capital(SyndicateId(i)) <= 0.0
+                        && thin.retained_shortfall(SyndicateId(i)) < 0.9 * FOUNDING - 1e-9
+                })
+                .collect();
+            clause(
+                "every failed thin-arm primary was denied at least 0.9 of its founding capital",
+                seed,
+                under_stripped.is_empty(),
+                format!("exceptions {under_stripped:?}"),
+            );
             // And the shock is genuinely shared: more than one cedent carries a stripped
             // recovery by the end of the run.
             let stripped_cedents = (0..PRIMARIES)
                 .filter(|&i| thin.retained_shortfall(SyndicateId(i)) > 0.0)
                 .count();
-            assert!(
+            clause(
+                "more than one cedent ends stripped",
+                seed,
                 stripped_cedents > 1,
-                "only {stripped_cedents} cedent(s) were left short"
+                format!("{stripped_cedents}"),
             );
         }
+
+        let mut reader = Reader::new(
+            "P11",
+            "slow_a_shared_reinsurers_failure_topples_primaries_whose_gross_book_was_controlled",
+            Rule::TestLine,
+            &SEEDS,
+            25,
+            "the thin arm's primaries' final capital over the deep arm's, per seed",
+        )
+        .per_seed(&impairments);
+        for (name, per_seed, holds) in clauses {
+            reader.check(
+                format!("on every seed, {name}: {}", per_seed.join(", ")),
+                holds,
+            );
+        }
+        reader.record();
     }
 
     // --- Cat-model homogeneity as systemic risk (#14) ------------------------
@@ -12929,10 +13248,18 @@ mod tests {
             &FAILURE_SEEDS,
             &belief_arm("homogeneous_biased", 0.02, -0.6, None),
         );
-        assert!(
+        let mut reader = Reader::new(
+            "P14",
+            "slow_a_homogeneous_and_biased_market_fails_where_a_correctly_calibrated_one_never_does",
+            Rule::TestLine,
+            &FAILURE_SEEDS,
+            SWEEP_YEARS,
+            "seeds on which the homogeneous, biased market reaches the zero floor",
+        )
+        .value(biased as f64);
+        reader.check(
+            format!("the biased market reaches the floor on {biased} of 12 seeds (at least 4)"),
             biased >= 4,
-            "the homogeneous, biased market reaches the zero floor repeatedly, on {biased}/{} seeds",
-            FAILURE_SEEDS.len()
         );
 
         // Homogeneity ALONE is harmless — this is the control that makes the claim
@@ -12941,9 +13268,11 @@ mod tests {
             &FAILURE_SEEDS,
             &belief_arm("homogeneous_calibrated", 0.02, 0.0, None),
         );
-        assert_eq!(
-            homogeneous_and_right, 0,
-            "a homogeneous but correctly calibrated market never reaches the floor"
+        reader.check(
+            format!(
+                "the homogeneous calibrated market reaches the floor on {homogeneous_and_right} seeds (none)"
+            ),
+            homogeneous_and_right == 0,
         );
 
         // And a population scattered AROUND the truth diversifies its error away.
@@ -12951,10 +13280,13 @@ mod tests {
             &FAILURE_SEEDS,
             &belief_arm("scattered_calibrated", 0.45, 0.0, None),
         );
-        assert_eq!(
-            scattered_and_right, 0,
-            "a widely scattered, unbiased market never reaches the floor"
+        reader.check(
+            format!(
+                "the scattered calibrated market reaches the floor on {scattered_and_right} seeds (none)"
+            ),
+            scattered_and_right == 0,
         );
+        reader.record();
     }
 
     #[test]
@@ -12973,16 +13305,30 @@ mod tests {
             &FAILURE_SEEDS,
             &belief_arm("homogeneous_biased", 0.02, -0.6, Some(0.0)),
         );
-        assert!(
+        let mut reader = Reader::new(
+            "P14.1",
+            "slow_the_belief_effect_survives_with_the_price_herding_channel_switched_off",
+            Rule::TestLine,
+            &FAILURE_SEEDS,
+            SWEEP_YEARS,
+            "seeds on which the homogeneous, biased market reaches the zero floor, herding off",
+        )
+        .value(biased as f64);
+        reader.check(
+            format!("the biased market reaches the floor on {biased} of 12 seeds (at least 4)"),
             biased >= 4,
-            "the biased market still fails repeatedly with no price herding at all: {biased}/{}",
-            FAILURE_SEEDS.len()
         );
         let calibrated = seeds_with_failure_over(
             &FAILURE_SEEDS,
             &belief_arm("homogeneous_calibrated", 0.02, 0.0, Some(0.0)),
         );
-        assert_eq!(calibrated, 0, "and the calibrated market still never fails");
+        reader.check(
+            format!(
+                "the homogeneous calibrated market reaches the floor on {calibrated} seeds (none)"
+            ),
+            calibrated == 0,
+        );
+        reader.record();
     }
 
     #[test]
@@ -13027,17 +13373,32 @@ mod tests {
         let mut sorted = moves.clone();
         sorted.sort_by(|a, b| a.partial_cmp(b).unwrap());
         let median = sorted[sorted.len() / 2];
-        assert!(
-            median > 0.05,
-            "herding must move the typical run at fixed belief: median {median:.3}, panel {moves:?}"
+        let mut reader = Reader::new(
+            "P3.1",
+            "slow_varying_price_herding_at_fixed_belief_moves_outcomes_without_reproducing_the_belief_effect",
+            Rule::TestLine,
+            &HERDING_SEEDS,
+            SWEEP_YEARS,
+            "relative move in final capital, herding 0.95 against 0 at fixed belief, per seed",
+        )
+        .per_seed(&moves)
+        .note(&format!(
+            "the calibrated half reads seeds {SWEEP_SEEDS:?} at capital scale {FAILURE_CAPITAL_SCALE}"
+        ));
+        reader.check(format!("the median move {median:.4} > 0.05"), median > 0.05);
+        let moved = moves.iter().filter(|&&m| m > 0.05).count();
+        reader.check(
+            format!(
+                "{moved} of {} seeds move by more than 0.05 (at least 4)",
+                HERDING_SEEDS.len()
+            ),
+            moved >= HERDING_SEEDS.len() - 1,
         );
-        assert!(
-            moves.iter().filter(|&&m| m > 0.05).count() >= HERDING_SEEDS.len() - 1,
-            "and all but at most one seed with it: panel {moves:?}"
-        );
-        assert_ne!(
-            quiet_failures, herded_failures,
-            "and it reaches the insolvency count: {quiet_failures} independent vs {herded_failures} herded"
+        reader.check(
+            format!(
+                "the insolvency totals differ: {quiet_failures} independent vs {herded_failures} herded"
+            ),
+            quiet_failures != herded_failures,
         );
 
         // What it does NOT do is reproduce the belief effect: a correctly
@@ -13045,10 +13406,11 @@ mod tests {
         // followers herd. Shared error is what kills, not shared price.
         let herded_and_right =
             seeds_with_failure(&belief_arm("fixed_belief", 0.02, 0.0, Some(0.95)));
-        assert_eq!(
-            herded_and_right, 0,
-            "price herding alone never floors a correctly calibrated market"
+        reader.check(
+            format!("the herded, calibrated market fails on {herded_and_right} seeds (none)"),
+            herded_and_right == 0,
         );
+        reader.record();
     }
 
     #[test]
@@ -13530,22 +13892,26 @@ mod tests {
         // How tight the evolved distribution sits against the prior-fed control,
         // trait by trait.
         let mut tightening: Vec<(&str, f64)> = Vec::new();
+        let mut stationary: Vec<String> = Vec::new();
+        let mut bounded: Vec<String> = Vec::new();
+        let (mut all_stationary, mut all_bounded) = (true, true);
         for (t, (name, _)) in traits.iter().enumerate() {
             let (mid_mean, mid_spread) = window(&evolved, t, 105, 155);
             let (late_mean, late_spread) = window(&evolved, t, 155, 205);
             let (_, control_spread) = window(&replenished, t, 155, 205);
 
             // Stationary: the last half-century sits where the one before it did.
-            assert!(
-                (late_mean - mid_mean).abs() < 0.15 * late_spread,
-                "{name} has settled by the end of the run: {mid_mean:.4} then {late_mean:.4}, against a distribution {late_spread:.4} wide"
-            );
+            let settled = (late_mean - mid_mean).abs() < 0.15 * late_spread;
+            all_stationary &= settled;
+            stationary.push(format!(
+                "{name} {:.4} of {late_spread:.4}",
+                (late_mean - mid_mean).abs()
+            ));
             // Not diffusing: mutation feeds variation in, selection takes it back
             // out, and the width of the distribution stops moving.
-            assert!(
-                late_spread < mid_spread * 1.3 + 1e-9,
-                "{name} dispersion is bounded, not widening: {mid_spread:.4} then {late_spread:.4}"
-            );
+            let not_widening = late_spread < mid_spread * 1.3 + 1e-9;
+            all_bounded &= not_widening;
+            bounded.push(format!("{name} {mid_spread:.4} then {late_spread:.4}"));
             // And it is genuinely SELECTED: a population that inherits from what
             // worked is tighter than one refilled from the prior, because selection
             // keeps removing the tails mutation keeps producing.
@@ -13567,15 +13933,44 @@ mod tests {
         // payout traits do. That is a real consequence of panel granularity (#32),
         // not noise: it reproduces across the window.
         let tighter = tightening.iter().filter(|(_, ratio)| *ratio < 1.0).count();
-        assert!(
-            tighter >= traits.len() - 1,
-            "the genome converges tighter than the fixed-prior control, trait by trait: {tightening:?}"
-        );
         let pooled: f64 = tightening.iter().map(|(_, r)| r).sum::<f64>() / tightening.len() as f64;
-        assert!(
-            pooled < 0.75,
-            "and the genome as a whole is materially tighter than the control: mean ratio {pooled:.3}"
+        let mut reader = Reader::new(
+            "P12",
+            "slow_over_two_centuries_the_genome_distribution_settles_on_an_attractor_rather_than_diffusing",
+            Rule::TestLine,
+            &[7],
+            years,
+            "mean over six traits of the evolved spread over the prior-fed control's, years 155-205 (one seed: no interval)",
+        )
+        .value(pooled);
+        reader.check(
+            format!(
+                "every trait's mean moves less than 0.15 of its spread between the windows: {}",
+                stationary.join(", ")
+            ),
+            all_stationary,
         );
+        reader.check(
+            format!(
+                "every trait's later spread is below 1.3 x the earlier: {}",
+                bounded.join(", ")
+            ),
+            all_bounded,
+        );
+        reader.check(
+            format!(
+                "{tighter} of {} traits end tighter than the control (at least 5): {}",
+                traits.len(),
+                tightening
+                    .iter()
+                    .map(|(n, r)| format!("{n} {r:.4}"))
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            ),
+            tighter >= traits.len() - 1,
+        );
+        reader.check(format!("the mean ratio {pooled:.4} < 0.75"), pooled < 0.75);
+        reader.record();
 
         // What this test does NOT claim is a DIRECTION — which trait selection
         // favours, and which way. That claim moved three times (#12 to #31 to #36)

@@ -1,3 +1,5 @@
 /target
+# The slow lane's stored readings: they change on every run.
+/readings/
 .claude/worktrees/
 .DS_Store

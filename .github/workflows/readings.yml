@@ -7,6 +7,12 @@ name: Readings
 # blocks: the run step continues on error, the job stays green, and the job is
 # not a required check (CLAUDE.md records the Deviation from the Global
 # Guide's *Checks and CI*).
+#
+# Each test stores one reading per hypothesis it reads, in readings/<id>.json,
+# and stays green when the phenomenon is outside its line: the reading says
+# so. A failing test is a broken run (a panic, a substrate violation) or an
+# exact hypothesis's counterexample. The job uploads the readings as an
+# artifact and prints the register derived from them (`rinsanity register`).
 on:
   pull_request:
     paths:
@@ -56,7 +62,7 @@ jobs:
           {
             echo "## Phenomenon readings (slow lane)"
             echo
-            echo "Step outcome: **$OUTCOME**. A failed reading is a finding about the model, not a regression: it never blocks the PR."
+            echo "Step outcome: **$OUTCOME**. A test fails only on a broken run or an exact hypothesis's counterexample; a phenomenon outside its line stays green and shows in the register below. Nothing here blocks the PR."
             echo
             echo "| Test | Outcome |"
             echo "|---|---|"
@@ -65,11 +71,25 @@ jobs:
             grep -E '^test .* \.\.\. ' "$log" | sed -E 's/^test (tests::)?(.*) \.\.\. (.*)$/| `\2` | \3 |/' || true
             echo
             if grep -q '^failures:$' "$log"; then
-              echo "<details><summary>What the failing readings said</summary>"
+              echo "<details><summary>What the failing tests said</summary>"
               echo
               echo '```'
               sed -n '/^failures:$/,/^test result:/p' "$log"
               echo '```'
               echo "</details>"
+              echo
             fi
+            echo "## Register"
+            echo
+            echo "Derived from the stored readings alone (\`rinsanity register readings\`); they are uploaded as the \`readings\` artifact."
+            echo
+            cargo run --quiet -- register readings || echo "The register could not be derived: see this step's log."
           } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload the readings
+        if: always()
+        uses: actions/upload-artifact@v7.0.2
+        with:
+          name: readings
+          path: readings/
+          if-no-files-found: warn

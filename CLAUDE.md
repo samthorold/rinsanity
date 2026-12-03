@@ -10,7 +10,7 @@ An agent-based model of the Lloyd's insurance market, in which the underwriting 
 
 - **Code**: `src/lib.rs` (the engine, with its tests in `mod tests`) and `src/main.rs` (the CLI).
 - **System design**: [docs/system-design/README.md](docs/system-design/README.md), the model and why it has its shape, including the two test lanes.
-- **Domain**: [domain-source-material.md](domain-source-material.md), the market as it is, with its sources.
+- **Domain**: [docs/lloyds/README.md](docs/lloyds/README.md), the market as it is, with its sources.
 - **Language**: [CONTEXT.md](CONTEXT.md).
 
 ## Commands

@@ -13684,7 +13684,7 @@ mod tests {
             / (gaps.len() - 1) as f64;
         let standard_error = (variance / gaps.len() as f64).sqrt();
         assert!(
-            mean_gap.abs() < -standard_error, // THROWAWAY (#58): a deliberately failing reading
+            mean_gap.abs() < 2.0 * standard_error,
             "the panel mean gap {mean_gap:.4} is {:.1} standard errors from zero — a direction, not a null: {gaps:?}",
             mean_gap.abs() / standard_error
         );

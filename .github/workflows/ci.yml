@@ -31,10 +31,13 @@ jobs:
 
       - uses: Swatinem/rust-cache@v2.9.2
 
-      # uv provides pre-commit (and the Python its hooks need).
+      # uv provides pre-commit (and the Python its hooks need). Its cache holds
+      # only what the hooks install, so it is keyed on their config (the
+      # default glob looks for Python lock files this repo doesn't have).
       - uses: astral-sh/setup-uv@v10.3.0
         with:
           version: "0.13.1"
+          cache-dependency-glob: .pre-commit-config.yaml
 
       - uses: actions/cache@v6.1.0
         with:

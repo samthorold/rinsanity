@@ -9703,6 +9703,27 @@ mod tests {
     }
 
     #[test]
+    fn every_risk_accumulates_one_exposure_year_of_loss_record_per_year_cover_or_not() {
+        // The exact substrate half of the slow loss-record test below, kept in
+        // the fast lane so it blocks: a fresh market has rated nothing, and
+        // every risk's record grows by one exposure-year each year, whether or
+        // not it bought cover — the asset burns either way.
+        let mut market = demonstration_market(7);
+        for insured in market.insureds() {
+            assert_eq!(insured.loss_record, LossRecord::UNRATED);
+        }
+        let years = 5;
+        market.run(years);
+        for insured in market.insureds() {
+            assert_eq!(
+                insured.loss_record.years(),
+                years as f64,
+                "every risk has a full record of exposure-years"
+            );
+        }
+    }
+
+    #[test]
     fn slow_the_broker_presented_loss_record_accumulates_with_the_risk_across_the_years() {
         // The loss record is a property of the RISK and travels with it: every
         // insured in the market accumulates one, year after year, whether or not
@@ -10835,6 +10856,33 @@ mod tests {
                     market.relationship(BrokerId(b), entrant)
                         < market.relationship(BrokerId(b), SyndicateId(i)),
                     "broker {b} still trusts incumbent {i} over the entrant that arrived in year {entry_year} with no relationships"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn capacity_arrives_only_through_entry_and_nothing_ever_leaves_the_roster() {
+        // The exact substrate half of the slow multi-decade test below, kept in
+        // the fast lane so it blocks: the roster is the founders plus every
+        // entrant (there is no exit), and the solvent count never rises in a
+        // year without an entrant.
+        let mut market = demonstration_market(2024);
+        let founders = market.roster_size();
+        let reports = market.run(20);
+        let entrants: usize = reports.iter().map(|r| r.entrants).sum();
+        assert!(entrants > 0, "capital comes online inside 20 years");
+        assert_eq!(
+            market.roster_size(),
+            founders + entrants,
+            "the roster is the founders plus every entrant"
+        );
+        for w in reports.windows(2) {
+            if w[1].solvent_count > w[0].solvent_count {
+                assert!(
+                    w[1].entrants > 0,
+                    "year {} gained capacity without an entrant",
+                    w[1].year
                 );
             }
         }
@@ -13396,6 +13444,17 @@ mod tests {
         }
         let mean = values.iter().sum::<f64>() / values.len() as f64;
         (mean, population_std(&values, mean))
+    }
+
+    #[test]
+    fn the_reference_market_evolves_its_genome_by_default() {
+        // The configuration both slow genome tests below rest on, kept in the
+        // fast lane so it blocks: entry inherits from survivors (#12).
+        let inheritance = demonstration_market(7)
+            .capital_supply()
+            .expect("the reference market has entry wired")
+            .inheritance;
+        assert!(inheritance.is_some());
     }
 
     #[test]

@@ -1,0 +1,75 @@
+name: Readings
+
+# The slow lane: the `slow_` tests, which read emergent phenomena (behaviour
+# that can't be derived from the rules, only observed by running them). A
+# result outside its line is a finding about the model, which changes the
+# design, not a regression that fails a build. So this job reports and never
+# blocks: the run step continues on error, the job stays green, and the job is
+# not a required check (CLAUDE.md records the Deviation from the Global
+# Guide's *Checks and CI*).
+on:
+  pull_request:
+    paths:
+      - "src/**"
+      - "Cargo.*"
+      - rust-toolchain.toml
+      - .github/workflows/readings.yml
+
+permissions:
+  contents: read
+
+concurrency:
+  group: readings-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  readings:
+    # Linux, like the pre-commit job: a macOS runner queues for minutes
+    # against under a minute of work. glibc's exp, ln, powf and cos can
+    # differ from Apple's libm in the last bits, so a reading here may differ
+    # from the one `cargo test slow_` gives on a Mac; it is still a reading.
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7.0.1
+
+      # The toolchain rust-toolchain.toml pins.
+      - name: Install Rust
+        run: rustup toolchain install
+
+      - uses: Swatinem/rust-cache@v2.9.2
+
+      # Every phenomenon test runs (--no-fail-fast), and a failing one fails
+      # only this step: continue-on-error keeps the job green.
+      - name: Run the slow lane
+        id: slow
+        continue-on-error: true
+        shell: bash
+        run: cargo test --no-fail-fast slow_ 2>&1 | tee "$RUNNER_TEMP/slow-lane.log"
+
+      - name: Write the readings to the job summary
+        if: always()
+        shell: bash
+        env:
+          OUTCOME: ${{ steps.slow.outcome }}
+        run: |
+          log="$RUNNER_TEMP/slow-lane.log"
+          {
+            echo "## Phenomenon readings (slow lane)"
+            echo
+            echo "Step outcome: **$OUTCOME**. A failed reading is a finding about the model, not a regression: it never blocks the PR."
+            echo
+            echo "| Test | Outcome |"
+            echo "|---|---|"
+            # The backticks are literal Markdown, not an expansion.
+            # shellcheck disable=SC2016
+            grep -E '^test .* \.\.\. ' "$log" | sed -E 's/^test (tests::)?(.*) \.\.\. (.*)$/| `\2` | \3 |/' || true
+            echo
+            if grep -q '^failures:$' "$log"; then
+              echo "<details><summary>What the failing readings said</summary>"
+              echo
+              echo '```'
+              sed -n '/^failures:$/,/^test result:/p' "$log"
+              echo '```'
+              echo "</details>"
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"

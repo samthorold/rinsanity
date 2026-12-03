@@ -17,14 +17,20 @@ An agent-based model of the Lloyd's insurance market, in which the underwriting 
 ## Commands
 
 - **Inner loop, and the check before committing** (fast lane): `cargo test -- --skip slow_`
-- **Slow lane** (the phenomenon experiments): `cargo test slow_`. For now it reports rather than blocks: run it before opening a PR and say in the PR what it read, but a failing experiment is a reading, not a reason to hold the PR (#58 wires it into CI).
+- **Slow lane** (the phenomenon experiments): `cargo test slow_`. It reports rather than blocks: CI's `readings` job runs it on every PR touching `src/`, `Cargo.*` or the toolchain and lists each test's outcome in the job summary; a failing experiment is a reading, not a reason to hold the PR.
 - **Full run**: `cargo test` (both lanes).
 - **Lint**: `cargo fmt --all --check` and `cargo clippy --all-targets --all-features -- -D warnings`.
+- **Checks**: pre-commit 4.7.0, a uv tool: `uv tool install pre-commit==4.7.0`, then `pre-commit install` once per fresh clone. `pre-commit run --all-files` runs the hooks: file hygiene, actionlint, shellcheck, cargo fmt, clippy and the fast lane (never a `slow_` test). CI's `pre-commit` job (`.github/workflows/ci.yml`, `ubuntu-latest`) runs exactly those, and is the required check.
 - **CLI**: `cargo run --release -- --help`; `cycle` emits the per-year diagnostics (CSV or JSON), `homogeneity` the cat-model homogeneity sweep, `diagnostics` the human read.
 
 The toolchain is pinned in `rust-toolchain.toml`, and the crate builds optimised under `cargo test` (`Cargo.toml`), since its tests run multi-decade simulations.
 
+## Deviations
+
+- **CI runs one job beyond the hooks** (Global Guide, *Checks and CI*: CI runs exactly the hooks). `.github/workflows/readings.yml`'s `readings` job runs the slow lane as a report: `continue-on-error`, so it stays green whatever the readings, and never a required check. The slow lane reads emergent phenomena, and a result outside its line is a finding that changes the design (the end-state Stance), not a regression that fails a build. Exact substrate checks belong in the fast lane, where they block.
+- **The readings run on Linux** (`ubuntu-latest`), and a value captured on a Mac may read differently there: glibc's transcendental functions can differ from Apple's libm in the last bits.
+
 ## End state
 
-- **The end state is a draft.** Only the owner declares it; an agent never marks it declared. While it is a draft there is no Due review and no register: no change waits on reading a hypothesis, and the phenomenon tests (the slow lane) report rather than block (#58).
+- **The end state is a draft.** Only the owner declares it; an agent never marks it declared. While it is a draft there is no Due review and no register: no change waits on reading a hypothesis, and the phenomenon tests (the slow lane) report rather than block (CI's `readings` job, under *Deviations*).
 - **House rule (a Deviation, stricter than the Project knowledge Guide's draft stage):** an agent may add a finer hypothesis under an existing one, but doesn't change an existing hypothesis, its rule or its lines on its own judgement; it proposes the change in its PR body for the owner to accept. *Why:* work here is delegated, and a draft rewritten freely by agents would let the hypotheses be fitted to results instead of shaping the work.

@@ -43,14 +43,14 @@ The diagnostic invariants of [*Diagnostic invariants*](README.md#diagnostic-inva
 
 One hypothesis per row of [§6 *Validation-target metrics*](../lloyds/README.md#validation-target-metrics-with-empirical-ranges). Each is read in the **reference market** over `CYCLE_SEEDS` (twelve seeds fixed in advance) for `CYCLE_YEARS` (80 years), one statistic per seed, under rule R against the row's range. A *benign year* is a year with no catastrophe event and a *cat year* one with at least one (`cat_events`); that split is provisional. There is no insolvency-frequency row: the sources read give no syndicate insolvency rate that maps onto a model syndicate-year, since at Lloyd's the insolvent party is a member, not a syndicate ([§6 *Insolvency and capital calls*](../lloyds/README.md#insolvency-and-capital-calls) says what they leave open).
 
-- **C1.** Annual expected catastrophe loss / TIV lies in §6's range. *Rule* R. *Test* none.
-- **C2.** Cat-loss-year std/mean lies in §6's range (heavy-tailed). *Rule* R (a one-sided range: refuted if the interval lies wholly at or below its bound). *Test* none.
-- **C3.** Premium / TIV (effective ROL) lies in §6's range for direct property. *Rule* R. *Test* none.
-- **C4.** The attritional loss ratio lies in §6's range. *Rule* R; which of §6's two figures (benign, or the richer base) the reference market's base is read against is not yet declared. *Test* none.
+- **C1.** Annual expected catastrophe loss / TIV lies in §6's range. *Rule* R. *Test* `slow_the_reference_market_reads_against_the_calibration_targets`.
+- **C2.** Cat-loss-year std/mean lies in §6's range (heavy-tailed). *Rule* R (a one-sided range: refuted if the interval lies wholly at or below its bound). *Test* `slow_the_reference_market_reads_against_the_calibration_targets`.
+- **C3.** Premium / TIV (effective ROL) lies in §6's range for direct property. *Rule* R. *Test* `slow_the_reference_market_reads_against_the_calibration_targets`.
+- **C4.** The attritional loss ratio lies in §6's range. *Rule* R; which of §6's two figures (benign, or the richer base) the reference market's base is read against is not yet declared. *Test* `slow_the_reference_market_reads_against_the_calibration_targets`.
 - **C5.** The long-run average combined ratio lies in §6's range. *Rule* R. *Test* none.
 - **C6.** The benign-year combined ratio lies in §6's range. *Rule* R. *Test* none.
 - **C7.** The cat-year combined ratio lies in §6's range. *Rule* R. *Test* none.
-- **C8.** The renewal retention rate lies in §6's range. *Rule* R. *Test* none.
+- **C8.** The renewal retention rate lies in §6's range. *Rule* R. *Test* `slow_the_reference_market_reads_against_the_calibration_targets`.
 
 ## The phenomena
 

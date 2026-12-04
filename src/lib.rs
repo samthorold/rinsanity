@@ -8,6 +8,7 @@
 //! *Panels and the settlement cascade*, *Capital, insolvency, and runoff*,
 //! *Diagnostic invariants*) and `CONTEXT.md` for the vocabulary used here.
 
+pub mod calibration;
 pub mod readings;
 
 /// The ground-up loss of an occurrence on an asset: the physical damage,
@@ -10811,13 +10812,13 @@ mod tests {
     /// fixed in advance — the reference seed plus the eleven after it — so the
     /// panel is the market's own distribution and not a set chosen for the answer
     /// it gives.
-    const CYCLE_SEEDS: [u64; 12] = [
+    pub(crate) const CYCLE_SEEDS: [u64; 12] = [
         2024, 2025, 2026, 2027, 2028, 2029, 2030, 2031, 2032, 2033, 2034, 2035,
     ];
     /// The reference seed of the panel: the one the single-trajectory reads
     /// (hard/soft phase, AvT swing, combined-ratio bimodality) are taken on.
     const CYCLE_REFERENCE_SEED: u64 = CYCLE_SEEDS[0];
-    const CYCLE_YEARS: usize = 80;
+    pub(crate) const CYCLE_YEARS: usize = 80;
 
     /// How many times a run's rate index crosses its own mean — the countable
     /// trace of an oscillation, as against a monotone drift.

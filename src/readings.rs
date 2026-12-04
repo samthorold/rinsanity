@@ -18,12 +18,19 @@ use std::collections::BTreeMap;
 use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 
-/// The Commons' three outcomes of reading a hypothesis against its rule.
+/// The Commons' three outcomes of reading a hypothesis against its rule, and
+/// the two of reading an exploration ([`Reader::exploration`]), which has no
+/// real-world target to support or refute: its line either shows in the model
+/// or doesn't.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Outcome {
     Supported,
     Refuted,
     Undecided,
+    /// An exploration's line holds: the model shows what it names.
+    Shown,
+    /// An exploration's line doesn't hold, or a counterexample broke the run.
+    NotShown,
 }
 
 impl Outcome {
@@ -32,6 +39,8 @@ impl Outcome {
             Outcome::Supported => "supported",
             Outcome::Refuted => "refuted",
             Outcome::Undecided => "undecided",
+            Outcome::Shown => "shown",
+            Outcome::NotShown => "not shown",
         }
     }
 
@@ -40,8 +49,23 @@ impl Outcome {
             "supported" => Ok(Outcome::Supported),
             "refuted" => Ok(Outcome::Refuted),
             "undecided" => Ok(Outcome::Undecided),
+            "shown" => Ok(Outcome::Shown),
+            "not shown" => Ok(Outcome::NotShown),
             other => Err(format!("unknown outcome '{other}'")),
         }
+    }
+
+    /// An exploration's outcome: shown only where the rule would support the
+    /// line, else not shown.
+    fn explored(self) -> Self {
+        match self {
+            Outcome::Supported | Outcome::Shown => Outcome::Shown,
+            _ => Outcome::NotShown,
+        }
+    }
+
+    fn is_exploration(self) -> bool {
+        matches!(self, Outcome::Shown | Outcome::NotShown)
     }
 }
 
@@ -271,6 +295,8 @@ pub struct Reader {
     counterexample: bool,
     ranges: Vec<(String, Outcome)>,
     note: String,
+    /// Reads an exploration ([`Reader::exploration`]).
+    exploration: bool,
 }
 
 impl Reader {
@@ -296,7 +322,20 @@ impl Reader {
             counterexample: false,
             ranges: Vec::new(),
             note: String::new(),
+            exploration: false,
         }
+    }
+
+    /// Read an exploration rather than a hypothesis with a real-world target
+    /// (`**P9.** *Exploration:* …` in the end state): what the model does where
+    /// the sources show nothing at Lloyd's. The rule and the line are read as
+    /// for any hypothesis, but the outcome, and each direction's or figure's
+    /// line, says whether the model shows what the line names ([`Outcome::Shown`])
+    /// or not ([`Outcome::NotShown`]), never support for a target. A
+    /// counterexample reads not shown, and the test still asserts on it.
+    pub fn exploration(mut self) -> Self {
+        self.exploration = true;
+        self
     }
 
     /// The quantity as one value, with no interval.
@@ -422,6 +461,8 @@ impl Reader {
             Outcome::Supported if !exercised => Outcome::Undecided,
             o => o,
         };
+        let shown = |o: Outcome| if self.exploration { o.explored() } else { o };
+        let outcome = shown(outcome);
         Reading {
             hypothesis: self.hypothesis.clone(),
             test: self.test.clone(),
@@ -435,7 +476,7 @@ impl Reader {
             lines: self
                 .ranges
                 .iter()
-                .map(|(figure, o)| format!("{}: {figure}", o.as_str()))
+                .map(|(figure, o)| format!("{}: {figure}", shown(*o).as_str()))
                 .chain(self.checks.iter().map(|(clause, h, _)| {
                     format!("{}: {clause}", if *h { "holds" } else { "fails" })
                 }))
@@ -848,11 +889,17 @@ pub struct Hypothesis {
     /// Retired in place (`**P2.** *Retired:* …`): the id stays, never reused,
     /// and nothing reads it.
     pub retired: bool,
+    /// An exploration (`**P9.** *Exploration:* …`), or a finer hypothesis
+    /// under one: it reads what the model does, with no real-world target,
+    /// and its reading says shown or not shown, never supported.
+    pub exploration: bool,
 }
 
 /// The hypotheses of an end-state document, in order: every bold id
 /// (`**S1.**`, `**P1.**`, `**P1.1.**`), under the heading it sits beneath. An
-/// id followed directly by `*Retired*` is retired.
+/// id followed directly by `*Retired*` is retired; one followed directly by
+/// `*Exploration*` is an exploration, and so is every finer id under it
+/// (`P9.1` under `P9`).
 pub fn hypotheses_in(design: &str) -> Vec<Hypothesis> {
     let mut part = String::new();
     let mut out: Vec<Hypothesis> = Vec::new();
@@ -873,10 +920,17 @@ pub fn hypotheses_in(design: &str) -> Vec<Hypothesis> {
             if let Some(id) = token.strip_suffix('.').filter(|id| is_hypothesis_id(id))
                 && !out.iter().any(|h| h.id == id)
             {
+                let under_exploration = out.iter().any(|h| {
+                    h.exploration
+                        && id
+                            .strip_prefix(h.id.as_str())
+                            .is_some_and(|tail| tail.starts_with('.'))
+                });
                 out.push(Hypothesis {
                     id: id.to_string(),
                     part: part.clone(),
                     retired: rest.trim_start().starts_with("*Retired"),
+                    exploration: under_exploration || rest.trim_start().starts_with("*Exploration"),
                 });
             }
         }
@@ -937,49 +991,60 @@ pub fn register(design: &str, dir: &Path) -> Result<String, String> {
     let mut out = String::from(
         "| Part | Hypothesis | Outcome | Rule | Quantity | Lines | Note | Commit |\n|---|---|---|---|---|---|---|---|\n",
     );
-    let mut row = |part: &str, id: &str, retired: bool, reading: Option<&Reading>| match reading {
-        _ if retired => {
-            let _ = writeln!(out, "| {} | {id} | retired |  |  |  |  |  |", cell(part));
-        }
-        None => {
-            let _ = writeln!(out, "| {} | {id} | no reading |  |  |  |  |  |", cell(part));
-        }
-        Some(r) => {
-            let mut quantity = r.quantity.clone();
-            if let Some(v) = r.value {
-                let _ = write!(quantity, " = {v:.4}");
+    let mut row =
+        |part: &str, id: &str, retired: bool, exploration: bool, reading: Option<&Reading>| {
+            // An exploration's row says so, and never shows a target outcome: a
+            // reading stored before the id became an exploration reads as none.
+            let prefix = if exploration { "exploration: " } else { "" };
+            let reading = reading.filter(|r| !exploration || r.outcome.is_exploration());
+            match reading {
+                _ if retired => {
+                    let _ = writeln!(out, "| {} | {id} | retired |  |  |  |  |  |", cell(part));
+                }
+                None => {
+                    let _ = writeln!(
+                        out,
+                        "| {} | {id} | {prefix}no reading |  |  |  |  |  |",
+                        cell(part)
+                    );
+                }
+                Some(r) => {
+                    let mut quantity = r.quantity.clone();
+                    if let Some(v) = r.value {
+                        let _ = write!(quantity, " = {v:.4}");
+                    }
+                    if let Some((lo, hi)) = r.interval {
+                        let _ = write!(quantity, " [{lo:.4}, {hi:.4}]");
+                    }
+                    let _ = write!(
+                        quantity,
+                        " ({} seed{}, {} years)",
+                        r.seeds.len(),
+                        if r.seeds.len() == 1 { "" } else { "s" },
+                        r.horizon_years
+                    );
+                    let commit = short_commit(&r.commit);
+                    let _ = writeln!(
+                        out,
+                        "| {} | {id} | {prefix}{} | {} | {} | {} | {} | {} |",
+                        cell(part),
+                        r.outcome.as_str(),
+                        r.rule.code(),
+                        cell(&quantity),
+                        cell(&r.lines.join("; ")),
+                        cell(&r.note),
+                        cell(&commit)
+                    );
+                }
             }
-            if let Some((lo, hi)) = r.interval {
-                let _ = write!(quantity, " [{lo:.4}, {hi:.4}]");
-            }
-            let _ = write!(
-                quantity,
-                " ({} seed{}, {} years)",
-                r.seeds.len(),
-                if r.seeds.len() == 1 { "" } else { "s" },
-                r.horizon_years
-            );
-            let commit = short_commit(&r.commit);
-            let _ = writeln!(
-                out,
-                "| {} | {id} | {} | {} | {} | {} | {} | {} |",
-                cell(part),
-                r.outcome.as_str(),
-                r.rule.code(),
-                cell(&quantity),
-                cell(&r.lines.join("; ")),
-                cell(&r.note),
-                cell(&commit)
-            );
-        }
-    };
+        };
     let hypotheses = hypotheses_in(design);
     for h in &hypotheses {
-        row(&h.part, &h.id, h.retired, stored.get(&h.id));
+        row(&h.part, &h.id, h.retired, h.exploration, stored.get(&h.id));
     }
     for (id, reading) in &stored {
         if !hypotheses.iter().any(|h| &h.id == id) {
-            row("(not in the design)", id, false, Some(reading));
+            row("(not in the design)", id, false, false, Some(reading));
         }
     }
     Ok(out)
@@ -1446,6 +1511,132 @@ Coverage map **#3**. **P3.** Quotes cluster behind the lead.
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    const EXPLORING: &str = "\
+## The phenomena
+
+### P9: a behaviour not shown at Lloyd's
+
+Coverage map **#9**. **P9.** *Exploration:* the model shows self-selection.
+
+- **P9.1.** In the reference market the gap is inside noise.
+
+### P10: a target
+
+Coverage map **#10**. **P10.** Rate on line falls with attachment.
+
+- **P10.1.** Hardening is non-uniform.
+";
+
+    #[test]
+    fn an_exploration_marks_its_part_and_every_finer_hypothesis_under_it() {
+        let hs = hypotheses_in(EXPLORING);
+        let got: Vec<(&str, bool, bool)> = hs
+            .iter()
+            .map(|h| (h.id.as_str(), h.exploration, h.retired))
+            .collect();
+        assert_eq!(
+            got,
+            vec![
+                ("P9", true, false),
+                ("P9.1", true, false),
+                ("P10", false, false),
+                ("P10.1", false, false),
+            ]
+        );
+    }
+
+    #[test]
+    fn an_exploration_reading_says_what_the_model_shows_never_support() {
+        // A line that holds: the model shows it.
+        let mut shown = Reader::new("P9", "slow_t", Rule::TestLine, &[1, 2], 60, "gap")
+            .per_seed(&[0.2, 0.3])
+            .exploration();
+        shown.check("the gap is positive on every seed", true);
+        let r = shown.reading("abc");
+        assert_eq!(r.outcome, Outcome::Shown);
+        assert_eq!(r.outcome.as_str(), "shown");
+        assert_eq!(Reading::from_json(&r.to_json()), Ok(r));
+
+        // A line that fails: the model doesn't show it (not undecided, not refuted).
+        let mut not = Reader::new("P9", "slow_t", Rule::TestLine, &[1, 2], 60, "gap").exploration();
+        not.check("the gap is positive on every seed", false);
+        let r = not.reading("abc");
+        assert_eq!(r.outcome, Outcome::NotShown);
+        assert_eq!(r.outcome.as_str(), "not shown");
+        assert_eq!(Reading::from_json(&r.to_json()), Ok(r));
+
+        // A directional exploration (#115's reserving-bias direction): each
+        // direction's line reads shown or not shown, never supported.
+        let mut dir = Reader::new(
+            "P12.1",
+            "slow_t",
+            Rule::Directional,
+            &[1, 2, 3],
+            205,
+            "drift",
+        )
+        .exploration();
+        dir.direction("reserving-bias drift", &[0.1, 0.2, 0.15], Sign::Positive);
+        dir.direction("hurdle-rate drift", &[0.1, -0.2, 0.15], Sign::Positive);
+        let r = dir.reading("abc");
+        assert_eq!(r.outcome, Outcome::NotShown, "one direction isn't shown");
+        assert!(
+            r.lines[0].starts_with("shown: reserving-bias drift > 0"),
+            "{:?}",
+            r.lines
+        );
+        assert!(
+            r.lines[1].starts_with("not shown: hurdle-rate drift > 0"),
+            "{:?}",
+            r.lines
+        );
+        assert!(
+            !r.lines.iter().any(|l| l.starts_with("supported")),
+            "{:?}",
+            r.lines
+        );
+
+        // A counterexample is still a counterexample: the test asserts on it.
+        let mut broken = Reader::new("P9", "slow_t", Rule::TestLine, &[1], 60, "gap").exploration();
+        assert!(!broken.check_exact("capital never below zero", false));
+        assert_eq!(broken.reading("abc").outcome, Outcome::NotShown);
+    }
+
+    #[test]
+    fn the_register_shows_an_exploration_as_one_and_never_a_target_outcome_for_it() {
+        let dir = fixture_dir("exploration");
+        let mut p9 = Reader::new("P9", "slow_t", Rule::TestLine, &[1, 2], 60, "gap").exploration();
+        p9.check("the gap is positive", true);
+        p9.record_in(&dir);
+        // A stale reading from before P9.1 was an exploration claims support:
+        // the register doesn't show it as one.
+        let mut stale = panel_reader().reading("abc");
+        stale.hypothesis = "P9.1".to_string();
+        stale.outcome = Outcome::Supported;
+        std::fs::write(dir.join("P9.1.json"), stale.to_json()).unwrap();
+
+        let table = register(EXPLORING, &dir).expect("the register derives");
+        let row = |id: &str| {
+            table
+                .lines()
+                .find(|r| r.contains(&format!("| {id} |")))
+                .unwrap_or_else(|| panic!("no row for {id}: {table}"))
+                .to_string()
+        };
+        assert!(
+            row("P9").contains("| P9 | exploration: shown | T |"),
+            "{table}"
+        );
+        assert!(
+            row("P9.1").contains("| P9.1 | exploration: no reading |"),
+            "{table}"
+        );
+        assert!(!table.contains("supported"), "{table}");
+        assert!(row("P10").contains("| P10 | no reading |"), "{table}");
+        assert!(!table.contains("(not in the design)"), "{table}");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     #[test]
     fn the_real_end_state_states_its_hypotheses() {
         let design = include_str!("../docs/system-design/end-state.md");
@@ -1463,8 +1654,18 @@ Coverage map **#3**. **P3.** Quotes cluster behind the lead.
             .collect();
         assert_eq!(
             retired,
-            vec!["P2", "P7"],
+            vec!["P2", "P7", "P11"],
             "the retired ids keep their place"
+        );
+        let explorations: Vec<&str> = hs
+            .iter()
+            .filter(|h| h.exploration)
+            .map(|h| h.id.as_str())
+            .collect();
+        assert_eq!(
+            explorations,
+            vec!["P9", "P9.1", "P9.2", "P9.3", "P12"],
+            "P9 and P12 are explorations, with every finer hypothesis under them"
         );
     }
 

@@ -55,10 +55,12 @@ pub enum Rule {
     /// measured sensitivity (#54): supported if every check holds, otherwise
     /// undecided. Never refuted: no refuted line is declared to cross.
     TestLine,
-    /// `D`, where the test asserts less than D's supported clause and can't
-    /// compute its interval: the checks are a necessary condition, which can
-    /// block *supported* but never give it. Undecided whatever they say.
-    NecessaryCondition,
+    /// `D`: each signed quantity the hypothesis names, read over the panel
+    /// ([`directional_outcome`], through [`Reader::direction`]). Supported only
+    /// if every direction is and every check holds; never refuted while no
+    /// panel's sensitivity is measured (#54). With no direction read, the checks
+    /// are a necessary condition alone and the reading is undecided.
+    Directional,
     /// `R`: the panel's interval read against the domain's range
     /// ([`range_outcome`], through [`Reader::against`]). Read against more than
     /// one figure (where the design hasn't declared which), the outcome is the
@@ -73,7 +75,7 @@ impl Rule {
             Rule::Exact if all_hold => Outcome::Supported,
             Rule::Exact => Outcome::Refuted,
             Rule::TestLine if all_hold => Outcome::Supported,
-            Rule::TestLine | Rule::NecessaryCondition | Rule::Range => Outcome::Undecided,
+            Rule::TestLine | Rule::Directional | Rule::Range => Outcome::Undecided,
         }
     }
 
@@ -82,7 +84,7 @@ impl Rule {
         match self {
             Rule::Exact => "E",
             Rule::TestLine => "T",
-            Rule::NecessaryCondition => "D",
+            Rule::Directional => "D",
             Rule::Range => "R",
         }
     }
@@ -91,7 +93,7 @@ impl Rule {
         match s {
             "E" => Ok(Rule::Exact),
             "T" => Ok(Rule::TestLine),
-            "D" => Ok(Rule::NecessaryCondition),
+            "D" => Ok(Rule::Directional),
             "R" => Ok(Rule::Range),
             other => Err(format!("unknown rule '{other}'")),
         }
@@ -113,6 +115,67 @@ pub fn range_outcome(interval: Option<(f64, f64)>, low: Option<f64>, high: Optio
         Outcome::Supported
     } else if outside {
         Outcome::Refuted
+    } else {
+        Outcome::Undecided
+    }
+}
+
+/// The sign a directional hypothesis predicts for its signed quantity.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Sign {
+    Positive,
+    Negative,
+}
+
+impl Sign {
+    fn agrees(self, x: f64) -> bool {
+        match self {
+            Sign::Positive => x > 0.0,
+            Sign::Negative => x < 0.0,
+        }
+    }
+
+    fn symbol(self) -> &'static str {
+        match self {
+            Sign::Positive => ">",
+            Sign::Negative => "<",
+        }
+    }
+}
+
+/// The panel mean and its interval, the mean ± 2 standard errors over seeds
+/// (none on fewer than two seeds). `None` on no seeds.
+fn mean_interval(values: &[f64]) -> Option<(f64, Option<(f64, f64)>)> {
+    if values.is_empty() {
+        return None;
+    }
+    let n = values.len() as f64;
+    let mean = values.iter().sum::<f64>() / n;
+    let interval = (values.len() >= 2).then(|| {
+        let variance = values.iter().map(|v| (v - mean).powi(2)).sum::<f64>() / (n - 1.0);
+        let half = 2.0 * (variance / n).sqrt();
+        (mean - half, mean + half)
+    });
+    Some((mean, interval))
+}
+
+/// Rule D on one signed quantity, one value per seed. *Supported* if more
+/// than half the seeds take the predicted sign and the panel mean's interval
+/// lies wholly on that side of zero; otherwise *undecided*. Never *refuted*:
+/// D's refuted line is the panel's sensitivity, and none is measured yet (#54).
+/// One seed has no interval, and a value that isn't finite has none either.
+pub fn directional_outcome(per_seed: &[f64], sign: Sign) -> Outcome {
+    let agreeing = per_seed.iter().filter(|&&x| sign.agrees(x)).count();
+    let most_agree = 2 * agreeing > per_seed.len();
+    let excludes_zero = match mean_interval(per_seed) {
+        Some((_, Some((lo, hi)))) if lo.is_finite() && hi.is_finite() => match sign {
+            Sign::Positive => lo > 0.0,
+            Sign::Negative => hi < 0.0,
+        },
+        _ => false,
+    };
+    if most_agree && excludes_zero {
+        Outcome::Supported
     } else {
         Outcome::Undecided
     }
@@ -140,7 +203,8 @@ pub struct Reading {
     /// finite is stored as `null` and reads back as NaN.
     pub per_seed: Vec<f64>,
     /// Each clause of the line, prefixed `holds:` or `fails:`; under rule R,
-    /// each figure it was read against, prefixed with that figure's outcome.
+    /// each figure it was read against, and under rule D each signed quantity
+    /// (its per-seed values and mean ± 2 SE), prefixed with its outcome.
     pub lines: Vec<String>,
     pub outcome: Outcome,
     pub note: String,
@@ -199,20 +263,11 @@ impl Reader {
     /// The quantity as one statistic per seed: the value is their mean and the
     /// interval the mean ± 2 standard errors of it (none on fewer than two).
     pub fn per_seed(mut self, values: &[f64]) -> Self {
-        let n = values.len() as f64;
         self.per_seed = values.to_vec();
-        if values.is_empty() {
-            return self;
+        if let Some((mean, interval)) = mean_interval(values) {
+            self.value = Some(mean);
+            self.interval = interval;
         }
-        let mean = values.iter().sum::<f64>() / n;
-        self.value = Some(mean);
-        self.interval = if values.len() >= 2 {
-            let variance = values.iter().map(|v| (v - mean).powi(2)).sum::<f64>() / (n - 1.0);
-            let half = 2.0 * (variance / n).sqrt();
-            Some((mean - half, mean + half))
-        } else {
-            None
-        };
         self
     }
 
@@ -241,6 +296,34 @@ impl Reader {
         outcome
     }
 
+    /// Rule D: read one signed quantity the hypothesis names, one value per
+    /// seed in the order of the panel's seeds, against the sign it predicts.
+    /// Records the per-seed values, how many take the sign, and the mean ± 2 SE
+    /// as a line, and returns the quantity's outcome.
+    pub fn direction(&mut self, quantity: &str, per_seed: &[f64], sign: Sign) -> Outcome {
+        let outcome = directional_outcome(per_seed, sign);
+        let symbol = sign.symbol();
+        let agreeing = per_seed.iter().filter(|&&x| sign.agrees(x)).count();
+        let values = per_seed
+            .iter()
+            .map(|v| format!("{v:.4}"))
+            .collect::<Vec<_>>()
+            .join(", ");
+        let interval = match mean_interval(per_seed) {
+            Some((mean, Some((lo, hi)))) => format!("mean {mean:.4} ± 2 SE [{lo:.4}, {hi:.4}]"),
+            Some((mean, None)) => format!("mean {mean:.4}, no interval"),
+            None => "no seeds".to_string(),
+        };
+        self.ranges.push((
+            format!(
+                "{quantity} {symbol} 0: {agreeing} of {} seeds {symbol} 0, per seed [{values}], {interval}",
+                per_seed.len()
+            ),
+            outcome,
+        ));
+        outcome
+    }
+
     pub fn reading(&self, commit: &str) -> Reading {
         let holds: Vec<bool> = self.checks.iter().map(|(_, h)| *h).collect();
         let outcome = match self.rule {
@@ -249,6 +332,15 @@ impl Reader {
                 match first {
                     Some(o) if self.ranges.iter().all(|(_, x)| *x == o) => o,
                     _ => Outcome::Undecided,
+                }
+            }
+            Rule::Directional => {
+                let all_supported = !self.ranges.is_empty()
+                    && self.ranges.iter().all(|(_, o)| *o == Outcome::Supported);
+                if all_supported && holds.iter().all(|&h| h) {
+                    Outcome::Supported
+                } else {
+                    Outcome::Undecided
                 }
             }
             rule => rule.outcome(&holds),
@@ -828,14 +920,90 @@ mod tests {
 
     #[test]
     fn a_necessary_condition_alone_is_undecided_at_best() {
+        assert_eq!(Rule::Directional.outcome(&[true, true]), Outcome::Undecided);
+        assert_eq!(Rule::Directional.outcome(&[false]), Outcome::Undecided);
+    }
+
+    #[test]
+    fn a_direction_is_supported_when_most_seeds_agree_and_the_interval_excludes_zero() {
+        // Most seeds positive, mean ± 2 SE wholly above zero.
         assert_eq!(
-            Rule::NecessaryCondition.outcome(&[true, true]),
+            directional_outcome(&[1.0, 1.2, 0.9, 1.1], Sign::Positive),
+            Outcome::Supported
+        );
+        // The same, read for a fall.
+        assert_eq!(
+            directional_outcome(&[-1.0, -1.2, -0.9, -1.1], Sign::Negative),
+            Outcome::Supported
+        );
+        // The wrong direction is not supported, and with no measured
+        // sensitivity (#54) it is not refuted either.
+        assert_eq!(
+            directional_outcome(&[1.0, 1.2, 0.9, 1.1], Sign::Negative),
+            Outcome::Undecided
+        );
+        // An interval that straddles zero.
+        assert_eq!(
+            directional_outcome(&[3.0, -2.0, 1.0, -1.5], Sign::Positive),
+            Outcome::Undecided
+        );
+        // The mean's interval excludes zero but only half the seeds agree.
+        assert_eq!(
+            directional_outcome(&[10.0, 10.0, -0.1, -0.1], Sign::Positive),
+            Outcome::Undecided
+        );
+        // One seed has no interval; a non-finite value reads nothing.
+        assert_eq!(
+            directional_outcome(&[1.0], Sign::Positive),
             Outcome::Undecided
         );
         assert_eq!(
-            Rule::NecessaryCondition.outcome(&[false]),
+            directional_outcome(&[1.0, f64::INFINITY, 1.1], Sign::Positive),
             Outcome::Undecided
         );
+    }
+
+    #[test]
+    fn a_directional_reading_is_supported_only_when_every_direction_is() {
+        let mut both = Reader::new("P1.3", "slow_t", Rule::Directional, &[1, 2, 3], 15, "q")
+            .per_seed(&[1.0, 1.1, 0.9]);
+        assert_eq!(
+            both.direction("headroom, high less zero", &[1.0, 1.1, 0.9], Sign::Positive),
+            Outcome::Supported
+        );
+        assert_eq!(
+            both.direction("AvT, high less zero", &[-0.5, -0.4, -0.6], Sign::Negative),
+            Outcome::Supported
+        );
+        let r = both.reading("abc");
+        assert_eq!(r.rule.code(), "D");
+        assert_eq!(r.outcome, Outcome::Supported);
+        assert!(
+            r.lines[0].starts_with("supported: headroom, high less zero > 0: 3 of 3 seeds > 0")
+                && r.lines[0].contains("per seed [1.0000, 1.1000, 0.9000]")
+                && r.lines[0].contains("mean 1.0000 ± 2 SE ["),
+            "{:?}",
+            r.lines
+        );
+        assert!(r.lines[1].starts_with("supported: AvT, high less zero < 0: 3 of 3 seeds < 0"));
+        assert_eq!(Reading::from_json(&r.to_json()), Ok(r));
+
+        let mut one_short = Reader::new("P1.4", "slow_t", Rule::Directional, &[1, 2], 50, "q");
+        one_short.direction("a", &[1.0, 1.1], Sign::Positive);
+        one_short.direction("b", &[1.0, -1.1], Sign::Positive);
+        let r = one_short.reading("abc");
+        assert_eq!(r.outcome, Outcome::Undecided);
+        assert!(r.lines[1].starts_with("undecided: b > 0: 1 of 2 seeds > 0"));
+
+        // A failing clause of the test's own line blocks supported.
+        let mut blocked = Reader::new("P6.2", "slow_t", Rule::Directional, &[1, 2], 60, "q");
+        blocked.direction("a", &[1.0, 1.1], Sign::Positive);
+        blocked.check("substrate clause", false);
+        assert_eq!(blocked.reading("abc").outcome, Outcome::Undecided);
+
+        // No direction read: undecided.
+        let unread = Reader::new("P8", "slow_t", Rule::Directional, &[1], 80, "q");
+        assert_eq!(unread.reading("abc").outcome, Outcome::Undecided);
     }
 
     #[test]
@@ -991,7 +1159,7 @@ mod tests {
 
     #[test]
     fn a_value_that_is_not_finite_is_stored_as_null() {
-        let r = Reader::new("P1.4", "t", Rule::NecessaryCondition, &[1], 50, "period")
+        let r = Reader::new("P1.4", "t", Rule::Directional, &[1], 50, "period")
             .value(f64::INFINITY)
             .reading("abc");
         let back = Reading::from_json(&r.to_json()).expect("parses");

@@ -7038,6 +7038,7 @@ mod tests {
         // Even a damage fraction beyond 1.0 cannot inflict more than the
         // asset's full replacement value.
         assert_eq!(ground_up_loss(1.5, 1_000.0), 1_000.0);
+        assert_eq!(s1_ground_up(1_000.0, ground_up_loss(1.5, 1_000.0)), None);
     }
 
     #[test]
@@ -7096,6 +7097,7 @@ mod tests {
             limit: 600.0,
         };
         assert_eq!(layer.insured_loss(1_000.0), 600.0);
+        assert_eq!(s3_layer(layer, layer.insured_loss(1_000.0)), None);
     }
 
     #[test]
@@ -7107,6 +7109,9 @@ mod tests {
         assert_eq!(layer.insured_loss(200.0), 0.0);
         // A loss above attachment pays only the excess over attachment.
         assert_eq!(layer.insured_loss(500.0), 200.0);
+        for gul in [200.0, 300.0, 500.0] {
+            assert_eq!(s2_attachment(layer, gul, layer.insured_loss(gul)), None);
+        }
     }
 
     #[test]
@@ -7147,45 +7152,11 @@ mod tests {
         // The central risk-pooling diagnostic invariant: as the pool grows, the
         // CV of the insurer's aggregate attritional loss falls as ~1/√N — so
         // quadrupling N roughly halves the CV. We assert the *trend* with a
-        // tolerance, not exact values.
-        let peril = AttritionalPeril {
-            occurrence_probability: 0.25,
-            mean_damage_fraction: 0.1,
-        };
-        let trials = 4_000;
-        let mut rng = Rng::seeded(2024);
-
-        // Pool sizes quadrupling each step: CV should roughly halve each step.
-        let pool_sizes = [50usize, 200, 800, 3_200];
-        let cvs: Vec<f64> = pool_sizes
-            .iter()
-            .map(|&n| {
-                let samples = attritional_aggregate_samples(n, 1_000.0, &peril, trials, &mut rng);
-                coefficient_of_variation(&samples)
-            })
-            .collect();
-
-        // CV strictly decreases with pool size.
-        for window in cvs.windows(2) {
-            assert!(window[1] < window[0], "CV did not fall as N grew: {cvs:?}");
-        }
-
-        // Each quadrupling of N should halve the CV (ratio ≈ 0.5). Allow a
-        // generous tolerance band around the 1/√N law.
-        for window in cvs.windows(2) {
-            let ratio = window[1] / window[0];
-            assert!(
-                (0.40..0.60).contains(&ratio),
-                "CV ratio {ratio} per 4x pool growth not near 0.5 (1/√4); cvs = {cvs:?}"
-            );
-        }
-
-        // End-to-end: 64x the pool (50 → 3200) should cut the CV ~8-fold (√64).
-        let overall = cvs[0] / cvs[3];
-        assert!(
-            (6.5..9.5).contains(&overall),
-            "overall CV compression {overall} not near 8"
-        );
+        // tolerance, not exact values. Pool sizes quadruple each step (50 to
+        // 3,200), so the CV should roughly halve each step and fall ~8-fold
+        // (√64) end to end. The line is shared with S7's slow re-read.
+        let cvs = s7_identical_pool_cvs(&mut Rng::seeded(2024));
+        assert_line(&s7_line(S7_IDENTICAL, &cvs, S7_IDENTICAL_COMPRESSION));
     }
 
     #[test]
@@ -7195,58 +7166,15 @@ mod tests {
         // is a property of independence, not of uniformity, so dispersion must not
         // stop the aggregate CV falling as ~1/√N — it only slows the fall a little,
         // because a pool of unequal exposures pools slightly less efficiently than
-        // a pool of equal ones.
-        let peril = AttritionalPeril {
-            occurrence_probability: 0.25,
-            mean_damage_fraction: 0.1,
-        };
-        let population = InsuredPopulation::homogeneous(1_000.0, 2.0).dispersed(0.5, 77);
-        let trials = 2_000;
-        let mut rng = Rng::seeded(2024);
-
-        let pool_sizes = [50usize, 200, 800];
-        let cvs: Vec<f64> = pool_sizes
-            .iter()
-            .map(|&n| {
-                let mut pool_rng = Rng::seeded(population.seed + n as u64);
-                let assets: Vec<Asset> = population
-                    .cohort(n, Territory(0), 1, &mut pool_rng)
-                    .iter()
-                    .map(|insured| insured.asset)
-                    .collect();
-                // The pool really is heterogeneous on both dimensions.
-                assert!(
-                    assets.iter().any(|a| a.sum_insured > 1_200.0)
-                        && assets.iter().any(|a| a.sum_insured < 800.0)
-                );
-                assert!(
-                    assets.iter().any(|a| a.loss_proneness > 1.2)
-                        && assets.iter().any(|a| a.loss_proneness < 0.8)
-                );
-                let samples: Vec<f64> = (0..trials)
-                    .map(|_| aggregate_attritional_loss(&assets, &peril, &mut rng))
-                    .collect();
-                coefficient_of_variation(&samples)
-            })
-            .collect();
-
-        for window in cvs.windows(2) {
-            assert!(
-                window[1] < window[0],
-                "CV did not fall as the heterogeneous pool grew: {cvs:?}"
-            );
-            let ratio = window[1] / window[0];
-            assert!(
-                (0.40..0.60).contains(&ratio),
-                "heterogeneous CV ratio {ratio} per 4x pool growth not near 0.5 (1/√4); cvs = {cvs:?}"
-            );
-        }
-        // 16x the pool (50 → 800) cuts the CV ~4-fold (√16).
-        let overall = cvs[0] / cvs[2];
-        assert!(
-            (3.2..4.8).contains(&overall),
-            "overall CV compression {overall} not near 4"
-        );
+        // a pool of equal ones. 16x the pool (50 → 800) cuts the CV ~4-fold
+        // (√16). The line is shared with S7's slow re-read.
+        let (cvs, heterogeneous) = s7_heterogeneous_pool_cvs(77, &mut Rng::seeded(2024));
+        assert_line(&heterogeneous);
+        assert_line(&s7_line(
+            S7_HETEROGENEOUS,
+            &cvs,
+            S7_HETEROGENEOUS_COMPRESSION,
+        ));
     }
 
     fn uniform_pool(n: usize, sum_insured: f64) -> Vec<Asset> {
@@ -7348,6 +7276,7 @@ mod tests {
         ];
         let loss = territory_catastrophe_loss(&assets, &[event]);
         assert_eq!(loss, 3_000.0);
+        assert_eq!(s1_catastrophe(3_000.0, 1, loss), None);
     }
 
     #[test]
@@ -7445,64 +7374,13 @@ mod tests {
         //   * Spreading the SAME total exposure across more *uncorrelated*
         //     territories does diversify (independent cat processes), so the CV
         //     falls ~1/√T. This is the only thing that reduces cat variance.
-        let peril = CatastrophePeril {
-            annual_frequency: 0.6,
-            min_damage_fraction: 0.02,
-            tail_alpha: 1.4,
-        };
-        let trials = 12_000;
-        let sum_insured = 1_000.0;
-
-        // --- Flat in N within one territory ---
+        //
         // Flatness is exact (the pool size cancels in the CV), so modest pools
-        // demonstrate it; we grow N 16× and the CV barely moves.
-        let mut rng = Rng::seeded(2024);
-        let cvs_by_pool: Vec<f64> = [50usize, 100, 200, 800]
-            .iter()
-            .map(|&n| {
-                let samples =
-                    catastrophe_aggregate_samples(1, n, sum_insured, &peril, trials, &mut rng);
-                coefficient_of_variation(&samples)
-            })
-            .collect();
-
-        // The CV barely moves as the pool grows 64×: every ratio stays near 1.
-        for window in cvs_by_pool.windows(2) {
-            let ratio = window[1] / window[0];
-            assert!(
-                (0.9..1.1).contains(&ratio),
-                "cat CV not flat in pool size: {cvs_by_pool:?}"
-            );
-        }
-
-        // --- Falls ~1/√T as the same total exposure spreads across territories ---
-        // Hold total assets at 1024; split across 1, 4, 16, 64 territories.
-        let total = 1_024usize;
-        let cvs_by_spread: Vec<f64> = [1usize, 4, 16, 64]
-            .iter()
-            .map(|&t| {
-                let per = total / t;
-                let samples =
-                    catastrophe_aggregate_samples(t, per, sum_insured, &peril, trials, &mut rng);
-                coefficient_of_variation(&samples)
-            })
-            .collect();
-
-        // CV strictly falls as exposure spreads.
-        for window in cvs_by_spread.windows(2) {
-            assert!(
-                window[1] < window[0],
-                "cat CV did not fall as spread grew: {cvs_by_spread:?}"
-            );
-        }
-        // Each 4× spread roughly halves the CV (1/√4), with a generous band.
-        for window in cvs_by_spread.windows(2) {
-            let ratio = window[1] / window[0];
-            assert!(
-                (0.40..0.62).contains(&ratio),
-                "cat CV ratio {ratio} per 4× spread not near 0.5; {cvs_by_spread:?}"
-            );
-        }
+        // (50 to 800) demonstrate it; the spread holds total assets at 1,024
+        // across 1, 4, 16 and 64 territories. The line is shared with S8's slow
+        // re-read.
+        let (by_pool, by_spread) = s8_cvs(&mut Rng::seeded(2024));
+        assert_line(&s8_line(&by_pool, &by_spread));
     }
 
     #[test]
@@ -7529,6 +7407,10 @@ mod tests {
         // Undercapitalised relative to the loss: settlement floors at zero.
         let mut syndicate = Syndicate::with_capital(loss / 2.0);
         let settlement = syndicate.settle(loss);
+        assert_eq!(
+            s6_settle(loss / 2.0, loss, settlement, syndicate.capital()),
+            None
+        );
 
         assert_eq!(settlement.settled, loss / 2.0);
         assert!((settlement.shortfall - loss / 2.0).abs() < 1e-9);
@@ -7562,6 +7444,10 @@ mod tests {
     fn capital_payments_never_take_a_syndicate_below_zero() {
         let mut syndicate = Syndicate::with_capital(100.0);
         let settlement = syndicate.settle(250.0);
+        assert_eq!(
+            s6_settle(100.0, 250.0, settlement, syndicate.capital()),
+            None
+        );
         assert_eq!(settlement.settled, 100.0);
         assert_eq!(settlement.shortfall, 150.0);
         assert_eq!(syndicate.capital(), 0.0);
@@ -7605,6 +7491,20 @@ mod tests {
 
         // Per-layer panel sizes: 2 + 3 entries all in force.
         assert_eq!(settlements.len(), 5);
+        // Each layer's panel accounts for its insured loss.
+        let mut at = 0;
+        for placed in &tower {
+            let n = placed.panel.entries.len();
+            assert_eq!(
+                s4_panel(
+                    placed.layer.insured_loss(gul),
+                    placed.panel.placed_portion(),
+                    &settlements[at..at + n]
+                ),
+                None
+            );
+            at += n;
+        }
         // Settled amounts across the whole tower sum to the tower's aggregate
         // insured loss (fully placed, all solvent), which is min(GUL, top) = 250.
         let total_settled: f64 = settlements.iter().map(|s| s.settled).sum();
@@ -7685,6 +7585,10 @@ mod tests {
         ];
         let insured_loss = 900.0;
         let settlements = panel.settle(insured_loss, &mut syndicates);
+        assert_eq!(
+            s4_panel(insured_loss, panel.placed_portion(), &settlements),
+            None
+        );
 
         // Each member pays its share of the loss.
         for s in &settlements {
@@ -7713,7 +7617,20 @@ mod tests {
         ];
         let insured_loss = 900.0; // each share = 300
 
+        let before = syndicates.clone();
         let settlements = panel.settle(insured_loss, &mut syndicates);
+        for (i, entry) in panel.entries.iter().enumerate() {
+            let m = entry.syndicate.0;
+            assert_eq!(
+                s6_settle(
+                    before[m].capital(),
+                    entry.share * insured_loss,
+                    settlements[i],
+                    syndicates[m].capital()
+                ),
+                None
+            );
+        }
 
         // The insolvent member pays only what it has; the rest is its shortfall.
         assert_eq!(settlements[1].settled, 100.0);
@@ -7786,7 +7703,12 @@ mod tests {
         ];
 
         // GUL of 600 would fill layer 0 (100) and penetrate layer 1 (300).
+        let before = syndicates.clone();
         let settlements = settle_placed_tower(&tower, 600.0, 0.7, &mut syndicates);
+        assert_eq!(
+            s5_expired(&tower, 0.7, settlements.len(), &before, &syndicates),
+            None
+        );
 
         // Only the in-force layer settles.
         assert_eq!(settlements.len(), 1);
@@ -8574,6 +8496,7 @@ mod tests {
         ]);
         for &gul in &[0.0, 50.0, 250.0, 400.0, 1_000.0] {
             assert!(tower.aggregate_insured_loss(gul) <= gul);
+            assert_eq!(s3_tower(gul, tower.aggregate_insured_loss(gul)), None);
         }
         // A GUL above the tower top (400) is capped at 400.
         assert_eq!(tower.aggregate_insured_loss(1_000.0), 400.0);
@@ -10717,43 +10640,9 @@ mod tests {
         // through the settlement cascade, whose invariants `attribute` re-checks on
         // each settlement — so completing the run at all means they held throughout.
         // On top of that: capital never goes negative (the zero floor), and every
-        // diagnostic reading is finite and in range.
-        let mut market = small_market(7);
-        let reports = market.run(40);
-
-        assert_eq!(reports.len(), 40);
-        for id in 0..4 {
-            assert!(
-                market.capital(SyndicateId(id)) >= 0.0,
-                "capital never goes below the zero floor"
-            );
-        }
-        for r in &reports {
-            assert!(
-                r.combined_ratio >= 0.0 && r.combined_ratio.is_finite(),
-                "combined ratio is physical: {}",
-                r.combined_ratio
-            );
-            assert!(
-                r.mean_avt >= 0.0 && r.mean_avt.is_finite(),
-                "mean AvT is physical: {}",
-                r.mean_avt
-            );
-            assert!(
-                (0.0..=1.0).contains(&r.mean_headroom),
-                "headroom is a fraction: {}",
-                r.mean_headroom
-            );
-            assert!(r.year < 40);
-        }
-        assert!(
-            reports.iter().any(|r| r.placements > 0),
-            "cover binds over the run"
-        );
-        assert!(
-            reports.iter().any(|r| r.cat_events > 0),
-            "the true cat process fires over the run"
-        );
+        // diagnostic reading is finite and in range. The line is shared with
+        // S9's slow re-read.
+        assert_line(&s9_run_line(7));
     }
 
     #[test]
@@ -10762,6 +10651,524 @@ mod tests {
         // CV falls ~1/√N) while its catastrophe peril — a single shared occurrence —
         // does not compress with pool size. If this fails the loss architecture under
         // the run is wrong and no emergent cycle on top of it is trustworthy.
+        // Attritional: quadrupling N roughly halves the CV; catastrophe (one
+        // shared occurrence): the CV stays ~flat. The line is shared with S9's
+        // slow re-read.
+        assert_line(&s9_pooling_line(s9_pooling_cvs(&mut Rng::seeded(99))));
+    }
+
+    // --- The substrate's hypotheses (S1–S10): shared checks and slow re-reads ---
+
+    #[test]
+    fn each_settlement_check_flags_a_planted_counterexample() {
+        // S1: GUL in [0, SI] per asset; a cat loss within the exposure per event.
+        assert_eq!(s1_ground_up(1_000.0, 1_000.0), None);
+        assert!(s1_ground_up(1_000.0, 1_000.5).is_some());
+        assert!(s1_ground_up(1_000.0, -1.0).is_some());
+        assert_eq!(s1_catastrophe(3_000.0, 2, 6_000.0), None);
+        assert!(s1_catastrophe(3_000.0, 1, 3_001.0).is_some());
+        // S2: nothing below attachment, and only the excess above it.
+        let layer = Layer {
+            attachment: 300.0,
+            limit: 700.0,
+        };
+        assert_eq!(s2_attachment(layer, 200.0, 0.0), None);
+        assert!(s2_attachment(layer, 200.0, 1.0).is_some());
+        assert_eq!(s2_attachment(layer, 500.0, 200.0), None);
+        assert!(s2_attachment(layer, 500.0, 250.0).is_some());
+        // S3: a layer within its limit; a tower within the GUL.
+        assert_eq!(s3_layer(layer, 700.0), None);
+        assert!(s3_layer(layer, 700.5).is_some());
+        assert!(s3_layer(layer, -1.0).is_some());
+        assert_eq!(s3_tower(400.0, 400.0), None);
+        assert!(s3_tower(400.0, 401.0).is_some());
+        // S4: a panel's settlements account for its share of the layer's loss.
+        let paid = |settled, shortfall| Settlement { settled, shortfall };
+        assert_eq!(s4_panel(900.0, 1.0, &[paid(300.0, 0.0); 3]), None);
+        assert_eq!(
+            s4_panel(
+                900.0,
+                1.0,
+                &[paid(300.0, 0.0), paid(100.0, 200.0), paid(300.0, 0.0)]
+            ),
+            None
+        );
+        assert!(s4_panel(900.0, 1.0, &[paid(300.0, 0.0); 2]).is_some());
+        assert!(s4_panel(900.0, 0.5, &[paid(300.0, 0.0); 3]).is_some());
+        // S5: only in-force layers settle; an expired layer's members are untouched.
+        let tower = vec![
+            PlacedLayer {
+                layer,
+                panel: Panel::subscribe(&[SyndicateId(0)], 1.0),
+                inception: 0.0,
+                expiry: 1.0,
+            },
+            PlacedLayer {
+                layer,
+                panel: Panel::subscribe(&[SyndicateId(1)], 1.0),
+                inception: 0.0,
+                expiry: 0.5,
+            },
+        ];
+        let before = [
+            Syndicate::with_capital(100.0),
+            Syndicate::with_capital(100.0),
+        ];
+        let debited_first = [
+            Syndicate::with_capital(50.0),
+            Syndicate::with_capital(100.0),
+        ];
+        let debited_both = [Syndicate::with_capital(50.0), Syndicate::with_capital(50.0)];
+        assert_eq!(s5_expired(&tower, 0.7, 1, &before, &debited_first), None);
+        assert!(s5_expired(&tower, 0.7, 2, &before, &debited_first).is_some());
+        assert!(s5_expired(&tower, 0.7, 1, &before, &debited_both).is_some());
+        // S6: the zero floor, and several liability (a member pays its own
+        // share or its capital, whichever is less, and no more).
+        assert_eq!(s6_settle(100.0, 250.0, paid(100.0, 150.0), 0.0), None);
+        assert_eq!(s6_settle(100.0, 30.0, paid(30.0, 0.0), 70.0), None);
+        assert!(s6_settle(100.0, 250.0, paid(250.0, 0.0), -150.0).is_some());
+        assert!(s6_settle(100.0, 30.0, paid(40.0, -10.0), 60.0).is_some());
+        assert!(s6_settle(100.0, 30.0, paid(20.0, 10.0), 80.0).is_some());
+        assert!(s6_settle(100.0, 30.0, paid(30.0, 0.0), 80.0).is_some());
+    }
+
+    #[test]
+    fn an_exact_re_read_stores_its_counterexample_and_then_fails() {
+        let dir = std::env::temp_dir().join(format!("rinsanity-s-reread-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+
+        let clean = reread_exact(
+            &ExactReread {
+                hypothesis: "S99",
+                test: "t",
+                clause: "the invariant",
+                quantity: "q",
+                horizon_years: 0,
+                note: "n",
+            },
+            &dir,
+            |_| Vec::new(),
+        );
+        assert_eq!(clean.outcome, readings::Outcome::Supported);
+        assert_eq!(clean.per_seed, vec![0.0; CYCLE_SEEDS.len()]);
+
+        let failed = std::panic::catch_unwind(|| {
+            reread_exact(
+                &ExactReread {
+                    hypothesis: "S98",
+                    test: "t",
+                    clause: "the invariant",
+                    quantity: "q",
+                    horizon_years: 0,
+                    note: "n",
+                },
+                &dir,
+                |seed| {
+                    if seed == CYCLE_SEEDS[1] {
+                        vec!["planted".to_string()]
+                    } else {
+                        Vec::new()
+                    }
+                },
+            )
+        });
+        assert!(failed.is_err(), "a counterexample fails the re-read");
+        let stored =
+            readings::Reading::from_json(&std::fs::read_to_string(dir.join("S98.json")).unwrap())
+                .unwrap();
+        assert_eq!(stored.outcome, readings::Outcome::Refuted);
+        assert!(
+            stored.lines[0].contains("seed 2025 (1, first: planted)"),
+            "{:?}",
+            stored.lines
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    // Each S hypothesis's check is one function, called both by its fast test on
+    // the test's own cases and by its slow re-read on cases drawn per seed, so the
+    // two can't drift apart. A settlement check takes what the substrate computed
+    // and returns the counterexample it finds, if any, in words.
+
+    /// Rounding allowance for sums of shares: relative to the amounts involved.
+    fn rounding(scale: f64) -> f64 {
+        1e-9 * scale.abs().max(1.0)
+    }
+
+    /// S1: an asset's ground-up loss lies in `[0, sum insured]`.
+    fn s1_ground_up(sum_insured: f64, gul: f64) -> Option<String> {
+        (!(0.0..=sum_insured).contains(&gul))
+            .then(|| format!("GUL {gul} outside [0, SI {sum_insured}]"))
+    }
+
+    /// S1, catastrophe: a territory's cat loss lies in `[0, events × total SI]`,
+    /// each shared occurrence capped at every asset's full value.
+    fn s1_catastrophe(total_sum_insured: f64, events: usize, loss: f64) -> Option<String> {
+        let cap = total_sum_insured * events as f64;
+        (!(0.0..=cap + rounding(cap)).contains(&loss)).then(|| {
+            format!("cat loss {loss} outside [0, {events} events × total SI {total_sum_insured}]")
+        })
+    }
+
+    /// S2: a layer pays nothing for a GUL at or below its attachment, and above
+    /// it no more than the excess over the attachment.
+    fn s2_attachment(layer: Layer, gul: f64, paid: f64) -> Option<String> {
+        let excess = (gul - layer.attachment).max(0.0);
+        (paid > excess + rounding(excess)).then(|| {
+            format!(
+                "layer at {} pays {paid} on GUL {gul}, above the excess {excess}",
+                layer.attachment
+            )
+        })
+    }
+
+    /// S3: a layer pays within `[0, limit]`.
+    fn s3_layer(layer: Layer, paid: f64) -> Option<String> {
+        (!(0.0..=layer.limit + rounding(layer.limit)).contains(&paid))
+            .then(|| format!("layer pays {paid} outside [0, limit {}]", layer.limit))
+    }
+
+    /// S3: a tower pays no more in aggregate than the ground-up loss.
+    fn s3_tower(gul: f64, aggregate: f64) -> Option<String> {
+        (aggregate > gul + rounding(gul))
+            .then(|| format!("tower pays {aggregate} in aggregate on GUL {gul}"))
+    }
+
+    /// S4: a layer's settlements across its panel account for the placed share
+    /// of its insured loss: settled plus shortfall sums to it (up to rounding),
+    /// so on a solvent panel the settled amounts alone do.
+    fn s4_panel(
+        insured_loss: f64,
+        placed_portion: f64,
+        settlements: &[Settlement],
+    ) -> Option<String> {
+        let owed = placed_portion * insured_loss;
+        let accounted: f64 = settlements.iter().map(|s| s.settled + s.shortfall).sum();
+        ((accounted - owed).abs() > rounding(owed))
+            .then(|| format!("panel settles {accounted} (with shortfall) of a placed loss {owed}"))
+    }
+
+    /// S5: settling a tower at `date`, only in-force layers' panel entries
+    /// settle, and a syndicate on no in-force panel keeps its capital.
+    fn s5_expired(
+        tower: &[PlacedLayer],
+        date: f64,
+        settlements: usize,
+        before: &[Syndicate],
+        after: &[Syndicate],
+    ) -> Option<String> {
+        let in_force: Vec<&PlacedLayer> = tower.iter().filter(|p| p.is_in_force(date)).collect();
+        let expected: usize = in_force.iter().map(|p| p.panel.entries.len()).sum();
+        if settlements != expected {
+            return Some(format!(
+                "{settlements} settlements at {date}, but the in-force layers hold {expected} entries"
+            ));
+        }
+        (0..before.len())
+            .filter(|&i| {
+                !in_force
+                    .iter()
+                    .any(|p| p.panel.entries.iter().any(|e| e.syndicate.0 == i))
+            })
+            .find(|&i| before[i].capital() != after[i].capital())
+            .map(|i| {
+                format!(
+                    "syndicate {i}, on no in-force layer at {date}, went from {} to {}",
+                    before[i].capital(),
+                    after[i].capital()
+                )
+            })
+    }
+
+    /// S6: settling a claim share never takes capital below zero; the member
+    /// pays its own share or its capital, whichever is less, and the rest is
+    /// its shortfall (several liability: nothing more is taken from it).
+    fn s6_settle(before: f64, claim: f64, s: Settlement, after: f64) -> Option<String> {
+        let due = claim.min(before).max(0.0);
+        let tol = rounding(before.max(claim));
+        if after < 0.0 {
+            Some(format!(
+                "capital {before} settled {claim} to {after}, below zero"
+            ))
+        } else if (s.settled - due).abs() > tol {
+            Some(format!(
+                "capital {before} settled {} of a {claim} share, not {due}",
+                s.settled
+            ))
+        } else if (s.settled + s.shortfall - claim).abs() > tol {
+            Some(format!(
+                "settled {} and shortfall {} don't make the share {claim}",
+                s.settled, s.shortfall
+            ))
+        } else if (before - s.settled - after).abs() > tol {
+            Some(format!(
+                "capital {before} less settled {} is not {after}",
+                s.settled
+            ))
+        } else {
+            None
+        }
+    }
+
+    /// What a clause's failure means to a reading.
+    #[derive(Clone, Copy, PartialEq)]
+    enum Kind {
+        /// The test's line on a reading: failing blocks *supported*.
+        Line,
+        /// A substrate invariant: failing is a counterexample, which refutes.
+        Invariant,
+        /// That the case the rule reads arose at all: failing blocks
+        /// *supported* and refutes nothing.
+        Precondition,
+    }
+
+    /// One clause of a test's line, read on one run: a name the same on every
+    /// seed, what the run gave, whether it holds, and its kind.
+    struct Clause {
+        name: String,
+        detail: String,
+        holds: bool,
+        kind: Kind,
+    }
+
+    fn line(name: impl Into<String>, holds: bool, detail: String) -> Clause {
+        Clause {
+            name: name.into(),
+            detail,
+            holds,
+            kind: Kind::Line,
+        }
+    }
+
+    fn invariant(name: impl Into<String>, holds: bool, detail: String) -> Clause {
+        Clause {
+            name: name.into(),
+            detail,
+            holds,
+            kind: Kind::Invariant,
+        }
+    }
+
+    fn precondition(name: impl Into<String>, holds: bool, detail: String) -> Clause {
+        Clause {
+            name: name.into(),
+            detail,
+            holds,
+            kind: Kind::Precondition,
+        }
+    }
+
+    /// A fast test's assertion of its line: every clause holds.
+    fn assert_line(clauses: &[Clause]) {
+        for c in clauses {
+            assert!(c.holds, "{}: {}", c.name, c.detail);
+        }
+    }
+
+    /// A slow re-read's checks: each clause, by name, checked on every seed of
+    /// `CYCLE_SEEDS` where it arose (`per_seed` holds one line per seed, in
+    /// panel order). An invariant is recorded with [`Reader::check_exact`], a
+    /// precondition with [`Reader::check_precondition`]. Returns whether every
+    /// invariant held, to be asserted on once the reading is stored.
+    fn check_on_each_seed(reader: &mut Reader, per_seed: &[Vec<Clause>]) -> bool {
+        let mut names: Vec<(&str, Kind)> = Vec::new();
+        for c in per_seed.iter().flatten() {
+            if !names.iter().any(|(n, _)| *n == c.name) {
+                names.push((&c.name, c.kind));
+            }
+        }
+        let mut invariants_hold = true;
+        for (name, kind) in names {
+            let (seeds, failures): (Vec<u64>, Vec<Vec<String>>) = CYCLE_SEEDS
+                .iter()
+                .zip(per_seed)
+                .filter(|(_, clauses)| clauses.iter().any(|c| c.name == name))
+                .map(|(&seed, clauses)| {
+                    let failed = clauses
+                        .iter()
+                        .filter(|c| c.name == name && !c.holds)
+                        .map(|c| c.detail.clone())
+                        .collect();
+                    (seed, failed)
+                })
+                .unzip();
+            let (text, holds) = readings::on_each_seed(name, &seeds, &failures);
+            match kind {
+                Kind::Invariant => invariants_hold &= reader.check_exact(text, holds),
+                Kind::Line => {
+                    reader.check(text, holds);
+                }
+                Kind::Precondition => {
+                    reader.check_precondition(text, holds);
+                }
+            }
+        }
+        invariants_hold
+    }
+
+    /// The natural log of a CV ratio, `ln(later / earlier)`: negative where the
+    /// CV falls. The signed quantity rule D reads for a pooling direction.
+    fn log_cv_change(earlier: f64, later: f64) -> f64 {
+        (later / earlier).ln()
+    }
+
+    const S7_IDENTICAL: &str = "identical pool, 50 to 3,200";
+    /// 64× the pool cuts the CV ~8-fold (√64).
+    const S7_IDENTICAL_COMPRESSION: (f64, f64) = (6.5, 9.5);
+    const S7_HETEROGENEOUS: &str = "heterogeneous pool, 50 to 800";
+    /// 16× the pool cuts the CV ~4-fold (√16).
+    const S7_HETEROGENEOUS_COMPRESSION: (f64, f64) = (3.2, 4.8);
+
+    /// S7's instrument on a pool of identical assets: the aggregate attritional
+    /// CV at pool sizes 50, 200, 800 and 3,200.
+    fn s7_identical_pool_cvs(rng: &mut Rng) -> Vec<f64> {
+        let peril = AttritionalPeril {
+            occurrence_probability: 0.25,
+            mean_damage_fraction: 0.1,
+        };
+        [50usize, 200, 800, 3_200]
+            .iter()
+            .map(|&n| {
+                coefficient_of_variation(&attritional_aggregate_samples(
+                    n, 1_000.0, &peril, 4_000, rng,
+                ))
+            })
+            .collect()
+    }
+
+    /// S7's instrument on a heterogeneous pool (sizes and loss-proneness drawn
+    /// from `population_seed`): the CV at pool sizes 50, 200 and 800, with the
+    /// clauses that the pool really is heterogeneous on both dimensions.
+    fn s7_heterogeneous_pool_cvs(population_seed: u64, rng: &mut Rng) -> (Vec<f64>, Vec<Clause>) {
+        let peril = AttritionalPeril {
+            occurrence_probability: 0.25,
+            mean_damage_fraction: 0.1,
+        };
+        let population =
+            InsuredPopulation::homogeneous(1_000.0, 2.0).dispersed(0.5, population_seed);
+        let mut clauses = Vec::new();
+        let cvs = [50usize, 200, 800]
+            .iter()
+            .map(|&n| {
+                let mut pool_rng = Rng::seeded(population.seed + n as u64);
+                let assets: Vec<Asset> = population
+                    .cohort(n, Territory(0), 1, &mut pool_rng)
+                    .iter()
+                    .map(|insured| insured.asset)
+                    .collect();
+                clauses.push(line(
+                    "the pool is heterogeneous in size",
+                    assets.iter().any(|a| a.sum_insured > 1_200.0)
+                        && assets.iter().any(|a| a.sum_insured < 800.0),
+                    format!("pool of {n} spans no SI above 1,200 and below 800"),
+                ));
+                clauses.push(line(
+                    "the pool is heterogeneous in loss-proneness",
+                    assets.iter().any(|a| a.loss_proneness > 1.2)
+                        && assets.iter().any(|a| a.loss_proneness < 0.8),
+                    format!("pool of {n} spans no proneness above 1.2 and below 0.8"),
+                ));
+                let samples: Vec<f64> = (0..2_000)
+                    .map(|_| aggregate_attritional_loss(&assets, &peril, rng))
+                    .collect();
+                coefficient_of_variation(&samples)
+            })
+            .collect();
+        (cvs, clauses)
+    }
+
+    /// S7's test line on a run of CVs over quadrupling pool sizes: the CV falls
+    /// at every step, each step's ratio is in [0.40, 0.60] around 1/√4, and the
+    /// end-to-end compression is in `overall`.
+    fn s7_line(pool: &str, cvs: &[f64], overall: (f64, f64)) -> Vec<Clause> {
+        let ratios: Vec<f64> = cvs.windows(2).map(|w| w[1] / w[0]).collect();
+        let compression = cvs[0] / cvs[cvs.len() - 1];
+        vec![
+            line(
+                format!("{pool}: the CV falls at every step"),
+                cvs.windows(2).all(|w| w[1] < w[0]),
+                format!("CVs {cvs:?}"),
+            ),
+            line(
+                format!("{pool}: every 4× step gives a CV ratio in [0.40, 0.60]"),
+                ratios.iter().all(|r| (0.40..0.60).contains(r)),
+                format!("ratios {ratios:?}"),
+            ),
+            line(
+                format!(
+                    "{pool}: the end-to-end compression is in [{}, {}]",
+                    overall.0, overall.1
+                ),
+                (overall.0..overall.1).contains(&compression),
+                format!(
+                    "compression {compression:.4} outside [{}, {}]",
+                    overall.0, overall.1
+                ),
+            ),
+        ]
+    }
+
+    /// S8's instrument: the cat CV within one zone at pool sizes 50, 100, 200
+    /// and 800, then the same 1,024 assets spread across 1, 4, 16 and 64 zones.
+    fn s8_cvs(rng: &mut Rng) -> (Vec<f64>, Vec<f64>) {
+        let peril = CatastrophePeril {
+            annual_frequency: 0.6,
+            min_damage_fraction: 0.02,
+            tail_alpha: 1.4,
+        };
+        let trials = 12_000;
+        let by_pool = [50usize, 100, 200, 800]
+            .iter()
+            .map(|&n| {
+                coefficient_of_variation(&catastrophe_aggregate_samples(
+                    1, n, 1_000.0, &peril, trials, rng,
+                ))
+            })
+            .collect();
+        let by_spread = [1usize, 4, 16, 64]
+            .iter()
+            .map(|&t| {
+                coefficient_of_variation(&catastrophe_aggregate_samples(
+                    t,
+                    1_024 / t,
+                    1_000.0,
+                    &peril,
+                    trials,
+                    rng,
+                ))
+            })
+            .collect();
+        (by_pool, by_spread)
+    }
+
+    /// S8's test line: within one zone every CV ratio as N grows is in [0.9,
+    /// 1.1]; across zones the CV falls at every step, each 4× spread giving a
+    /// ratio in [0.40, 0.62].
+    fn s8_line(by_pool: &[f64], by_spread: &[f64]) -> Vec<Clause> {
+        let pool_ratios: Vec<f64> = by_pool.windows(2).map(|w| w[1] / w[0]).collect();
+        let spread_ratios: Vec<f64> = by_spread.windows(2).map(|w| w[1] / w[0]).collect();
+        vec![
+            line(
+                "within one zone every CV ratio as N grows is in [0.9, 1.1]",
+                pool_ratios.iter().all(|r| (0.9..1.1).contains(r)),
+                format!("ratios {pool_ratios:?}"),
+            ),
+            line(
+                "across zones the CV falls at every step",
+                by_spread.windows(2).all(|w| w[1] < w[0]),
+                format!("CVs {by_spread:?}"),
+            ),
+            line(
+                "each 4× spread gives a CV ratio in [0.40, 0.62]",
+                spread_ratios.iter().all(|r| (0.40..0.62).contains(r)),
+                format!("ratios {spread_ratios:?}"),
+            ),
+        ]
+    }
+
+    /// S9's pooling instrument on the engine's perils: the attritional CV at
+    /// pools of 200 and 800, then the cat CV at the same two sizes.
+    fn s9_pooling_cvs(rng: &mut Rng) -> [f64; 4] {
         let attritional = AttritionalPeril {
             occurrence_probability: 0.2,
             mean_damage_fraction: 0.05,
@@ -10771,41 +11178,686 @@ mod tests {
             min_damage_fraction: 0.05,
             tail_alpha: 1.5,
         };
-        let si = 100.0;
-        let trials = 6_000;
-        let mut rng = Rng::seeded(99);
-
-        // Attritional: each quadrupling of N roughly halves the CV.
-        let cv_small = coefficient_of_variation(&attritional_aggregate_samples(
+        let (si, trials) = (100.0, 6_000);
+        let attritional_small = coefficient_of_variation(&attritional_aggregate_samples(
             200,
             si,
             &attritional,
             trials,
-            &mut rng,
+            rng,
         ));
-        let cv_large = coefficient_of_variation(&attritional_aggregate_samples(
+        let attritional_large = coefficient_of_variation(&attritional_aggregate_samples(
             800,
             si,
             &attritional,
             trials,
-            &mut rng,
+            rng,
         ));
-        assert!(
-            cv_large < 0.65 * cv_small,
-            "attritional must pool: {cv_large} not well below {cv_small}"
-        );
-
-        // Catastrophe (one shared occurrence): CV stays ~flat as the pool grows.
         let cat_small = coefficient_of_variation(&catastrophe_aggregate_samples(
-            1, 200, si, &cat, trials, &mut rng,
+            1, 200, si, &cat, trials, rng,
         ));
         let cat_large = coefficient_of_variation(&catastrophe_aggregate_samples(
-            1, 800, si, &cat, trials, &mut rng,
+            1, 800, si, &cat, trials, rng,
         ));
-        assert!(
-            cat_large > 0.85 * cat_small,
-            "catastrophe CV must not compress with N: {cat_large} vs {cat_small}"
+        [attritional_small, attritional_large, cat_small, cat_large]
+    }
+
+    /// S9's pooling line: the attritional CV at 4× the pool below 0.65 of the
+    /// smaller pool's, the cat CV at 4× above 0.85 of it.
+    fn s9_pooling_line(cvs: [f64; 4]) -> Vec<Clause> {
+        let [a_small, a_large, c_small, c_large] = cvs;
+        vec![
+            line(
+                "the attritional CV at 4× the pool is below 0.65 of the smaller pool's",
+                a_large < 0.65 * a_small,
+                format!("{a_large:.4} vs {a_small:.4}"),
+            ),
+            line(
+                "the cat CV at 4× the pool is above 0.85 of the smaller pool's",
+                c_large > 0.85 * c_small,
+                format!("{c_large:.4} vs {c_small:.4}"),
+            ),
+        ]
+    }
+
+    /// S9's settlement half: the small market run for 40 years on `seed`. The
+    /// run routes every loss through the settlement cascade, whose invariants
+    /// `attribute` re-checks on each settlement, so a run that completes held
+    /// them; on top, capital never goes below zero and every diagnostic is
+    /// finite and in range (exact), and the run exercises cover and the cat
+    /// process (the test's line: that the run read something).
+    fn s9_run_line(seed: u64) -> Vec<Clause> {
+        const YEARS: usize = 40;
+        let mut market = small_market(seed);
+        let reports = market.run(YEARS);
+        let below_zero: Vec<usize> = (0..market.roster_size())
+            .filter(|&i| market.capital(SyndicateId(i)) < 0.0)
+            .collect();
+        let unphysical = |pick: fn(&YearReport) -> bool| -> Vec<usize> {
+            reports
+                .iter()
+                .filter(|r| !pick(r))
+                .map(|r| r.year)
+                .collect()
+        };
+        let cr = unphysical(|r| r.combined_ratio >= 0.0 && r.combined_ratio.is_finite());
+        let avt = unphysical(|r| r.mean_avt >= 0.0 && r.mean_avt.is_finite());
+        let headroom = unphysical(|r| (0.0..=1.0).contains(&r.mean_headroom));
+        vec![
+            invariant(
+                "the run reports every year",
+                reports.len() == YEARS && reports.iter().all(|r| r.year < YEARS),
+                format!("{} reports", reports.len()),
+            ),
+            invariant(
+                "capital never goes below the zero floor",
+                below_zero.is_empty(),
+                format!("syndicates below zero {below_zero:?}"),
+            ),
+            invariant(
+                "the combined ratio is finite and non-negative",
+                cr.is_empty(),
+                format!("years {cr:?}"),
+            ),
+            invariant(
+                "the mean AvT is finite and non-negative",
+                avt.is_empty(),
+                format!("years {avt:?}"),
+            ),
+            invariant(
+                "the mean headroom is a fraction",
+                headroom.is_empty(),
+                format!("years {headroom:?}"),
+            ),
+            line(
+                "cover binds over the run",
+                reports.iter().any(|r| r.placements > 0),
+                "no placement in any year".to_string(),
+            ),
+            line(
+                "the true cat process fires over the run",
+                reports.iter().any(|r| r.cat_events > 0),
+                "no cat event in any year".to_string(),
+            ),
+        ]
+    }
+
+    /// What an exact (`E`) re-read stores beside its counterexamples.
+    struct ExactReread<'a> {
+        hypothesis: &'a str,
+        test: &'a str,
+        clause: &'a str,
+        quantity: &'a str,
+        horizon_years: usize,
+        note: &'a str,
+    }
+
+    /// An `E` hypothesis's slow re-read: check the invariant on every seed of
+    /// `CYCLE_SEEDS` (`counterexamples` returns a seed's), store the reading in
+    /// `dir` (supported if no seed has a counterexample, refuted on any one,
+    /// with the count per seed), and then fail on a counterexample.
+    fn reread_exact(
+        read: &ExactReread,
+        dir: &std::path::Path,
+        counterexamples: impl Fn(u64) -> Vec<String>,
+    ) -> readings::Reading {
+        let found: Vec<Vec<String>> = CYCLE_SEEDS.iter().map(|&s| counterexamples(s)).collect();
+        let counts: Vec<f64> = found.iter().map(|c| c.len() as f64).collect();
+        let mut reader = Reader::new(
+            read.hypothesis,
+            read.test,
+            Rule::Exact,
+            &CYCLE_SEEDS,
+            read.horizon_years,
+            read.quantity,
+        )
+        .per_seed(&counts)
+        .note(read.note);
+        let (line, holds) = readings::on_each_seed(read.clause, &CYCLE_SEEDS, &found);
+        reader.check(line.clone(), holds);
+        let reading = reader.record_in(dir);
+        assert!(holds, "{}: {line}", read.hypothesis);
+        reading
+    }
+
+    /// How many cases an S1–S6 re-read draws on each seed.
+    const S_CASES_PER_SEED: usize = 2_000;
+
+    /// The counterexamples found over `S_CASES_PER_SEED` cases drawn on `seed`:
+    /// `case` draws one case and returns each check's finding on it.
+    fn drawn_counterexamples(
+        seed: u64,
+        mut case: impl FnMut(&mut Rng) -> Vec<Option<String>>,
+    ) -> Vec<String> {
+        let mut rng = Rng::seeded(seed);
+        (0..S_CASES_PER_SEED)
+            .flat_map(|_| case(&mut rng))
+            .flatten()
+            .collect()
+    }
+
+    fn between(rng: &mut Rng, low: f64, high: f64) -> f64 {
+        low + (high - low) * rng.uniform()
+    }
+
+    /// A whole number in `[low, high]`.
+    fn whole(rng: &mut Rng, low: usize, high: usize) -> usize {
+        low + ((high - low + 1) as f64 * rng.uniform()) as usize
+    }
+
+    /// A size spread over six orders of magnitude, so rounding is exercised at
+    /// every scale.
+    fn amount(rng: &mut Rng) -> f64 {
+        10f64.powf(between(rng, 0.0, 6.0))
+    }
+
+    /// A panel of 1–6 syndicates numbered from `first`, on a placed portion
+    /// in (0.1, 1].
+    fn drawn_panel(rng: &mut Rng, first: usize) -> Panel {
+        let ids: Vec<SyndicateId> = (first..first + whole(rng, 1, 6)).map(SyndicateId).collect();
+        let portion = 1.0 - between(rng, 0.0, 0.9);
+        Panel::subscribe(&ids, portion)
+    }
+
+    /// A roster whose capitals run from empty to well above `scale`, so some
+    /// members can pay their share and some can't.
+    fn drawn_roster(rng: &mut Rng, size: usize, scale: f64) -> Vec<Syndicate> {
+        (0..size)
+            .map(|_| {
+                if rng.uniform() < 0.1 {
+                    Syndicate::with_capital(0.0)
+                } else {
+                    Syndicate::with_capital(between(rng, 0.0, 2.0 * scale))
+                }
+            })
+            .collect()
+    }
+
+    /// A tower of 1–5 consecutive layers from zero.
+    fn drawn_tower(rng: &mut Rng) -> Vec<Layer> {
+        let mut attachment = 0.0;
+        (0..whole(rng, 1, 5))
+            .map(|_| {
+                let limit = amount(rng);
+                let layer = Layer { attachment, limit };
+                attachment += limit;
+                layer
+            })
+            .collect()
+    }
+
+    fn drawn_note(what: &str) -> String {
+        format!(
+            "{S_CASES_PER_SEED} drawn cases per seed ({what}); the value per seed is its count of counterexamples, and there is no horizon"
+        )
+    }
+
+    /// Reads S1 (`docs/system-design/end-state.md`).
+    #[test]
+    fn slow_s1_ground_up_loss_never_exceeds_sum_insured_on_any_seed() {
+        reread_exact(
+            &ExactReread {
+                hypothesis: "S1",
+                test: "slow_s1_ground_up_loss_never_exceeds_sum_insured_on_any_seed",
+                clause: "every asset's GUL lies in [0, SI], and every cat loss within the events × total SI",
+                quantity: "counterexamples per seed",
+                horizon_years: 0,
+                note: &drawn_note(
+                    "a damage fraction in [-0.5, 2.5] on an asset; the attritional peril striking an asset of drawn proneness; a territory of 1–20 assets struck by 0–4 constructed events with fractions in [-0.5, 2.5] and by a drawn year of the true cat process",
+                ),
+            },
+            &readings::readings_dir(),
+            |seed| {
+                drawn_counterexamples(seed, |rng| {
+                    let si = amount(rng);
+                    let fraction = between(rng, -0.5, 2.5);
+                    let asset = Asset {
+                        sum_insured: si,
+                        territory: Territory(0),
+                        loss_proneness: between(rng, 0.0, 3.0),
+                    };
+                    let peril = AttritionalPeril {
+                        occurrence_probability: rng.uniform(),
+                        mean_damage_fraction: rng.uniform(),
+                    };
+                    let assets: Vec<Asset> = (0..whole(rng, 1, 20))
+                        .map(|_| Asset::new(amount(rng), Territory(0)))
+                        .collect();
+                    let total: f64 = assets.iter().map(|a| a.sum_insured).sum();
+                    let constructed: Vec<CatastropheEvent> = (0..whole(rng, 0, 4))
+                        .map(|_| CatastropheEvent {
+                            time: rng.uniform(),
+                            damage_fraction: between(rng, -0.5, 2.5),
+                        })
+                        .collect();
+                    let cat = CatastrophePeril {
+                        annual_frequency: between(rng, 0.0, 3.0),
+                        min_damage_fraction: between(rng, 0.001, 0.3),
+                        tail_alpha: between(rng, 1.05, 2.5),
+                    };
+                    let drawn = cat.annual_events(rng);
+                    vec![
+                        s1_ground_up(si, ground_up_loss(fraction, si)),
+                        s1_ground_up(si, peril.strike(&asset, rng)),
+                        s1_catastrophe(
+                            total,
+                            constructed.len(),
+                            territory_catastrophe_loss(&assets, &constructed),
+                        ),
+                        s1_catastrophe(
+                            total,
+                            drawn.len(),
+                            territory_catastrophe_loss(&assets, &drawn),
+                        ),
+                    ]
+                })
+            },
         );
+    }
+
+    /// Reads S2 (`docs/system-design/end-state.md`).
+    #[test]
+    fn slow_s2_no_claim_arises_below_attachment_on_any_seed() {
+        reread_exact(
+            &ExactReread {
+                hypothesis: "S2",
+                test: "slow_s2_no_claim_arises_below_attachment_on_any_seed",
+                clause: "no layer pays on a GUL at or below its attachment, nor more than the excess above it",
+                quantity: "counterexamples per seed",
+                horizon_years: 0,
+                note: &drawn_note(
+                    "a layer of drawn attachment and limit, read on a GUL below its attachment and on one anywhere up to three times its top",
+                ),
+            },
+            &readings::readings_dir(),
+            |seed| {
+                drawn_counterexamples(seed, |rng| {
+                    let layer = Layer {
+                        attachment: amount(rng),
+                        limit: amount(rng),
+                    };
+                    let below = layer.attachment * rng.uniform();
+                    let anywhere = 3.0 * (layer.attachment + layer.limit) * rng.uniform();
+                    vec![
+                        s2_attachment(layer, below, layer.insured_loss(below)),
+                        s2_attachment(
+                            layer,
+                            layer.attachment,
+                            layer.insured_loss(layer.attachment),
+                        ),
+                        s2_attachment(layer, anywhere, layer.insured_loss(anywhere)),
+                    ]
+                })
+            },
+        );
+    }
+
+    /// Reads S3 (`docs/system-design/end-state.md`).
+    #[test]
+    fn slow_s3_no_layer_or_tower_pays_above_its_bound_on_any_seed() {
+        reread_exact(
+            &ExactReread {
+                hypothesis: "S3",
+                test: "slow_s3_no_layer_or_tower_pays_above_its_bound_on_any_seed",
+                clause: "every layer pays within [0, limit], and every tower no more than the GUL",
+                quantity: "counterexamples per seed",
+                horizon_years: 0,
+                note: &drawn_note(
+                    "a tower of 1–5 consecutive layers of drawn limits, read on a GUL up to 1.5 times its top",
+                ),
+            },
+            &readings::readings_dir(),
+            |seed| {
+                drawn_counterexamples(seed, |rng| {
+                    let layers = drawn_tower(rng);
+                    let top: f64 = layers.iter().map(|l| l.limit).sum();
+                    let gul = 1.5 * top * rng.uniform();
+                    let mut found: Vec<Option<String>> = layers
+                        .iter()
+                        .map(|&l| s3_layer(l, l.insured_loss(gul)))
+                        .collect();
+                    found.push(s3_tower(
+                        gul,
+                        Tower::new(layers).aggregate_insured_loss(gul),
+                    ));
+                    found
+                })
+            },
+        );
+    }
+
+    /// Reads S4 (`docs/system-design/end-state.md`).
+    #[test]
+    fn slow_s4_a_panel_settles_its_layers_loss_on_every_seed() {
+        reread_exact(
+            &ExactReread {
+                hypothesis: "S4",
+                test: "slow_s4_a_panel_settles_its_layers_loss_on_every_seed",
+                clause: "every in-force layer's settlements (settled plus shortfall) sum across its panel to its placed insured loss",
+                quantity: "counterexamples per seed",
+                horizon_years: 0,
+                note: &drawn_note(
+                    "a tower of 1–5 layers in force, each on a panel of 1–6 drawn from a shared roster of 8 at a placed portion in (0.1, 1], members' capital from zero to twice their share; settled through the full cascade",
+                ),
+            },
+            &readings::readings_dir(),
+            |seed| {
+                drawn_counterexamples(seed, |rng| {
+                    let layers = drawn_tower(rng);
+                    let tower: Vec<PlacedLayer> = layers
+                        .iter()
+                        .map(|&layer| {
+                            let first = whole(rng, 0, 2);
+                            PlacedLayer {
+                                layer,
+                                panel: drawn_panel(rng, first),
+                                inception: 0.0,
+                                expiry: 1.0,
+                            }
+                        })
+                        .collect();
+                    let top: f64 = layers.iter().map(|l| l.limit).sum();
+                    let gul = 1.2 * top * rng.uniform();
+                    let mut roster = drawn_roster(rng, 8, top / 3.0);
+                    let settlements = settle_placed_tower(&tower, gul, 0.5, &mut roster);
+                    let mut at = 0;
+                    tower
+                        .iter()
+                        .map(|placed| {
+                            let n = placed.panel.entries.len();
+                            let found = s4_panel(
+                                placed.layer.insured_loss(gul),
+                                placed.panel.placed_portion(),
+                                &settlements[at..at + n],
+                            );
+                            at += n;
+                            found
+                        })
+                        .collect()
+                })
+            },
+        );
+    }
+
+    /// Reads S5 (`docs/system-design/end-state.md`).
+    #[test]
+    fn slow_s5_expired_layers_generate_no_claims_on_any_seed() {
+        reread_exact(
+            &ExactReread {
+                hypothesis: "S5",
+                test: "slow_s5_expired_layers_generate_no_claims_on_any_seed",
+                clause: "only in-force layers settle, and a syndicate on no in-force layer keeps its capital",
+                quantity: "counterexamples per seed",
+                horizon_years: 0,
+                note: &drawn_note(
+                    "a tower of 1–5 layers, each on its own panel of 1–6 with a drawn term inside the year, settled on a GUL at a drawn date",
+                ),
+            },
+            &readings::readings_dir(),
+            |seed| {
+                drawn_counterexamples(seed, |rng| {
+                    let layers = drawn_tower(rng);
+                    let mut first = 0;
+                    let tower: Vec<PlacedLayer> = layers
+                        .iter()
+                        .map(|&layer| {
+                            let panel = drawn_panel(rng, first);
+                            first += panel.entries.len();
+                            let inception = between(rng, 0.0, 0.6);
+                            PlacedLayer {
+                                layer,
+                                panel,
+                                inception,
+                                expiry: inception + between(rng, 0.0, 0.6),
+                            }
+                        })
+                        .collect();
+                    let top: f64 = layers.iter().map(|l| l.limit).sum();
+                    let gul = 1.2 * top * rng.uniform();
+                    let date = rng.uniform();
+                    let before = drawn_roster(rng, first, top / 3.0);
+                    let mut after = before.clone();
+                    let settlements = settle_placed_tower(&tower, gul, date, &mut after);
+                    vec![s5_expired(&tower, date, settlements.len(), &before, &after)]
+                })
+            },
+        );
+    }
+
+    /// Reads S6 (`docs/system-design/end-state.md`).
+    #[test]
+    fn slow_s6_payments_never_take_a_syndicate_below_zero_on_any_seed() {
+        reread_exact(
+            &ExactReread {
+                hypothesis: "S6",
+                test: "slow_s6_payments_never_take_a_syndicate_below_zero_on_any_seed",
+                clause: "every payment leaves capital at or above zero, the member paying its own share or its capital, whichever is less, with the rest its shortfall",
+                quantity: "counterexamples per seed",
+                horizon_years: 0,
+                note: &drawn_note(
+                    "a claim on a syndicate of drawn capital (a tenth empty); a layer loss on a panel of 1–6 of drawn capitals; an underwriting year of drawn reserving bias in [-0.9, 0.9] developed to RITC against a thin syndicate",
+                ),
+            },
+            &readings::readings_dir(),
+            |seed| {
+                drawn_counterexamples(seed, |rng| {
+                    let mut found = Vec::new();
+
+                    let claim = amount(rng);
+                    let mut one = drawn_roster(rng, 1, claim)[0];
+                    let before = one.capital();
+                    let s = one.settle(claim);
+                    found.push(s6_settle(before, claim, s, one.capital()));
+
+                    let panel = drawn_panel(rng, 0);
+                    let loss = amount(rng);
+                    let before = drawn_roster(rng, panel.entries.len(), loss / 3.0);
+                    let mut after = before.clone();
+                    let settlements = panel.settle(loss, &mut after);
+                    for (entry, &s) in panel.entries.iter().zip(&settlements) {
+                        let m = entry.syndicate.0;
+                        found.push(s6_settle(
+                            before[m].capital(),
+                            entry.share * loss,
+                            s,
+                            after[m].capital(),
+                        ));
+                    }
+
+                    let outstanding = amount(rng);
+                    let mut account =
+                        UnderwritingYearAccount::open(0, outstanding, between(rng, -0.9, 0.9));
+                    let mut thin = Syndicate::with_capital(between(rng, 0.0, 0.3 * outstanding));
+                    while !account.is_closed() {
+                        let movement = account.develop();
+                        if movement > 0.0 {
+                            let before = thin.capital();
+                            let s = thin.settle(movement);
+                            found.push(s6_settle(before, movement, s, thin.capital()));
+                        } else {
+                            thin.credit(-movement);
+                        }
+                    }
+                    found
+                })
+            },
+        );
+    }
+
+    /// Reads S7 (`docs/system-design/end-state.md`).
+    #[test]
+    fn slow_s7_aggregate_attritional_cv_falls_with_pool_size_over_the_panel() {
+        let mut identical = Vec::new();
+        let mut heterogeneous = Vec::new();
+        let mut lines = Vec::new();
+        for &seed in &CYCLE_SEEDS {
+            let cvs = s7_identical_pool_cvs(&mut Rng::seeded(seed));
+            let (het, mut clauses) = s7_heterogeneous_pool_cvs(seed, &mut Rng::seeded(seed));
+            clauses.extend(s7_line(S7_IDENTICAL, &cvs, S7_IDENTICAL_COMPRESSION));
+            clauses.extend(s7_line(
+                S7_HETEROGENEOUS,
+                &het,
+                S7_HETEROGENEOUS_COMPRESSION,
+            ));
+            identical.push(cvs);
+            heterogeneous.push(het);
+            lines.push(clauses);
+        }
+        let compression: Vec<f64> = identical.iter().map(|c| c[0] / c[3]).collect();
+        let mut reader = Reader::new(
+            "S7",
+            "slow_s7_aggregate_attritional_cv_falls_with_pool_size_over_the_panel",
+            Rule::Directional,
+            &CYCLE_SEEDS,
+            0,
+            "end-to-end CV compression on the identical pool, 50 to 3,200 (√64 = 8), per seed",
+        )
+        .per_seed(&compression)
+        .note(
+            "each seed draws the strikes (4,000 years per pool size on the identical pool, 2,000 on the heterogeneous one) and the heterogeneous pool's population; no horizon",
+        );
+        reader.direction(
+            "ln(CV at 3,200 / CV at 50), identical pool",
+            &identical
+                .iter()
+                .map(|c| log_cv_change(c[0], c[3]))
+                .collect::<Vec<_>>(),
+            Sign::Negative,
+        );
+        reader.direction(
+            "ln(CV at 800 / CV at 50), heterogeneous pool",
+            &heterogeneous
+                .iter()
+                .map(|c| log_cv_change(c[0], c[2]))
+                .collect::<Vec<_>>(),
+            Sign::Negative,
+        );
+        check_on_each_seed(&mut reader, &lines);
+        reader.record();
+    }
+
+    /// Reads S8 (`docs/system-design/end-state.md`).
+    #[test]
+    fn slow_s8_catastrophe_cv_is_flat_in_pool_size_and_falls_across_zones_over_the_panel() {
+        let mut spread_change = Vec::new();
+        let mut flatness = Vec::new();
+        let mut lines = Vec::new();
+        for &seed in &CYCLE_SEEDS {
+            let (by_pool, by_spread) = s8_cvs(&mut Rng::seeded(seed));
+            spread_change.push(log_cv_change(by_spread[0], by_spread[3]));
+            flatness.push(by_pool[3] / by_pool[0]);
+            lines.push(s8_line(&by_pool, &by_spread));
+        }
+        let mut reader = Reader::new(
+            "S8",
+            "slow_s8_catastrophe_cv_is_flat_in_pool_size_and_falls_across_zones_over_the_panel",
+            Rule::Directional,
+            &CYCLE_SEEDS,
+            0,
+            "within one zone, the cat CV at 800 over the CV at 50 (flat: 1), per seed",
+        )
+        .per_seed(&flatness)
+        .note(
+            "each seed draws 12,000 years per configuration; no horizon. The flat half names no sign, so it is read on the test's line alone",
+        );
+        reader.direction(
+            "ln(CV across 64 zones / CV in one zone), 1,024 assets",
+            &spread_change,
+            Sign::Negative,
+        );
+        check_on_each_seed(&mut reader, &lines);
+        reader.record();
+    }
+
+    /// Runs `run` on `seed`, catching a panic (a substrate check failing inside
+    /// the run) as the failed invariant that the run completes, so the reading
+    /// is stored before the test fails on it.
+    fn completed(seed: u64, run: impl FnOnce(u64) -> Vec<Clause>) -> Vec<Clause> {
+        const COMPLETES: &str =
+            "the run completes, every settlement passing the engine's own check";
+        match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| run(seed))) {
+            Ok(mut clauses) => {
+                clauses.insert(0, invariant(COMPLETES, true, String::new()));
+                clauses
+            }
+            Err(panic) => {
+                let message = panic
+                    .downcast_ref::<String>()
+                    .cloned()
+                    .or_else(|| panic.downcast_ref::<&str>().map(|s| s.to_string()))
+                    .unwrap_or_default();
+                vec![invariant(COMPLETES, false, format!("panicked: {message}"))]
+            }
+        }
+    }
+
+    /// Reads S9 (`docs/system-design/end-state.md`).
+    #[test]
+    fn slow_s9_the_engines_run_holds_the_substrate_over_the_panel() {
+        let mut attritional_change = Vec::new();
+        let mut lines = Vec::new();
+        for &seed in &CYCLE_SEEDS {
+            let cvs = s9_pooling_cvs(&mut Rng::seeded(seed));
+            attritional_change.push(log_cv_change(cvs[0], cvs[1]));
+            let mut clauses = completed(seed, s9_run_line);
+            clauses.extend(s9_pooling_line(cvs));
+            lines.push(clauses);
+        }
+        let mut reader = Reader::new(
+            "S9",
+            "slow_s9_the_engines_run_holds_the_substrate_over_the_panel",
+            Rule::Directional,
+            &CYCLE_SEEDS,
+            40,
+            "ln(attritional CV at 800 / CV at 200) on the engine's peril, per seed",
+        )
+        .per_seed(&attritional_change)
+        .note(
+            "settlement half (E): the small market run 40 years on each seed; pooling half (D): 6,000 drawn years per pool size on each seed. The cat half names no sign, so it is read on the test's line alone",
+        );
+        reader.direction(
+            "ln(attritional CV at 800 / CV at 200)",
+            &attritional_change,
+            Sign::Negative,
+        );
+        let invariants_hold = check_on_each_seed(&mut reader, &lines);
+        let reading = reader.record();
+        assert!(
+            invariants_hold,
+            "S9 settlement counterexample: {:?}",
+            reading.lines
+        );
+    }
+
+    /// Reads S10 (`docs/system-design/end-state.md`).
+    #[test]
+    fn slow_s10_the_insolvency_path_over_the_panel() {
+        let mut failed = Vec::new();
+        let mut lines = Vec::new();
+        for &seed in &CYCLE_SEEDS {
+            let mut founders_down = 0;
+            lines.push(completed(seed, |s| {
+                let (down, clauses) = s10_path(s);
+                founders_down = down;
+                clauses
+            }));
+            failed.push(founders_down as f64);
+        }
+        let mut reader = Reader::new(
+            "S10",
+            "slow_s10_the_insolvency_path_over_the_panel",
+            Rule::Exact,
+            &CYCLE_SEEDS,
+            10,
+            "founders the first shock puts on the floor, per seed",
+        )
+        .per_seed(&failed)
+        .note(
+            "the stressed market on each seed: the small market at a quarter of its capital, shared optimistic cat belief (spread 0.02, bias -0.6), entry wired, 10 years. Where no founder reaches the floor the path is not exercised: no case, so not supported",
+        );
+        let invariants_hold = check_on_each_seed(&mut reader, &lines);
+        let reading = reader.record();
+        assert!(invariants_hold, "S10 counterexample: {:?}", reading.lines);
     }
 
     /// The seed panel the cycle experiment is read over. Twelve contiguous seeds
@@ -11117,8 +12169,22 @@ mod tests {
         // Each step has its own fast test (runoff writes nothing new, runoff
         // settles in-force layers, an entrant arrives fresh); this one checks
         // they still join up in a running market. Every settlement on the way
-        // is checked against the substrate invariants as it happens.
-        const SEED: u64 = 1;
+        // is checked against the substrate invariants as it happens. The line
+        // is shared with S10's slow re-read.
+        assert_line(&s10_path(1).1);
+    }
+
+    /// S10's path in the stressed market on `seed`, over 10 years: the small
+    /// market at a quarter of its capital, with a shared optimistic cat belief
+    /// (P14's condition) and entry wired after the scale, so entrants arrive
+    /// with full capital. Exact clauses are what must hold on any run (the
+    /// floor is absorbing, runoff writes nothing, the roster is founders plus
+    /// entrants, the year counts each founder that hits the floor); the rest
+    /// are the test's line that the run exercised the path (a founder reaches
+    /// the floor, some capacity survives, entry follows and writes). Returns
+    /// with them how many founders the first shock put on the floor (zero if
+    /// none reached it).
+    fn s10_path(seed: u64) -> (usize, Vec<Clause>) {
         const YEARS: usize = 10;
         let supply = CapitalSupply {
             hurdle_return: 0.002,
@@ -11133,7 +12199,7 @@ mod tests {
             heterogeneity_spread: 0.02,
             shared_bias: -0.6,
         };
-        let mut market = small_market(SEED)
+        let mut market = small_market(seed)
             .with_capital_scale(0.25)
             .with_capital_supply(supply)
             .with_cat_beliefs(beliefs);
@@ -11148,61 +12214,95 @@ mod tests {
             share.push((0..n).map(|i| market.panel_share(SyndicateId(i))).collect());
         }
 
-        // Founders are driven to the floor, and the year's report counts them.
-        let shock = (0..YEARS)
-            .find(|&y| (0..founders).any(|i| capital[y][i] <= 0.0))
-            .expect("the stressed market drives a founder to the floor");
-        let failed: Vec<usize> = (0..founders)
-            .filter(|&i| capital[shock][i] <= 0.0)
-            .collect();
-        assert_eq!(
-            reports[shock].insolvencies,
-            failed.len(),
-            "year {shock} counts each founder that hit the floor"
-        );
-        assert!(failed.len() < founders, "some capacity survives the shock");
+        let mut clauses = Vec::new();
 
         // Runoff: once on the floor a syndicate never leaves it, and writes no
         // new business in any later year. Checked for every syndicate, founder
         // or entrant, from the year it first reaches the floor.
         let n = market.roster_size();
+        let mut left_floor = Vec::new();
+        let mut wrote = Vec::new();
         for i in 0..n {
             let Some(down) = (0..YEARS).find(|&y| capital[y].get(i).is_some_and(|&c| c <= 0.0))
             else {
                 continue;
             };
             for y in down + 1..YEARS {
-                assert_eq!(
-                    capital[y][i], 0.0,
-                    "syndicate {i} left the floor in year {y}, in runoff since {down}"
-                );
-                assert_eq!(
-                    share[y][i], 0.0,
-                    "syndicate {i} wrote business in year {y}, in runoff since {down}"
-                );
+                if capital[y][i] != 0.0 {
+                    left_floor.push(format!("syndicate {i} in year {y}, down since {down}"));
+                }
+                if share[y][i] != 0.0 {
+                    wrote.push(format!("syndicate {i} in year {y}, down since {down}"));
+                }
             }
         }
+        clauses.push(invariant(
+            "a syndicate on the floor stays at zero capital",
+            left_floor.is_empty(),
+            format!("left the floor: {left_floor:?}"),
+        ));
+        clauses.push(invariant(
+            "a syndicate on the floor writes nothing in any later year",
+            wrote.is_empty(),
+            format!("wrote in runoff: {wrote:?}"),
+        ));
+        let entrants: usize = reports.iter().map(|r| r.entrants).sum();
+        clauses.push(invariant(
+            "the roster is the founders plus every entrant",
+            n == founders + entrants,
+            format!("roster {n}, founders {founders}, entrants {entrants}"),
+        ));
+
+        // Founders are driven to the floor, and the year's report counts them.
+        let shock = (0..YEARS).find(|&y| (0..founders).any(|i| capital[y][i] <= 0.0));
+        clauses.push(precondition(
+            "the stressed market drives a founder to the floor",
+            shock.is_some(),
+            format!("no founder reached the floor in {YEARS} years"),
+        ));
+        let Some(shock) = shock else {
+            return (0, clauses);
+        };
+        let failed = (0..founders).filter(|&i| capital[shock][i] <= 0.0).count();
+        clauses.push(invariant(
+            "the year counts each founder that hit the floor",
+            reports[shock].insolvencies == failed,
+            format!(
+                "year {shock} counts {} insolvencies, {failed} founders hit the floor",
+                reports[shock].insolvencies
+            ),
+        ));
+        clauses.push(precondition(
+            "some capacity survives the shock",
+            failed < founders,
+            format!("all {founders} founders failed in year {shock}"),
+        ));
 
         // Capacity re-enters through entry: entrants come online after the
         // shock, lift the solvent count above what the shock left, and write.
-        let entry = (shock + 1..YEARS)
-            .find(|&y| reports[y].entrants > 0)
-            .expect("capacity re-enters through entry after the shock");
-        assert_eq!(
-            n,
-            founders + reports.iter().map(|r| r.entrants).sum::<usize>(),
-            "the roster is the founders plus every entrant"
-        );
-        assert!(
+        let entry = (shock + 1..YEARS).find(|&y| reports[y].entrants > 0);
+        clauses.push(precondition(
+            "capacity re-enters through entry after the shock",
+            entry.is_some(),
+            format!("no entrant after the shock in year {shock}"),
+        ));
+        let Some(entry) = entry else {
+            return (failed, clauses);
+        };
+        clauses.push(precondition(
+            "entry lifts solvent capacity above the shock year's",
             reports[entry].solvent_count > reports[shock].solvent_count,
-            "entry in year {entry} lifts solvent capacity above year {shock}'s: {} !> {}",
-            reports[entry].solvent_count,
-            reports[shock].solvent_count
-        );
-        assert!(
+            format!(
+                "year {entry}'s {} solvent !> year {shock}'s {}",
+                reports[entry].solvent_count, reports[shock].solvent_count
+            ),
+        ));
+        clauses.push(precondition(
+            "an entrant writes business",
             (entry..YEARS).any(|y| share[y].iter().skip(founders).sum::<f64>() > 0.0),
-            "an entrant that came online in year {entry} writes business"
-        );
+            format!("no entrant that came online in year {entry} writes"),
+        ));
+        (failed, clauses)
     }
 
     #[test]
@@ -12562,7 +13662,13 @@ mod tests {
 
         let mut shortfall = 0.0;
         while !account.is_closed() {
-            let settlement = spent.settle(account.develop());
+            let before = spent.capital();
+            let movement = account.develop();
+            let settlement = spent.settle(movement);
+            assert_eq!(
+                s6_settle(before, movement, settlement, spent.capital()),
+                None
+            );
             shortfall += settlement.shortfall;
         }
         assert_eq!(spent.capital(), 0.0, "capital floors at zero, never below");

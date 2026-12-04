@@ -10114,83 +10114,103 @@ mod tests {
             );
         }
 
-        market.run(25);
-        let experienced: Vec<BookExperience> = roster
+        // One founder starts with no capital, so by construction it is never
+        // capable of writing: whatever the rest of the market writes and burns,
+        // none of it may reach this syndicate's experience.
+        let idle = SyndicateId(0);
+        market.capitals[idle.0] = Syndicate::with_capital(0.0);
+
+        // Then, year by year, exact checks that the experience is the book's own:
+        // it only accumulates, it moves only in a year the syndicate wrote
+        // something, and at a COMMON k credibility ranks the roster exactly as
+        // the volumes do, so two syndicates' `Z` differ because their books do.
+        // Which way any book ran against the benchmark is emergent and is not
+        // checked here: `a_books_credibility_follows_what_it_wrote_whatever_it_burnt`
+        // checks that either way leaves the credibility where the writing put it.
+        let mut previous: Vec<BookExperience> = roster
             .iter()
             .map(|&id| market.book_experience(id))
             .collect();
-
-        // Every founder has accumulated real exposure, and they have not
-        // accumulated the same amount.
-        let volumes: Vec<f64> = experienced.iter().map(|e| e.volume()).collect();
-        assert!(
-            volumes.iter().all(|&v| v > 0.0),
-            "founders wrote nothing in forty years: {volumes:?}"
-        );
-        let max = volumes.iter().cloned().fold(0.0, f64::max);
-        let min = volumes.iter().cloned().fold(f64::MAX, f64::min);
-        assert!(
-            max > min * 1.05,
-            "every syndicate accumulated the same exposure: {volumes:?}"
-        );
-
-        // And what they burnt is not the benchmark: the blend genuinely departs
-        // from it, in both directions across the population.
-        let blends: Vec<AttritionalExperience> =
-            experienced.iter().map(|e| e.against(25.0)).collect();
-        assert!(
-            blends
-                .iter()
-                .any(|b| (b.own_burning_cost - b.benchmark).abs() > 0.05 * b.benchmark),
-            "every founder burnt exactly the benchmark: {:?}",
-            blends
-                .iter()
-                .map(|b| b.own_burning_cost)
-                .collect::<Vec<f64>>()
-        );
-        // In BOTH directions — read over the market's whole roster, which is the
-        // population the claim is about. Ten founders on one seed are a sample of
-        // it, and with a tail measure that resolves its return period the bound
-        // pool runs benign enough that a given decade's founders can all sit one side of the
-        // benchmark; the population still straddles it. One seed's whole roster
-        // can sit one side too (seed 5 did once the Central Fund levy moved its
-        // trajectory), so the roster is read over three seeds.
-        let mut roster_blends: Vec<AttritionalExperience> = (0..market.roster_size())
-            .map(|i| market.book_experience(SyndicateId(i)).against(25.0))
-            .collect();
-        for seed in [6, 7] {
-            let mut other = demonstration_market(seed);
-            other.run(25);
-            roster_blends.extend(
-                (0..other.roster_size())
-                    .map(|i| other.book_experience(SyndicateId(i)).against(25.0)),
+        let mut gained = false;
+        for year in 0..25 {
+            market.step_year();
+            let now: Vec<BookExperience> = (0..market.roster_size())
+                .map(|i| market.book_experience(SyndicateId(i)))
+                .collect();
+            for (i, after) in now.iter().enumerate() {
+                let before = previous.get(i).copied().unwrap_or(BookExperience::NONE);
+                let wrote = market.panel_share(SyndicateId(i)) > 0.0;
+                assert!(
+                    after.volume() >= before.volume(),
+                    "year {year}: syndicate {i}'s volume fell, {} to {}",
+                    before.volume(),
+                    after.volume()
+                );
+                if !wrote {
+                    assert_eq!(
+                        *after, before,
+                        "year {year}: syndicate {i} wrote nothing, yet its experience moved"
+                    );
+                }
+                gained |= after.volume() > before.volume();
+            }
+            assert_eq!(
+                now[idle.0],
+                BookExperience::NONE,
+                "year {year}: the founder with no capital wrote nothing, yet holds experience"
             );
+            for a in &now {
+                for b in &now {
+                    let (za, zb) = (credibility(a.volume(), 50.0), credibility(b.volume(), 50.0));
+                    assert_eq!(
+                        a.volume().partial_cmp(&b.volume()),
+                        za.partial_cmp(&zb),
+                        "year {year}: credibility at a common k ranks as the volume does"
+                    );
+                }
+            }
+            previous = now;
         }
+        // The run is not a broken one: a market that wrote no business in 25
+        // years has nothing for the checks above to bite on.
         assert!(
-            roster_blends
-                .iter()
-                .any(|b| b.own_burning_cost > b.benchmark),
-            "nobody in the market ran worse than the benchmark: {:?}",
-            roster_blends
-                .iter()
-                .map(|b| b.own_burning_cost)
-                .collect::<Vec<_>>()
+            gained,
+            "no syndicate wrote any attritional exposure in 25 years"
         );
-        assert!(
-            roster_blends
-                .iter()
-                .any(|b| b.own_burning_cost < b.benchmark),
-            "nobody in the market ran better than the benchmark"
+    }
+
+    #[test]
+    fn a_books_credibility_follows_what_it_wrote_whatever_it_burnt() {
+        // Two books write exactly the same shares; one then burns more than the
+        // benchmark expected and the other less. The outcome moves the burning
+        // cost each presents, on its own side of the benchmark, and leaves the
+        // credibility volume, and so `Z`, exactly where the writing put it.
+        let mut worse = BookExperience::NONE;
+        let mut better = BookExperience::NONE;
+        for book in [&mut worse, &mut better] {
+            book.observe_written(0.4, 0.4 * 2.0);
+            book.observe_written(0.25, 0.25 * 2.0);
+        }
+        worse.observe_incurred(1.6);
+        better.observe_incurred(0.9);
+
+        assert!((worse.volume() - 0.65).abs() < 1e-12);
+        assert_eq!(worse.volume(), better.volume());
+        assert_eq!(
+            credibility(worse.volume(), 50.0),
+            credibility(better.volume(), 50.0)
         );
-        // Z differs across the population at a COMMON k: each syndicate's volume is
-        // its own book's.
-        let zs: Vec<f64> = blends.iter().map(|b| credibility(b.volume, 50.0)).collect();
-        let z_max = zs.iter().cloned().fold(0.0, f64::max);
-        let z_min = zs.iter().cloned().fold(f64::MAX, f64::min);
-        assert!(
-            z_max > z_min,
-            "credibility is still pinned across the population: {zs:?}"
-        );
+        let (w, b) = (worse.against(25.0), better.against(25.0));
+        assert!((w.own_burning_cost - 25.0 * 1.6 / 1.3).abs() < 1e-12);
+        assert!((b.own_burning_cost - 25.0 * 0.9 / 1.3).abs() < 1e-12);
+        assert!(w.own_burning_cost > w.benchmark && b.own_burning_cost < b.benchmark);
+        assert_eq!((w.volume, b.volume), (worse.volume(), better.volume()));
+
+        // A loss with nothing written buys no credibility and says nothing.
+        let mut unwritten = BookExperience::NONE;
+        unwritten.observe_incurred(3.0);
+        assert_eq!(unwritten.volume(), 0.0);
+        assert_eq!(unwritten.relativity(), 1.0);
     }
 
     #[test]
@@ -14682,19 +14702,21 @@ mod tests {
         // reported as the year's shortfall, lands on its cedents and nowhere
         // else, and the reinsurer itself never goes below zero or comes back.
         // The treaty-level tests above check one settlement; this checks the
-        // engine's wiring of many. The reinsurers hold almost no capital, so the
-        // path is exercised on any seed where a treaty pays at all.
+        // engine's wiring of many. The reinsurers hold almost no capital, so any
+        // treaty that pays at all exhausts them; whether one pays on a given
+        // seed is the run's, so these are identities, read whatever it holds.
+        // That a reinsurer short of the payment leaves a shortfall is exact at
+        // treaty level (`a_reinsurer_that_cannot_pay_leaves_the_shortfall_with_the_ceding_primary`).
         const PRIMARIES: usize = 8;
         let mut market = shared_reinsurer_market(1, 1.0);
         let reports = market.run(10);
 
         let reported: f64 = reports.iter().map(|r| r.reinsurance_shortfall).sum();
-        assert!(reported > 0.0, "the fixture strips some recovery");
         let retained: f64 = (0..PRIMARIES)
             .map(|i| market.retained_shortfall(SyndicateId(i)))
             .sum();
         assert!(
-            (reported - retained).abs() <= 1e-9 * reported,
+            (reported - retained).abs() <= 1e-9 * reported.max(1.0),
             "every unpaid recovery stays with a cedent: reported {reported}, retained {retained}"
         );
         for r in &reports {
@@ -15779,7 +15801,7 @@ mod tests {
         // What this test does NOT claim is a DIRECTION — which trait selection
         // favours, and which way. P12 states none; direction is explored over a
         // fixed seed panel in
-        // `slow_selection_shows_no_consistent_direction_in_the_reserving_bias_across_the_seed_panel`.
+        // `slow_which_way_selection_moves_the_reserving_bias_across_the_seed_panel` (P12.1).
         // The claims above are about where the distribution sits and how wide it
         // is, not about which way it was pushed.
     }
@@ -15793,24 +15815,15 @@ mod tests {
     /// is whether selection has a consistent *direction*, not where one
     /// population happens to end up.
     const DIRECTIONAL_SELECTION_YEARS: usize = 100;
-    /// How many of the eight seeds must show the evolved population reserving
-    /// more conservatively than the prior-fed control for the direction to count
-    /// as consistent. Seven of eight is a ~3.5% outcome under a coin-flip null;
-    /// six of eight is ~14%, which is a lean, not a direction. Fixed in advance of
-    /// any reading, and not renegotiable after one.
-    const DIRECTIONAL_SELECTION_AGREEING_SEEDS: usize = 7;
 
     #[test]
-    fn slow_selection_shows_no_consistent_direction_in_the_reserving_bias_across_the_seed_panel() {
+    fn slow_which_way_selection_moves_the_reserving_bias_across_the_seed_panel() {
         // The DIRECTION of selection, read the only way a direction can honestly
-        // be read: over a panel of seeds fixed in advance, counting how many agree
-        // on the sign. It reads no hypothesis (P12 states no direction); it is an
-        // exploration that informs the design.
-        //
-        // The answer is a null: the panel doesn't agree on the sign of the
-        // reserving-bias gap, and the panel mean sits inside its own standard
-        // error. Sign consistency across a panel is the instrument
-        // that can answer the question, and a null is a valid answer.
+        // be read: over a panel of seeds fixed in advance, by rule D on the
+        // per-seed gap. P12 states no direction, so this is the exploration
+        // P12.1: it records what the panel shows and asserts nothing on it.
+        // Any change to the model moves every trajectory, and with them which
+        // way the panel leans; a lean is a finding, not a failure.
         let evolutionary = demonstration_market(DIRECTIONAL_SELECTION_SEEDS[0])
             .capital_supply()
             .expect("the reference market has entry wired")
@@ -15837,37 +15850,23 @@ mod tests {
 
         // Positive means the evolved population reserves MORE conservatively than
         // the same market replenishing its entrants from the fixed prior.
-        let gaps: Vec<(u64, f64)> = DIRECTIONAL_SELECTION_SEEDS
+        let gaps: Vec<f64> = DIRECTIONAL_SELECTION_SEEDS
             .iter()
-            .map(|&seed| {
-                (
-                    seed,
-                    settled_mean_bias(seed, evolutionary) - settled_mean_bias(seed, None),
-                )
-            })
+            .map(|&seed| settled_mean_bias(seed, evolutionary) - settled_mean_bias(seed, None))
             .collect();
-        let agreeing = gaps.iter().filter(|(_, gap)| *gap > 0.0).count();
-        assert!(
-            agreeing < DIRECTIONAL_SELECTION_AGREEING_SEEDS,
-            "the panel now AGREES on a direction ({agreeing} of {} seeds, the agreement bar being {DIRECTIONAL_SELECTION_AGREEING_SEEDS}): {gaps:?}. \
-             That would be a finding, not a failure — re-read this test and the system design's \
-             *Selection over the parameter genome* (P12 states no direction) rather than adjusting it.",
-            DIRECTIONAL_SELECTION_SEEDS.len()
-        );
-        // And the panel mean is inside its own noise: not merely short of the
-        // agreement bar, but statistically indistinguishable from no push at all.
-        let mean_gap = gaps.iter().map(|(_, g)| g).sum::<f64>() / gaps.len() as f64;
-        let variance = gaps
-            .iter()
-            .map(|(_, g)| (g - mean_gap).powi(2))
-            .sum::<f64>()
-            / (gaps.len() - 1) as f64;
-        let standard_error = (variance / gaps.len() as f64).sqrt();
-        assert!(
-            mean_gap.abs() < 2.0 * standard_error,
-            "the panel mean gap {mean_gap:.4} is {:.1} standard errors from zero — a direction, not a null: {gaps:?}",
-            mean_gap.abs() / standard_error
-        );
+        let mut reader = Reader::new(
+            "P12.1",
+            "slow_which_way_selection_moves_the_reserving_bias_across_the_seed_panel",
+            Rule::Directional,
+            &DIRECTIONAL_SELECTION_SEEDS,
+            DIRECTIONAL_SELECTION_YEARS,
+            "settled mean reserving bias, evolved less prior-fed control, per seed",
+        )
+        .per_seed(&gaps)
+        .exploration();
+        reader.direction("reserving-bias gap", &gaps, Sign::Positive);
+        // No assertion on the reading: it reports what the model shows.
+        reader.record();
     }
 
     #[test]

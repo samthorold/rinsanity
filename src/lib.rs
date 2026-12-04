@@ -3640,9 +3640,18 @@ pub struct YearReport {
     /// The effective market rate achieved: premium-weighted `AP / TP` over the
     /// year's bound placements (1.0 = priced exactly at the technical floor).
     pub rate_index: f64,
-    /// Incurred losses over net earned premium — the headline whose bimodality
-    /// (benign vs cat years) is the cycle diagnostic.
+    /// The **combined ratio** on §6's definition: the loss ratio plus the expense
+    /// ratio, both over net earned premium — the headline whose bimodality
+    /// (benign vs cat years) is the cycle diagnostic. §6's NEP is gross written
+    /// premium less outward reinsurance ceded, so the expenses (the expense
+    /// ratio on what the insureds paid) are a cost read against it, not a
+    /// deduction from it: NEP is `gross_premium` with the expenses added back.
+    /// Zero in a year that earned nothing.
     pub combined_ratio: f64,
+    /// The **loss ratio**: calendar-year incurred losses, net of reinsurance,
+    /// over the same net earned premium. `combined_ratio` less this is the
+    /// expense ratio. Zero in a year that earned nothing.
+    pub loss_ratio: f64,
     /// Number of syndicates still solvent at year-end (the population that sets
     /// the AvT and headroom aggregates above).
     pub solvent_count: usize,
@@ -5103,16 +5112,25 @@ impl Market {
             avt_values.iter().sum::<f64>() / avt_values.len() as f64
         };
         let avt_spread = population_std(&avt_values, mean_avt);
+        // §6's base: net earned premium is gross written premium less outward
+        // reinsurance, so the expenses the syndicates kept back go back on top of
+        // the premium they earned net of them; the combined ratio then reads them
+        // as a cost against it.
+        let expenses = expense_ratio * sum_ap;
+        let net_earned_premium = total_premium + expenses;
+        let (loss_ratio, combined_ratio) = if net_earned_premium > 0.0 {
+            let loss_ratio = total_losses / net_earned_premium;
+            (loss_ratio, loss_ratio + expenses / net_earned_premium)
+        } else {
+            (0.0, 0.0)
+        };
         let report = YearReport {
             year: *year,
             mean_avt,
             avt_spread,
             rate_index: if sum_tp > 0.0 { sum_ap / sum_tp } else { 1.0 },
-            combined_ratio: if total_premium > 0.0 {
-                total_losses / total_premium
-            } else {
-                0.0
-            },
+            combined_ratio,
+            loss_ratio,
             solvent_count,
             entrants,
             insolvencies,
@@ -5214,20 +5232,21 @@ impl YearReport {
     }
 
     /// The CSV header matching [`csv_row`](Self::csv_row), column for column.
-    pub const CSV_HEADER: &'static str = "year,mean_avt,avt_spread,rate_index,combined_ratio,solvent_count,entrants,insolvencies,mean_headroom,cat_events,placements,mean_panel_size,mean_placed_portion,concessive_subscriptions,insured_declines,limit_offered,limit_bound,offered_price_to_wtp,attritional_share,pool_burning_cost,gross_premium,incurred_losses,gross_incurred_losses,ceded_premium,reinsurance_recoveries,reinsurance_shortfall,cedents_short,solvent_reinsurers,yield_rate,investment_income,reserve_development,outstanding_reserves,distributions,mean_hurdle_rate,hurdle_rate_spread,mean_share_appetite,mean_reserving_bias,mean_herding_susceptibility,tiv,written_premium,cat_losses,attritional_losses,attritional_loss_ratio,renewal_retention,band_renewal,central_fund_balance,central_fund_levy,central_fund_payments,central_fund_unpaid";
+    pub const CSV_HEADER: &'static str = "year,mean_avt,avt_spread,rate_index,combined_ratio,loss_ratio,solvent_count,entrants,insolvencies,mean_headroom,cat_events,placements,mean_panel_size,mean_placed_portion,concessive_subscriptions,insured_declines,limit_offered,limit_bound,offered_price_to_wtp,attritional_share,pool_burning_cost,gross_premium,incurred_losses,gross_incurred_losses,ceded_premium,reinsurance_recoveries,reinsurance_shortfall,cedents_short,solvent_reinsurers,yield_rate,investment_income,reserve_development,outstanding_reserves,distributions,mean_hurdle_rate,hurdle_rate_spread,mean_share_appetite,mean_reserving_bias,mean_herding_susceptibility,tiv,written_premium,cat_losses,attritional_losses,attritional_loss_ratio,renewal_retention,band_renewal,central_fund_balance,central_fund_levy,central_fund_payments,central_fund_unpaid";
 
     /// The year's diagnostics as ordered `(column, value)` pairs — the single
     /// source of truth for column order and per-field formatting that both
     /// [`csv_row`](Self::csv_row) and [`reports_to_json`] render from, so the CSV
     /// and JSON emissions can never drift out of sync. Every value is a bare JSON
     /// number (no quoting needed); the keys match [`CSV_HEADER`](Self::CSV_HEADER).
-    fn columns(&self) -> [(&'static str, String); 49] {
+    fn columns(&self) -> [(&'static str, String); 50] {
         [
             ("year", self.year.to_string()),
             ("mean_avt", format!("{:.6}", self.mean_avt)),
             ("avt_spread", format!("{:.6}", self.avt_spread)),
             ("rate_index", format!("{:.6}", self.rate_index)),
             ("combined_ratio", format!("{:.6}", self.combined_ratio)),
+            ("loss_ratio", format!("{:.6}", self.loss_ratio)),
             ("solvent_count", self.solvent_count.to_string()),
             ("entrants", self.entrants.to_string()),
             ("insolvencies", self.insolvencies.to_string()),
@@ -11131,17 +11150,18 @@ mod tests {
             avt_lo < 0.85,
         );
 
-        // Combined-ratio bimodality: a dominant benign mode (low median) and a
-        // distinct minority of cat years that spike well above unity.
+        // Combined-ratio bimodality: a distinct minority of cat years that spike
+        // well above unity. The combined ratio is on §6's definition (loss ratio
+        // plus expense ratio), so P1.2 asks nothing of the benign mode's level:
+        // §6 puts it near unity, and C6 reads it. The median is reported only.
         let mut crs: Vec<f64> = reports.iter().map(|r| r.combined_ratio).collect();
         crs.sort_by(|a, b| a.partial_cmp(b).unwrap());
         let median_cr = crs[crs.len() / 2];
         let max_cr = *crs.last().unwrap();
         let cat_years = crs.iter().filter(|&&c| c > 1.0).count();
-        p1_2.check(
-            format!("the median combined ratio {median_cr:.4} < 0.5"),
-            median_cr < 0.5,
-        );
+        let mut p1_2 = p1_2.note(&format!(
+            "the median combined ratio is {median_cr:.4} (reported, not a clause)"
+        ));
         p1_2.check(
             format!("the maximum combined ratio {max_cr:.4} > 1.5"),
             max_cr > 1.5,
@@ -11915,6 +11935,43 @@ mod tests {
             );
         }
         assert!(header_has("attritional_loss_ratio"));
+    }
+
+    #[test]
+    fn the_emitted_combined_ratio_is_the_loss_ratio_plus_the_expense_ratio_over_nep() {
+        // §6 defines the combined ratio as loss ratio + expense ratio, both over
+        // net earned premium, and NEP as gross written premium less outward
+        // reinsurance: the expenses are a cost read against NEP, not a deduction
+        // from it. The syndicates keep premium after the 15% expense ratio
+        // (`gross_premium`), so §6's NEP adds the expenses back.
+        let reports = small_market(3).run(12);
+        for r in &reports {
+            let expenses = 0.15 * r.written_premium;
+            let nep = r.gross_premium + expenses;
+            assert!(nep > 0.0, "year {} earned premium", r.year);
+            assert!(
+                (r.loss_ratio - r.incurred_losses / nep).abs() < 1e-12,
+                "year {}: the loss ratio is incurred loss over NEP",
+                r.year
+            );
+            assert!(
+                (r.combined_ratio - (r.loss_ratio + expenses / nep)).abs() < 1e-12,
+                "year {}: the combined ratio is the loss ratio plus the expense ratio",
+                r.year
+            );
+        }
+        // With no reinstatement premium and no reinsurance, NEP is what the
+        // insureds paid, and the expense ratio reads exactly the model's 15%.
+        let benign: Vec<&YearReport> = reports.iter().filter(|r| r.cat_events == 0).collect();
+        assert!(!benign.is_empty(), "the run has a benign year to read");
+        for r in benign {
+            assert!(
+                (r.combined_ratio - r.loss_ratio - 0.15).abs() < 1e-9,
+                "year {}: a benign year's expense ratio is 15%",
+                r.year
+            );
+        }
+        assert!(header_has("combined_ratio") && header_has("loss_ratio"));
     }
 
     #[test]

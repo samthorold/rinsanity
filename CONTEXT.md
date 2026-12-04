@@ -94,6 +94,14 @@ The yearly contribution every primary pays the Central Fund, a fixed rate on its
 **Ceded premium**:
 The reinsurance premium a primary pays out — an explicit deduction in the gross-to-net statement between gross written and net earned premium, never folded into a blended expense ratio.
 
+**Net earned premium (NEP)**:
+Gross written premium, reinstatement premiums included, less **ceded premium**: the denominator of every ratio Lloyd's reports. Expenses are not deducted from it.
+_Avoid_: calling the premium a syndicate keeps after expenses (the emission's `gross_premium`) NEP.
+
+**Combined ratio**:
+The **loss ratio** (incurred losses net of reinsurance over **NEP**) plus the **expense ratio** (acquisition and management expenses over the same NEP). Below 1 is an underwriting profit.
+_Avoid_: the loss ratio alone under this name.
+
 **Cat-belief population**:
 The market-level distribution a syndicate's *cat model* is drawn from, held separately from the general genome population so belief dispersion can be varied with every other trait pinned. It governs founders and entrants alike.
 _Avoid_: folding it into the genome spread — that contaminates the experiment.

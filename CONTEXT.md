@@ -12,6 +12,10 @@ _Avoid_: calling these "phenomena".
 An emergent macro behaviour of the market that the model aims to reproduce *without hardcoding it* (the underwriting cycle, capital crises, herding, …). A research target, distinct from a diagnostic invariant.
 _Avoid_: using "phenomenon" for substrate-correctness checks.
 
+**Exploration**:
+A part of the end state that reads what the model does where the sources show nothing at Lloyd's: a behaviour the model can produce, with no real-world target. Its reading says the behaviour is *shown* or *not shown* in the model, never that a target is supported.
+_Avoid_: calling an exploration's reading support for a phenomenon, or counting it toward the end state.
+
 **Cat process**:
 The true, ground-truth generator of catastrophe occurrences (frequency, severity, zone correlation), owned by the substrate. No agent observes it directly.
 _Avoid_: conflating with a syndicate's cat model.
@@ -78,10 +82,10 @@ _Avoid_: reading it as a count of bands; it is weighted by the lines each band c
 
 **Gross / net**:
 **Gross** is the loss the substrate actually debited a primary; **net** is what remains after reinsurance recoveries *actually received*. The regulatory exposure limits and the portfolio tail measure bind on **net**; the gross figure is tracked alongside, because net is only as good as the reinsurers standing behind it.
-_Avoid_: a single blended figure — the distinction is what makes reinsurance contagion expressible.
+_Avoid_: a single blended figure — the distinction is what lets a reinsurer's failure reach its cedents.
 
 **Retained shortfall**:
-A recovery a primary was **due but never received**, because the reinsurer ran out of capital. It falls on the **ceding primary** — deliberately a different path from primary insolvency, where the **Central Fund** meets the shortfall. The retained shortfall is the contagion channel.
+A recovery a primary was **due but never received**, because the reinsurer ran out of capital. It falls on the **ceding primary** — deliberately a different path from primary insolvency, where the **Central Fund** meets the shortfall. The retained shortfall is how a reinsurer's failure reaches its cedents.
 _Avoid_: calling it a "default loss"; the reinsurer is not in breach, it is exhausted, and liability is several, not joint.
 
 **Insolvency**:
@@ -136,7 +140,7 @@ An insured dropping the worst value-for-money band from its tower while continui
 _Avoid_: calling band-shedding an "exit" — the risk is still in the market, just carrying more of its own loss.
 
 **Selection gap**:
-The difference between the burning cost of the pool an **unrated** market takes on and the pool the **rated** market takes on, at the same seed and the same population. The effect size the #9 hypothesis is read on. Positive is rating leaving the worse risks behind. Because both arms see the same risks, none of it can be heterogeneity.
+The difference between the burning cost of the pool an **unrated** market takes on and the pool the **rated** market takes on, at the same seed and the same population. The effect size the #9 exploration is read on. Positive is rating leaving the worse risks behind. Because both arms see the same risks, none of it can be heterogeneity.
 _Avoid_: reading a rated pool's burning cost on its own as self-selection; without the control arm it is a statement about the population, not about rating.
 
 **Track record**:

@@ -1401,11 +1401,12 @@ pub struct ReinsuranceProgramme {
 /// What a treaty actually delivered against a primary's aggregate loss: the
 /// amount the reinsurers **paid**, and the **shortfall** they could not.
 ///
-/// The shortfall is the contagion channel. It is a deliberately different path
-/// from primary insolvency, where the [`CentralFund`] meets the shortfall: a
-/// reinsurer is not a Lloyd's member here, so its failure is outside the fund
-/// and the shortfall falls back on the **ceding primary**, which had already
-/// booked the recovery as part of its net retention.
+/// The shortfall is how a reinsurer's failure reaches its cedents. It is a
+/// deliberately different path from primary insolvency, where the
+/// [`CentralFund`] meets the shortfall: a reinsurer is not a Lloyd's member
+/// here, so its failure is outside the fund and the shortfall falls back on the
+/// **ceding primary**, which had already booked the recovery as part of its net
+/// retention.
 #[derive(Debug, Clone, PartialEq)]
 pub struct TreatyRecovery {
     /// The recovery actually paid by the reinsurer panel and credited to the primary.
@@ -2776,8 +2777,8 @@ pub struct SyndicateAgent {
     pub recoveries: f64,
     /// Recoveries that were due to this primary but **not paid**, accumulated over
     /// the whole run. It survives `reset_year`: it is the running total of what
-    /// counterparty failure alone has cost this syndicate, and the attribution the
-    /// contagion arc is read from.
+    /// counterparty failure alone has cost this syndicate, and what the
+    /// shared-reinsurer substrate's checks read.
     pub retained_shortfall: f64,
     /// Reinsurance premium **ceded** out this year — an explicit deduction in the
     /// gross-to-net statement, not a blended expense ratio.
@@ -4824,7 +4825,7 @@ impl Market {
         // Renewal retention (P5): of last year's lines, the share the same
         // syndicate writes again on the same insured's same band. A band shed, an
         // insured lost, or a syndicate replaced on the panel all count against it.
-        // Band renewal (#79) splits it: of the same lines, the share whose band is
+        // Band renewal (C8's quantity) splits it: of the same lines, the share whose band is
         // bound again by anyone (demand churn), so that retention over band
         // renewal is the share kept on renewed bands (panel churn).
         let (expiring, retained, renewed) = last_lines
@@ -12859,7 +12860,7 @@ mod tests {
     fn an_entrant_builds_broker_relationships_from_zero_over_the_years() {
         // P6's relational ramp: an entrant arrives unknown to every broker and
         // is shortlisted only rarely, but each placement it does win lifts its
-        // score — so the survivors' post-cat grip on the panels erodes as entrants
+        // score — so the incumbents' grip on the panels erodes as entrants
         // build relationships. Nothing grants the entrant a book; it earns one.
         let mut market = demonstration_market(2024);
         let founders = market.roster_size();
@@ -13375,7 +13376,7 @@ mod tests {
 
     #[test]
     fn band_renewal_is_the_share_of_last_years_lines_whose_band_is_bound_again_by_anyone() {
-        // #79: renewal retention splits into demand churn (was the band bound
+        // Renewal retention splits into demand churn (was the band bound
         // again at all?) and panel churn (by the same syndicate?). Band renewal
         // is the first part, counted per line so that renewal retention over
         // band renewal is exactly the retention on renewed bands.
@@ -14529,9 +14530,9 @@ mod tests {
     #[test]
     fn reinsurers_are_shared_across_primaries() {
         // The treaty panels drawn from the pool OVERLAP: a single reinsurer sits on
-        // several primaries' programmes at once. That sharing is the structure
-        // contagion needs — with a private reinsurer per primary a failure would be
-        // a purely local event.
+        // several primaries' programmes at once. That sharing is what lets one
+        // failure reach several cedents — with a private reinsurer per primary it
+        // would be a purely local event.
         let reinsurers: Vec<SyndicateAgent> = (0..3)
             .map(|_| SyndicateAgent::new(900.0, demonstration_genome()))
             .collect();

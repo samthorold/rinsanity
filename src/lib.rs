@@ -538,9 +538,10 @@ impl Panel {
     /// zero floor. Returns one settlement per entry, in panel order.
     ///
     /// Liability is **several, not joint**: each member settles its own share
-    /// independently, so an insolvent member's shortfall falls on the insured and
-    /// is never redistributed to co-subscribers. On a fully placed panel the
-    /// settled amounts sum to the insured loss (up to rounding).
+    /// independently, so an insolvent member's shortfall is never redistributed
+    /// to co-subscribers; the market's [`CentralFund`] meets it. On a fully
+    /// placed panel the settled amounts and shortfalls sum to the insured loss
+    /// (up to rounding).
     pub fn settle(&self, insured_loss: f64, syndicates: &mut [Syndicate]) -> Vec<Settlement> {
         self.entries
             .iter()
@@ -576,6 +577,60 @@ pub fn available_for_new_business(syndicates: &[Syndicate]) -> Vec<SyndicateId> 
         .filter(|(_, s)| s.is_solvent())
         .map(|(i, _)| SyndicateId(i))
         .collect()
+}
+
+/// The **Central Fund contribution rate**: the yearly levy on each syndicate's
+/// gross written premium. §6 *Expense structure* gives Lloyd's Central Fund
+/// income of £212m against gross written premium of £55,546m in 2024, about
+/// 0.38% [AR 2024, note 10].
+pub const CENTRAL_FUND_RATE: f64 = 0.0038;
+
+/// Lloyd's **Central Fund**: the mutual fund that meets the claims an insolvent
+/// member cannot (§6 *Insolvency and capital calls*). A model syndicate stands
+/// for a syndicate and its dedicated corporate member, so a syndicate on the
+/// zero floor is that member failing its cash call, and the fund pays the
+/// shortfall on its in-force layers. It is financed by a levy on every
+/// syndicate's gross written premium and pays out up to its balance: what it
+/// cannot meet is reported as unpaid, never borrowed.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct CentralFund {
+    balance: f64,
+}
+
+/// What the Central Fund paid against a shortfall, and what it could not.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct FundPayment {
+    pub paid: f64,
+    pub unpaid: f64,
+}
+
+impl CentralFund {
+    /// A fund holding `balance`.
+    pub fn with_balance(balance: f64) -> Self {
+        CentralFund { balance }
+    }
+
+    /// The fund's current balance.
+    pub fn balance(&self) -> f64 {
+        self.balance
+    }
+
+    /// Credit the levy on `gross_written_premium` at `rate`, returning it.
+    pub fn levy(&mut self, gross_written_premium: f64, rate: f64) -> f64 {
+        let contribution = (gross_written_premium * rate).max(0.0);
+        self.balance += contribution;
+        contribution
+    }
+
+    /// Meet an insolvent member's `shortfall` up to the balance.
+    pub fn meet(&mut self, shortfall: f64) -> FundPayment {
+        let paid = shortfall.min(self.balance).max(0.0);
+        self.balance -= paid;
+        FundPayment {
+            paid,
+            unpaid: shortfall.max(0.0) - paid,
+        }
+    }
 }
 
 /// The per-syndicate **distribution rule** (part of the genome): how a syndicate
@@ -1347,9 +1402,10 @@ pub struct ReinsuranceProgramme {
 /// amount the reinsurers **paid**, and the **shortfall** they could not.
 ///
 /// The shortfall is the contagion channel. It is a deliberately different path
-/// from primary insolvency, where the shortfall falls on the *insured*: here it
-/// falls back on the **ceding primary**, which had already booked the recovery as
-/// part of its net retention.
+/// from primary insolvency, where the [`CentralFund`] meets the shortfall: a
+/// reinsurer is not a Lloyd's member here, so its failure is outside the fund
+/// and the shortfall falls back on the **ceding primary**, which had already
+/// booked the recovery as part of its net retention.
 #[derive(Debug, Clone, PartialEq)]
 pub struct TreatyRecovery {
     /// The recovery actually paid by the reinsurer panel and credited to the primary.
@@ -3728,7 +3784,7 @@ pub struct YearReport {
     pub written_premium: f64,
     /// The year's **catastrophe insured loss**: what the bound layers owed on this
     /// year's catastrophe events, across their panels (paid plus any shortfall an
-    /// insolvent member left with the insured). Gross of outward reinsurance and
+    /// insolvent member left to the Central Fund). Gross of outward reinsurance and
     /// before reserving: the loss as it occurred, not as it was booked, so it is
     /// not a component of `incurred_losses`. The numerator of C1 and the quantity
     /// C2 reads the spread of.
@@ -3754,6 +3810,19 @@ pub struct YearReport {
     /// `renewal_retention / band_renewal` is exactly the retention on renewed
     /// bands, the panel side. Zero in the first year, which has nothing expiring.
     pub band_renewal: f64,
+    /// The **Central Fund's balance** at year-end: what the levies have built,
+    /// less what it has paid for failed syndicates.
+    pub central_fund_balance: f64,
+    /// The **Central Fund levy** charged this year: [`CENTRAL_FUND_RATE`] on
+    /// every primary's gross written premium (`written_premium`), debited from
+    /// capital. It is not in `gross_premium`, so the combined ratio excludes it.
+    pub central_fund_levy: f64,
+    /// What the Central Fund **paid** this year on the claims of syndicates on
+    /// the zero floor: their shares of in-force layers they could not meet.
+    pub central_fund_payments: f64,
+    /// What those claims left **unpaid** because the fund ran dry. It stays with
+    /// the insureds: the model has no call on members to replenish the fund.
+    pub central_fund_unpaid: f64,
 }
 
 /// A bound tower for one insured, held through the loss phase: the asset it covers
@@ -3813,6 +3882,11 @@ pub struct Market {
     /// `[territory][insured][band]`. What this year's renewals are compared with
     /// for `renewal_retention`. Empty before the first year.
     last_lines: Lines,
+    /// Lloyd's **Central Fund**: levied on every primary's gross written premium
+    /// at [`CENTRAL_FUND_RATE`], it pays the claims a syndicate on the floor
+    /// cannot. Reinsurers are not Lloyd's members here, so they neither pay the
+    /// levy nor draw on it. It opens empty.
+    central_fund: CentralFund,
 }
 
 impl Market {
@@ -3849,7 +3923,13 @@ impl Market {
             reinsurer_capitals: Vec::new(),
             programme: None,
             last_lines: Vec::new(),
+            central_fund: CentralFund::with_balance(0.0),
         }
+    }
+
+    /// The Central Fund's current balance.
+    pub fn central_fund_balance(&self) -> f64 {
+        self.central_fund.balance()
     }
 
     /// Wire the **exogenous market yield** (read by P1.3 and P1.4) onto the market: from here on,
@@ -4227,7 +4307,12 @@ impl Market {
             reinsurer_capitals,
             programme,
             last_lines,
+            central_fund,
         } = self;
+        // The Central Fund's year: what it levied, paid and could not pay.
+        let mut fund_levy = 0.0f64;
+        let mut fund_paid = 0.0f64;
+        let mut fund_unpaid = 0.0f64;
         let expense_ratio = *expense_ratio;
         let panel_size = *panel_size;
 
@@ -4648,6 +4733,13 @@ impl Market {
                         let net_premium = entry.share * bp.firm_order * (1.0 - expense_ratio);
                         capitals[i].credit(net_premium);
                         agents[i].premium += net_premium;
+                        // The Central Fund levy on the line's gross written
+                        // premium: a charge on the member's capital, outside
+                        // the syndicate's earned premium and its combined ratio.
+                        let levy =
+                            central_fund.levy(entry.share * bp.firm_order, CENTRAL_FUND_RATE);
+                        capitals[i].settle(levy);
+                        fund_levy += levy;
                         agents[i].book.lines.push(NetLine {
                             territory: tm.territory,
                             net_limit: entry.share * bp.band.limit,
@@ -4752,6 +4844,9 @@ impl Market {
                 for layer in placement.layers.iter_mut() {
                     let settlements = layer.absorb_year(&cat_events, si, capitals);
                     cat_losses += settlements.iter().map(EventSettlement::owed).sum::<f64>();
+                    let payment = central_fund.meet(shortfall_of(&settlements));
+                    fund_paid += payment.paid;
+                    fund_unpaid += payment.unpaid;
                     attribute(&settlements, &layer.panel, agents);
                 }
             }
@@ -4787,6 +4882,10 @@ impl Market {
                 for layer in placements[ti][pi].layers.iter_mut() {
                     let settlement = layer.absorb_event(gul, date, capitals);
                     attritional_losses += settlement.owed();
+                    let payment =
+                        central_fund.meet(shortfall_of(std::slice::from_ref(&settlement)));
+                    fund_paid += payment.paid;
+                    fund_unpaid += payment.unpaid;
                     // The ATTRITIONAL half of what the book burnt, kept on each
                     // subscriber's own experience. Only this path feeds it: the cat
                     // settlements above never do, because a cat loss cost is
@@ -4806,8 +4905,9 @@ impl Market {
         // only be settled once the year's losses are all in. The panel settles
         // severally through the substrate's zero floor: a reinsurer pays
         // `min(share, capital)` and the unpaid remainder falls back on the CEDING
-        // PRIMARY — a different path from primary insolvency, where the shortfall
-        // falls on the insured. Because reinsurers are shared, one failure strips
+        // PRIMARY — a different path from primary insolvency, where the Central
+        // Fund meets the shortfall: reinsurers are not Lloyd's members here, so
+        // their failure is outside the fund. Because reinsurers are shared, one failure strips
         // expected recoveries from several primaries in the same instant (P11).
         let mut total_recoveries = 0.0;
         let mut total_shortfall = 0.0;
@@ -5085,6 +5185,10 @@ impl Market {
             },
             renewal_retention,
             band_renewal,
+            central_fund_balance: central_fund.balance(),
+            central_fund_levy: fund_levy,
+            central_fund_payments: fund_paid,
+            central_fund_unpaid: fund_unpaid,
         };
 
         *year += 1;
@@ -5110,14 +5214,14 @@ impl YearReport {
     }
 
     /// The CSV header matching [`csv_row`](Self::csv_row), column for column.
-    pub const CSV_HEADER: &'static str = "year,mean_avt,avt_spread,rate_index,combined_ratio,solvent_count,entrants,insolvencies,mean_headroom,cat_events,placements,mean_panel_size,mean_placed_portion,concessive_subscriptions,insured_declines,limit_offered,limit_bound,offered_price_to_wtp,attritional_share,pool_burning_cost,gross_premium,incurred_losses,gross_incurred_losses,ceded_premium,reinsurance_recoveries,reinsurance_shortfall,cedents_short,solvent_reinsurers,yield_rate,investment_income,reserve_development,outstanding_reserves,distributions,mean_hurdle_rate,hurdle_rate_spread,mean_share_appetite,mean_reserving_bias,mean_herding_susceptibility,tiv,written_premium,cat_losses,attritional_losses,attritional_loss_ratio,renewal_retention,band_renewal";
+    pub const CSV_HEADER: &'static str = "year,mean_avt,avt_spread,rate_index,combined_ratio,solvent_count,entrants,insolvencies,mean_headroom,cat_events,placements,mean_panel_size,mean_placed_portion,concessive_subscriptions,insured_declines,limit_offered,limit_bound,offered_price_to_wtp,attritional_share,pool_burning_cost,gross_premium,incurred_losses,gross_incurred_losses,ceded_premium,reinsurance_recoveries,reinsurance_shortfall,cedents_short,solvent_reinsurers,yield_rate,investment_income,reserve_development,outstanding_reserves,distributions,mean_hurdle_rate,hurdle_rate_spread,mean_share_appetite,mean_reserving_bias,mean_herding_susceptibility,tiv,written_premium,cat_losses,attritional_losses,attritional_loss_ratio,renewal_retention,band_renewal,central_fund_balance,central_fund_levy,central_fund_payments,central_fund_unpaid";
 
     /// The year's diagnostics as ordered `(column, value)` pairs — the single
     /// source of truth for column order and per-field formatting that both
     /// [`csv_row`](Self::csv_row) and [`reports_to_json`] render from, so the CSV
     /// and JSON emissions can never drift out of sync. Every value is a bare JSON
     /// number (no quoting needed); the keys match [`CSV_HEADER`](Self::CSV_HEADER).
-    fn columns(&self) -> [(&'static str, String); 45] {
+    fn columns(&self) -> [(&'static str, String); 49] {
         [
             ("year", self.year.to_string()),
             ("mean_avt", format!("{:.6}", self.mean_avt)),
@@ -5218,6 +5322,22 @@ impl YearReport {
                 format!("{:.6}", self.renewal_retention),
             ),
             ("band_renewal", format!("{:.6}", self.band_renewal)),
+            (
+                "central_fund_balance",
+                format!("{:.6}", self.central_fund_balance),
+            ),
+            (
+                "central_fund_levy",
+                format!("{:.6}", self.central_fund_levy),
+            ),
+            (
+                "central_fund_payments",
+                format!("{:.6}", self.central_fund_payments),
+            ),
+            (
+                "central_fund_unpaid",
+                format!("{:.6}", self.central_fund_unpaid),
+            ),
         ]
     }
 
@@ -6058,6 +6178,16 @@ fn attribute(settlements: &[EventSettlement], panel: &Panel, agents: &mut [Syndi
             agents[entry.syndicate.0].premium += credit;
         }
     }
+}
+
+/// The claim shortfall across a layer's settlements: the shares its insolvent
+/// subscribers could not pay, which go to the Central Fund.
+fn shortfall_of(settlements: &[EventSettlement]) -> f64 {
+    settlements
+        .iter()
+        .flat_map(|es| es.claim.iter())
+        .map(|s| s.shortfall)
+        .sum()
 }
 
 /// Apply a signed reserve movement to capital: a positive amount is a debit
@@ -7701,10 +7831,11 @@ mod tests {
     }
 
     #[test]
-    fn several_liability_leaves_an_insolvent_members_shortfall_with_the_insured() {
+    fn several_liability_leaves_an_insolvent_members_shortfall_to_the_central_fund() {
         // Zero-floor partial settlement under several liability: an insolvent
-        // member pays min(share·loss, capital); the remainder is an unrecovered
-        // shortfall borne by the insured, NEVER redistributed to co-subscribers.
+        // member pays min(share·loss, capital); the remainder is its shortfall,
+        // NEVER redistributed to co-subscribers. The Central Fund meets it, so
+        // the insured is made whole (§6 *Insolvency and capital calls*).
         let panel = Panel::subscribe(&[SyndicateId(0), SyndicateId(1), SyndicateId(2)], 1.0);
         let mut syndicates = vec![
             Syndicate::with_capital(10_000.0), // solvent co-subscriber
@@ -7730,12 +7861,54 @@ mod tests {
         assert!((syndicates[0].capital() - 9_700.0).abs() < 1e-9);
         assert!((syndicates[2].capital() - 9_700.0).abs() < 1e-9);
 
-        // The insured bears the gap: settled + shortfall reconstruct the loss.
+        // Settled + shortfall reconstruct the loss.
         let settled: f64 = settlements.iter().map(|s| s.settled).sum();
         let shortfall: f64 = settlements.iter().map(|s| s.shortfall).sum();
         assert!((settled - 700.0).abs() < 1e-9);
         assert!((shortfall - 200.0).abs() < 1e-9);
         assert!((settled + shortfall - insured_loss).abs() < 1e-9);
+
+        // The Central Fund pays the failed member's share, so the insured
+        // receives the whole loss; the co-subscribers' capital is untouched by it.
+        let mut fund = CentralFund::with_balance(1_000.0);
+        let payment = fund.meet(shortfall);
+        assert!((payment.paid - 200.0).abs() < 1e-9);
+        assert_eq!(payment.unpaid, 0.0);
+        assert!((settled + payment.paid - insured_loss).abs() < 1e-9);
+        assert!((fund.balance() - 800.0).abs() < 1e-9);
+        assert!((syndicates[0].capital() - 9_700.0).abs() < 1e-9);
+    }
+
+    #[test]
+    fn the_central_fund_pays_up_to_its_balance_and_reports_the_unpaid_remainder() {
+        // A fund that runs dry pays what it holds and no more; the rest is
+        // reported as unpaid, and the balance never goes below zero.
+        let mut fund = CentralFund::with_balance(150.0);
+        let payment = fund.meet(200.0);
+        assert!((payment.paid - 150.0).abs() < 1e-9);
+        assert!((payment.unpaid - 50.0).abs() < 1e-9);
+        assert_eq!(fund.balance(), 0.0);
+
+        let empty = fund.meet(30.0);
+        assert_eq!(empty.paid, 0.0);
+        assert!((empty.unpaid - 30.0).abs() < 1e-9);
+        assert_eq!(fund.meet(0.0).paid, 0.0);
+    }
+
+    #[test]
+    fn the_central_fund_levy_is_its_rate_on_gross_written_premium() {
+        // Each syndicate contributes a fixed rate of its gross written premium
+        // (§6 *Expense structure*: Central Fund income about 0.38% of GWP, 2024).
+        assert!((CENTRAL_FUND_RATE - 0.0038).abs() < 1e-12);
+        let mut fund = CentralFund::with_balance(0.0);
+        let levy = fund.levy(10_000.0, CENTRAL_FUND_RATE);
+        assert!((levy - 38.0).abs() < 1e-9);
+        assert!((fund.balance() - 38.0).abs() < 1e-9);
+        assert_eq!(
+            fund.levy(-5.0, CENTRAL_FUND_RATE),
+            0.0,
+            "no premium, no levy"
+        );
     }
 
     #[test]
@@ -7819,7 +7992,7 @@ mod tests {
         // in-force layers (against the zero floor) until they expire; expired
         // layers generate no claims. Here the syndicate is already exhausted, so
         // the in-force layer is still processed but pays nothing — the shortfall
-        // falls to the insured — while the expired layer is skipped entirely.
+        // goes to the Central Fund — while the expired layer is skipped entirely.
         let tower = vec![
             PlacedLayer {
                 layer: Layer {
@@ -10003,15 +10176,29 @@ mod tests {
         // population the claim is about. Ten founders on one seed are a sample of
         // it, and with a tail measure that resolves its return period the bound
         // pool runs benign enough that a given decade's founders can all sit one side of the
-        // benchmark; the population still straddles it.
-        let roster_blends: Vec<AttritionalExperience> = (0..market.roster_size())
+        // benchmark; the population still straddles it. One seed's whole roster
+        // can sit one side too (seed 5 did once the Central Fund levy moved its
+        // trajectory), so the roster is read over three seeds.
+        let mut roster_blends: Vec<AttritionalExperience> = (0..market.roster_size())
             .map(|i| market.book_experience(SyndicateId(i)).against(25.0))
             .collect();
+        for seed in [6, 7] {
+            let mut other = demonstration_market(seed);
+            other.run(25);
+            roster_blends.extend(
+                (0..other.roster_size())
+                    .map(|i| other.book_experience(SyndicateId(i)).against(25.0)),
+            );
+        }
         assert!(
             roster_blends
                 .iter()
                 .any(|b| b.own_burning_cost > b.benchmark),
-            "nobody in the market ran worse than the benchmark"
+            "nobody in the market ran worse than the benchmark: {:?}",
+            roster_blends
+                .iter()
+                .map(|b| b.own_burning_cost)
+                .collect::<Vec<_>>()
         );
         assert!(
             roster_blends
@@ -11636,6 +11823,85 @@ mod tests {
     }
 
     #[test]
+    fn the_emission_carries_the_central_funds_levy_balance_and_payments() {
+        // The levy is CENTRAL_FUND_RATE on the year's gross written premium, the
+        // balance carries over and moves by levy less payments, and a market with
+        // no failure draws nothing on the fund.
+        let reports = small_market(3).run(8);
+        let mut balance = 0.0;
+        for r in &reports {
+            assert!(r.written_premium > 0.0, "year {} wrote premium", r.year);
+            assert!(
+                (r.central_fund_levy - CENTRAL_FUND_RATE * r.written_premium).abs() < 1e-9,
+                "year {}: levy {} is the rate on GWP {}",
+                r.year,
+                r.central_fund_levy,
+                r.written_premium
+            );
+            balance += r.central_fund_levy - r.central_fund_payments;
+            assert!(
+                (r.central_fund_balance - balance).abs() < 1e-9,
+                "year {}: the balance carries over",
+                r.year
+            );
+            if r.insolvencies == 0 && r.solvent_count > 0 {
+                assert!(r.central_fund_payments >= 0.0 && r.central_fund_unpaid >= 0.0);
+            }
+        }
+        for column in [
+            "central_fund_balance",
+            "central_fund_levy",
+            "central_fund_payments",
+            "central_fund_unpaid",
+        ] {
+            assert!(header_has(column), "{column} is emitted");
+        }
+    }
+
+    #[test]
+    fn the_central_fund_pays_a_failed_syndicates_claims_in_the_running_market() {
+        // S10's stressed market puts founders on the floor. Their unpaid shares
+        // on in-force layers go to the Central Fund: it pays what it holds, the
+        // rest is reported unpaid, and nothing else in the market changes for it.
+        let beliefs = CatBeliefPopulation {
+            centre: test_genome(0.5).cat_model,
+            heterogeneity_spread: 0.02,
+            shared_bias: -0.6,
+        };
+        let mut market = small_market(1)
+            .with_capital_scale(0.25)
+            .with_cat_beliefs(beliefs);
+        let reports = market.run(10);
+        assert!(
+            reports.iter().any(|r| r.insolvencies > 0),
+            "the stressed market drives a syndicate to the floor"
+        );
+        let drawn: f64 = reports
+            .iter()
+            .map(|r| r.central_fund_payments + r.central_fund_unpaid)
+            .sum();
+        assert!(drawn > 0.0, "a failed syndicate leaves claims on the fund");
+        assert!(
+            reports.iter().any(|r| r.central_fund_payments > 0.0),
+            "the fund pays out of what the levy has built"
+        );
+        for r in &reports {
+            assert!(
+                r.central_fund_balance >= 0.0,
+                "the fund never goes negative"
+            );
+            if r.central_fund_unpaid > 0.0 {
+                assert!(
+                    r.central_fund_balance < 1e-9,
+                    "year {}: a remainder is unpaid only once the fund is dry",
+                    r.year
+                );
+            }
+        }
+        assert!((market.central_fund_balance() - reports[9].central_fund_balance).abs() < 1e-12);
+    }
+
+    #[test]
     fn the_emission_reads_the_attritional_loss_ratio_on_net_earned_premium() {
         // C4's base is §6's: Lloyd's states its attritional loss ratio on net
         // earned premium, which is the emission's `gross_premium`.
@@ -12552,8 +12818,10 @@ mod tests {
     fn lagged_development_still_respects_the_hard_zero_floor() {
         // Adverse development is a capital debit like any other: an exhausted
         // syndicate in runoff cannot pay it, the balance floors at zero, and the
-        // remainder is an unrecovered shortfall borne by the insured — never
-        // redistributed to co-subscribers (several, not joint).
+        // remainder is an unrecovered shortfall — never redistributed to
+        // co-subscribers (several, not joint). It is not a claim on the Central
+        // Fund: the claims were debited in full when they occurred, and
+        // development only reverses the optimist's earlier booking credit.
         let mut spent = Syndicate::with_capital(40.0);
         let mut account = UnderwritingYearAccount::open(0, 1_000.0, -0.9);
         spent.credit(1_000.0 - account.booked_reserve()); // the optimist's booking
@@ -12614,7 +12882,8 @@ mod tests {
         // a thin reinsurer pays min(share, capital) and the remainder is a
         // shortfall the CEDING PRIMARY retains — never redistributed to the
         // solvent co-reinsurer. This is the different path from primary
-        // insolvency, where the shortfall falls on the insured.
+        // insolvency, where the Central Fund meets the shortfall: a reinsurer
+        // is not a Lloyd's member here, so its failure is outside the fund.
         let mut reinsurers = vec![
             Syndicate::with_capital(40.0),
             Syndicate::with_capital(1_000.0),

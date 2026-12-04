@@ -60,7 +60,7 @@
 
 **ELF (Expected Loss Fraction)** — expected loss as a fraction of sum insured. Split into an attritional component and a cat component.
 
-**Insolvency / runoff** — when capital is exhausted, a syndicate stops writing new business but continues settling claims on in-force policies until they expire (**runoff**).
+**Insolvency / runoff** — at Lloyd's the insolvent party is a **member**, not a syndicate: a member that cannot meet its cash call is insolvent, and the **Central Fund** meets the valid claims it cannot, so insureds are paid. A syndicate that loses its backing is put into **run-off**: it stops writing new business but continues settling claims on its policies until they are discharged (§6 *Insolvency and capital calls*). The Fund is financed by yearly contributions from members, levied on gross written premium (§6 *Expense structure*).
 
 ---
 

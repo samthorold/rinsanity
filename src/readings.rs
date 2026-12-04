@@ -1664,7 +1664,7 @@ Coverage map **#10**. **P10.** Rate on line falls with attachment.
             .collect();
         assert_eq!(
             explorations,
-            vec!["P9", "P9.1", "P9.2", "P9.3", "P12"],
+            vec!["P9", "P9.1", "P9.2", "P9.3", "P12", "P12.1"],
             "P9 and P12 are explorations, with every finer hypothesis under them"
         );
     }

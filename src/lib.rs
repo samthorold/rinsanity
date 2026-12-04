@@ -6104,7 +6104,7 @@ fn population_std(values: &[f64], mean: f64) -> f64 {
 /// fast-lane test does. The slow lane is deferred, never skipped.
 mod tests {
     use super::*;
-    use crate::readings::{Reader, Rule};
+    use crate::readings::{Reader, Rule, Sign};
 
     #[test]
     fn bühlmann_straub_credibility_rises_with_information_content() {
@@ -11301,33 +11301,50 @@ mod tests {
 
         // Re-softening: the late market carries more free capacity and a softer
         // ask than the early one — the entrants competed the hard phase away.
+        // Read over the cycle panel, the same market and length on each seed (the
+        // reference seed's run is the one above).
         let mean = |slice: &[YearReport], f: fn(&YearReport) -> f64| {
             slice.iter().map(f).sum::<f64>() / slice.len() as f64
         };
-        let early_headroom = mean(&reports[..20], |r| r.mean_headroom);
-        let late_headroom = mean(&reports[40..], |r| r.mean_headroom);
-        let early_avt = mean(&reports[..20], |r| r.mean_avt);
-        let late_avt = mean(&reports[40..], |r| r.mean_avt);
+        let late_less_early = |reports: &[YearReport], f: fn(&YearReport) -> f64| {
+            mean(&reports[40..], f) - mean(&reports[..20], f)
+        };
+        let panel: Vec<Vec<YearReport>> = CYCLE_SEEDS
+            .iter()
+            .map(|&seed| {
+                if seed == 2024 {
+                    reports.clone()
+                } else {
+                    demonstration_market(seed).run(60)
+                }
+            })
+            .collect();
+        let headroom: Vec<f64> = panel
+            .iter()
+            .map(|rs| late_less_early(rs, |r| r.mean_headroom))
+            .collect();
+        let avt: Vec<f64> = panel
+            .iter()
+            .map(|rs| late_less_early(rs, |r| r.mean_avt))
+            .collect();
         let mut p6_2 = Reader::new(
             "P6.2",
             TEST,
-            Rule::NecessaryCondition,
-            &[2024],
+            Rule::Directional,
+            &CYCLE_SEEDS,
             60,
-            "mean headroom over the last 20 years less the first 20 (one seed: no interval)",
+            "mean headroom over the last 20 years less the first 20, per seed",
         )
-        .value(late_headroom - early_headroom)
-        .note(
-            "D needs a panel's interval; this test reads one seed, so its signs are a necessary \
-             condition only and the reading stops undecided (#67 brings it up to D's panel)",
+        .per_seed(&headroom);
+        p6_2.direction(
+            "headroom, last 20 years less first 20",
+            &headroom,
+            Sign::Positive,
         );
-        p6_2.check(
-            format!("late headroom {late_headroom:.4} > early headroom {early_headroom:.4}"),
-            late_headroom > early_headroom,
-        );
-        p6_2.check(
-            format!("late mean AvT {late_avt:.4} < early mean AvT {early_avt:.4}"),
-            late_avt < early_avt,
+        p6_2.direction(
+            "mean AvT, last 20 years less first 20",
+            &avt,
+            Sign::Negative,
         );
         p6_2.record();
 
@@ -12020,49 +12037,28 @@ mod tests {
         let mean = |rs: &[YearReport], f: fn(&YearReport) -> f64| {
             rs.iter().map(f).sum::<f64>() / rs.len() as f64
         };
-        let seeds = [3u64, 7, 13, 19];
-        let across = |f: fn(&YearReport) -> f64, wet: bool| {
-            seeds
-                .iter()
-                .map(|&seed| {
-                    let market = small_market(seed);
-                    let mut market = if wet {
-                        market.with_yield_process(high_yield)
-                    } else {
-                        market
-                    };
-                    mean(&market.run(15), f)
-                })
-                .sum::<f64>()
-                / seeds.len() as f64
-        };
-        let dry_headroom = across(|r| r.mean_headroom, false);
-        let wet_headroom = across(|r| r.mean_headroom, true);
-        let dry_avt = across(|r| r.mean_avt, false);
-        let wet_avt = across(|r| r.mean_avt, true);
+        // Each seed is one controlled pair: the same small market with and
+        // without the yield, so each seed gives one signed difference.
+        let mut headroom = Vec::new();
+        let mut avt = Vec::new();
+        for &seed in &CYCLE_SEEDS {
+            let dry = small_market(seed).run(15);
+            let wet = small_market(seed).with_yield_process(high_yield).run(15);
+            headroom.push(mean(&wet, |r| r.mean_headroom) - mean(&dry, |r| r.mean_headroom));
+            avt.push(mean(&wet, |r| r.mean_avt) - mean(&dry, |r| r.mean_avt));
+        }
 
         let mut reader = Reader::new(
             "P1.3",
             "slow_a_high_yield_regime_leaves_syndicates_softer_than_a_zero_yield_one",
-            Rule::NecessaryCondition,
-            &seeds,
+            Rule::Directional,
+            &CYCLE_SEEDS,
             15,
-            "panel mean headroom, high yield less zero yield",
+            "mean headroom, high yield less zero yield, per seed",
         )
-        .value(wet_headroom - dry_headroom)
-        .note(
-            "D needs most seeds to agree on the sign and the panel mean's interval to exclude \
-             zero; this test compares panel means only, so its signs are a necessary condition \
-             and the reading stops undecided (#67 brings it up to D's panel)",
-        );
-        reader.check(
-            format!("high-yield headroom {wet_headroom:.4} > zero-yield {dry_headroom:.4}"),
-            wet_headroom > dry_headroom,
-        );
-        reader.check(
-            format!("high-yield mean AvT {wet_avt:.4} < zero-yield {dry_avt:.4}"),
-            wet_avt < dry_avt,
-        );
+        .per_seed(&headroom);
+        reader.direction("headroom, high yield less zero", &headroom, Sign::Positive);
+        reader.direction("mean AvT, high yield less zero", &avt, Sign::Negative);
         reader.record();
     }
 
@@ -12124,49 +12120,40 @@ mod tests {
                 .with_yield_process(regime(mean))
                 .run(50)
         };
-        let seeds = [2024u64, 2025, 2026];
+        // (amplitude, period, mean AvT) of one run.
+        let shape = |mean: f64, seed: u64| {
+            let reports = run(mean, seed);
+            let (amplitude, period) = cycle_shape(&reports);
+            let avt = reports.iter().map(|r| r.mean_avt).sum::<f64>() / reports.len() as f64;
+            (amplitude, period, avt)
+        };
 
-        let mut low = (0.0, 0.0, 0.0);
-        let mut high = (0.0, 0.0, 0.0);
-        for &seed in &seeds {
-            for (mean, acc) in [(0.0, &mut low), (0.03, &mut high)] {
-                let reports = run(mean, seed);
-                let (amplitude, period) = cycle_shape(&reports);
-                acc.0 += amplitude;
-                acc.1 += period;
-                acc.2 += reports.iter().map(|r| r.mean_avt).sum::<f64>() / reports.len() as f64;
-            }
+        // Each seed is one controlled pair, so each gives one signed difference
+        // per quantity, 3% less 0%. A run that never crosses its mean has an
+        // infinite period, and its difference reads nothing.
+        let mut amplitude = Vec::new();
+        let mut period = Vec::new();
+        let mut avt = Vec::new();
+        for &seed in &CYCLE_SEEDS {
+            let low = shape(0.0, seed);
+            let high = shape(0.03, seed);
+            amplitude.push(high.0 - low.0);
+            period.push(high.1 - low.1);
+            avt.push(high.2 - low.2);
         }
-        let n = seeds.len() as f64;
-        let (low_amp, low_period, low_avt) = (low.0 / n, low.1 / n, low.2 / n);
-        let (high_amp, high_period, high_avt) = (high.0 / n, high.1 / n, high.2 / n);
 
         let mut reader = Reader::new(
             "P1.4",
             "slow_a_high_yield_regime_lengthens_and_damps_the_cycle_against_a_low_yield_one",
-            Rule::NecessaryCondition,
-            &seeds,
+            Rule::Directional,
+            &CYCLE_SEEDS,
             50,
-            "panel mean AvT, 3% yield less 0% (period and amplitude are in the lines)",
+            "mean AvT, 3% yield less 0%, per seed (period and amplitude are in the lines)",
         )
-        .value(high_avt - low_avt)
-        .note(
-            "D needs most seeds to agree on the sign and the panel mean's interval to exclude \
-             zero; this test compares panel means only, so its signs are a necessary condition \
-             and the reading stops undecided (#67 brings it up to D's panel)",
-        );
-        reader.check(
-            format!("high-yield mean AvT {high_avt:.4} < low-yield {low_avt:.4}"),
-            high_avt < low_avt,
-        );
-        reader.check(
-            format!("high-yield period {high_period:.4} > low-yield {low_period:.4}"),
-            high_period > low_period,
-        );
-        reader.check(
-            format!("high-yield amplitude {high_amp:.4} < low-yield {low_amp:.4}"),
-            high_amp < low_amp,
-        );
+        .per_seed(&avt);
+        reader.direction("mean AvT, 3% less 0%", &avt, Sign::Negative);
+        reader.direction("period, 3% less 0%", &period, Sign::Positive);
+        reader.direction("amplitude, 3% less 0%", &amplitude, Sign::Negative);
         reader.record();
     }
 

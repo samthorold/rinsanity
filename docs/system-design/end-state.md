@@ -6,7 +6,7 @@ The end state is a tree. Its top is the **Purpose** in the [system design](READM
 
 - **[The substrate is physically correct](#the-substrate-is-physically-correct)** (`S`): the diagnostic invariants. It gates every phenomenon: no phenomenon hypothesis is read as a finding on a substrate whose hypotheses don't hold ([*Two tiers of behaviour*](README.md#two-tiers-of-behaviour-diagnostic-invariants-vs-phenomena)).
 - **[The reference market is calibrated](#the-reference-market-is-calibrated)** (`C`): one hypothesis per row of the domain's [§6 *Validation-target metrics*](../lloyds/README.md#validation-target-metrics-with-empirical-ranges), and two from §6 *By major-cat year*.
-- **[The phenomena](#the-phenomena)** (`P1`–`P14`): one part per row of the [phenomenon coverage map](README.md#phenomenon-coverage-map), each the hypothesis that the model reproduces §5 #k from its mechanism without hardcoding it. Finer hypotheses (`Pk.n`) hang under their phenomenon. P2 and P7 are retired: the sources show neither §5 #2 nor §5 #7 at Lloyd's.
+- **[The phenomena](#the-phenomena)** (`P1`–`P14`): one part per row of the [phenomenon coverage map](README.md#phenomenon-coverage-map), each the hypothesis that the model reproduces §5 #k from its mechanism without hardcoding it. Finer hypotheses (`Pk.n`) hang under their phenomenon. P2 and P7 are retired: the sources show neither the crisis (§5 #2) nor a post-catastrophe concentration rise (§5, *Not a phenomenon here*) at Lloyd's.
 
 Ids are stable: a hypothesis keeps its id while its words, rule or test change, and a retired id is not reused. A retired hypothesis keeps its place, marked *Retired* with its reason, and nothing reads it (the register shows it as retired).
 
@@ -65,8 +65,8 @@ Coverage map **#1**. **P1.** The model reproduces the underwriting cycle (§5 #1
 
 - **P1.1.** The rate index oscillates on a multi-year cycle, typically and in almost every run. *Read in* the reference market, `CYCLE_SEEDS`, 80 years. *Test* `slow_a_multi_decade_run_oscillates_in_rate_and_is_combined_ratio_bimodal`. *Supported* (T) the median run crosses its own mean at least 4 times and the panel mean is at least 4; at least 9 of 12 seeds cross at least 3 times; every seed crosses at least once. *Refuted* not yet declared.
 - **P1.2.** One run shows a hard phase and a soft phase, its mean AvT swings across the floor, and its combined ratio is bimodal. *Read in* the reference market, seed 2024, 80 years. *Test* the same as P1.1. *Supported* (T) the rate index peaks above 1.04 and falls below 0.97; mean AvT spans above 1.0 and below 0.85; the median combined ratio is below 0.5, the maximum above 1.5, and between 4 and 24 years run above 1.0. *Refuted* not yet declared.
-- **P1.3.** A high-yield regime reaches the ask only through each syndicate's balance sheet: it leaves syndicates with more headroom and a softer AvT than a zero-yield one (§4.7). *Read in* a controlled variant: the small market with a constant 9% yield against none, seeds 3, 7, 13, 19, 15 years. *Test* `slow_a_high_yield_regime_leaves_syndicates_softer_than_a_zero_yield_one`. *Supported* D; the test asserts the panel means' signs (more headroom, lower AvT). *Refuted* D.
-- **P1.4.** A high-yield regime runs the cycle softer, longer and with a smaller swing than a low-yield one (§4.7). *Read in* a controlled variant: the reference market at a 3% against a 0% long-run yield, seeds 2024–2026, 50 years. *Test* `slow_a_high_yield_regime_lengthens_and_damps_the_cycle_against_a_low_yield_one`. *Supported* D, for each of lower mean AvT, longer period and smaller amplitude; the test asserts the panel means' signs. *Refuted* D.
+- **P1.3.** A high-yield regime reaches the ask only through each syndicate's balance sheet: it leaves syndicates with more headroom and a softer AvT than a zero-yield one (§4.7). *Read in* a controlled variant: the small market with a constant 9% yield against none, `CYCLE_SEEDS`, 15 years. *Test* `slow_a_high_yield_regime_leaves_syndicates_softer_than_a_zero_yield_one`. *Supported* D, for each of more headroom and lower mean AvT, read per seed as the high-yield run less the zero-yield one. *Refuted* D.
+- **P1.4.** A high-yield regime runs the cycle softer, longer and with a smaller swing than a low-yield one (§4.7). *Read in* a controlled variant: the reference market at a 3% against a 0% long-run yield, `CYCLE_SEEDS`, 50 years. *Test* `slow_a_high_yield_regime_lengthens_and_damps_the_cycle_against_a_low_yield_one`. *Supported* D, for each of lower mean AvT, longer period and smaller amplitude, read per seed as the 3% run less the 0% one. *Refuted* D.
 
 ### P2: catastrophe-amplified capital crisis
 
@@ -94,11 +94,11 @@ Coverage map **#5**. **P5.** The model reproduces relationship-driven placement 
 Coverage map **#6**. **P6.** The model reproduces counter-cyclical capacity supply (§5 #6) from endogenous entry on a rising supply curve, the formation lag and the relational ramp. *Read in* the reference market. *Rule* D. *Tests* as below.
 
 - **P6.1.** Capacity arrives only through lagged entry: the roster is the founders plus every entrant, solvent capacity rises only in a year an entrant comes online, and nothing trades inside the formation lag. *Read in* the reference market, seed 2024, 60 years. *Test* `slow_a_multi_decade_run_grows_capacity_only_through_lagged_entry_and_re_softens`. *Rule* E. *Supported* (T) the assertions above, and some entry occurs. *Refuted* any counterexample.
-- **P6.2.** As entrants arrive the market re-softens: the last 20 years carry more headroom and a lower mean AvT than the first 20. *Read in* the same run. *Test* the same as P6.1. *Supported* D; the test asserts the signs on one seed. *Refuted* D.
+- **P6.2.** As entrants arrive the market re-softens: the last 20 years carry more headroom and a lower mean AvT than the first 20. *Read in* P6.1's run (the reference market, 60 years) over `CYCLE_SEEDS`. *Test* the same as P6.1. *Supported* D, for each of more headroom and lower mean AvT, read per seed as the last 20 years less the first 20. *Refuted* D.
 
 ### P7: post-catastrophe concentration surge
 
-Coverage map **#7**. **P7.** *Retired:* no source read shows a post-catastrophe concentration surge at Lloyd's (§5 #7), and the runoff-to-entry path it exercised is S10.
+Coverage map **#7**. **P7.** *Retired:* the sources don't show concentration rising after a catastrophe at Lloyd's (§5, *Not a phenomenon here*), and the runoff-to-entry path it exercised is S10.
 
 ### P8: geographic accumulation
 

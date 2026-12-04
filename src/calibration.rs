@@ -1,5 +1,5 @@
 //! The calibration statistics: what C1–C9 (`docs/system-design/end-state.md`,
-//! *The reference market is calibrated*), and P5 through C8's quantity, read
+//! *The reference market is calibrated*), and P5's line-level retention, read
 //! off one run's `cycle` emission.
 //! Each function is one statistic per seed, computed from that seed's years
 //! alone; the slow test reads them over the panel under rule R.
@@ -17,6 +17,7 @@ pub struct CalibrationYear {
     pub attritional_loss_ratio: f64,
     pub combined_ratio: f64,
     pub renewal_retention: f64,
+    pub band_renewal: f64,
     pub insolvencies: usize,
     pub solvent_count: usize,
 }
@@ -32,6 +33,7 @@ impl From<&YearReport> for CalibrationYear {
             attritional_loss_ratio: r.attritional_loss_ratio,
             combined_ratio: r.combined_ratio,
             renewal_retention: r.renewal_retention,
+            band_renewal: r.band_renewal,
             insolvencies: r.insolvencies,
             solvent_count: r.solvent_count,
         }
@@ -190,15 +192,22 @@ pub fn insolvency_frequency(years: &[CalibrationYear], which: Years) -> f64 {
     }
 }
 
-/// C8 (and P5): the mean `renewal_retention`, skipping year 0, which has nothing
-/// expiring and reads 0.
+/// The mean of `f` over years 1.., skipping year 0, which has nothing expiring
+/// and reads 0.
+fn mean_after_first_year(years: &[CalibrationYear], f: impl Fn(&CalibrationYear) -> f64) -> f64 {
+    mean(years.iter().filter(|y| y.year > 0).map(f))
+}
+
+/// C8: the mean `band_renewal`, whether an insured's band was bound again at
+/// all: the whole-account retention §6's figure counts.
+pub fn band_renewal(years: &[CalibrationYear]) -> f64 {
+    mean_after_first_year(years, |y| y.band_renewal)
+}
+
+/// P5: the mean `renewal_retention`, whether the same syndicate wrote its line
+/// again: relationship stickiness, counted per line.
 pub fn renewal_retention(years: &[CalibrationYear]) -> f64 {
-    mean(
-        years
-            .iter()
-            .filter(|y| y.year > 0)
-            .map(|y| y.renewal_retention),
-    )
+    mean_after_first_year(years, |y| y.renewal_retention)
 }
 
 #[cfg(test)]
@@ -240,7 +249,9 @@ mod tests {
     /// The end state's major-cat split, as a note states it.
     const MAJOR_CAT: &str = "a major-cat year is one whose cat_losses over net earned premium is above its mean over the ten years before, a benign year one at or below it; the first ten years are warm-up and neither";
 
-    /// Reads C1–C9 and P5 (`docs/system-design/end-state.md`).
+    /// Reads C1–C9 and P5 (`docs/system-design/end-state.md`). C5–C7 read
+    /// against Lloyd's property class; C8 reads band_renewal, P5
+    /// renewal_retention.
     #[test]
     fn slow_the_reference_market_reads_against_the_calibration_targets() {
         // The reference market over the cycle panel: one statistic per seed for
@@ -310,6 +321,8 @@ mod tests {
         // C4: attritional loss ratio over every year, 35.2–58.9% of gross earned
         // premium: bounds on Lloyd's ratio gross of reinsurance, the reference
         // market's basis. Lloyd's ratio excludes major claims in every year.
+        // The property class's segmental note doesn't split attritional from
+        // major claims, so the bounds are the whole market's (§6).
         // The note carries the benign years alone.
         let benign_years = per_seed(&|ys| attritional_loss_ratio(ys, Years::Benign));
         let mut c4 = range_reader(
@@ -322,15 +335,17 @@ mod tests {
             summary(&benign_years)
         ));
         c4.against(
-            "§6's 35.2–58.9% of gross earned premium (bounds, gross of reinsurance)",
+            "§6's 35.2–58.9% of gross earned premium (bounds, gross of reinsurance; the whole market's, as the property class states no attritional split)",
             Some(0.352),
             Some(0.589),
         );
         c4.record();
 
         // C5–C7: combined ratio gross of reinsurance, the reference market's
-        // basis: long-run 82.1–94.8% (ten-year means), benign 73.1–97.9%, cat
-        // 85.2–135.3%. Read on §6's definition, the emission's combined_ratio.
+        // basis, of Lloyd's direct property class ("Fire and other damage to
+        // property", the Aggregate Accounts' segmental note, 2005–2025):
+        // long-run 78.9–92.1% (ten-year means), benign 63.6–87.9%, cat
+        // 79.8–137.1%. Read on §6's definition, the emission's combined_ratio.
         // C6 and C7 split the years as §6 splits Lloyd's.
         let kinds = |kind: YearKind| -> Vec<String> {
             panel
@@ -355,25 +370,25 @@ mod tests {
                 "C5",
                 Years::All,
                 "every year",
-                "§6's 82.1–94.8% (gross of reinsurance)",
-                0.821,
-                0.948,
+                "§6's 78.9–92.1% (Lloyd's property class, gross of reinsurance, ten-year means)",
+                0.789,
+                0.921,
             ),
             (
                 "C6",
                 Years::Benign,
                 "the benign years",
-                "§6's 73.1–97.9% (gross of reinsurance)",
-                0.731,
-                0.979,
+                "§6's 63.6–87.9% (Lloyd's property class, gross of reinsurance)",
+                0.636,
+                0.879,
             ),
             (
                 "C7",
                 Years::MajorCat,
                 "the major-cat years",
-                "§6's 85.2–135.3% (gross of reinsurance)",
-                0.852,
-                1.353,
+                "§6's 79.8–137.1% (Lloyd's property class, gross of reinsurance)",
+                0.798,
+                1.371,
             ),
         ] {
             let mut r = range_reader(
@@ -413,17 +428,37 @@ mod tests {
         c9.record();
 
         // C8: renewal retention, 82–89%: two US commercial insurers' own
-        // retention, 2023–2025 (§6). P5 is read under R on the same quantity
-        // against the same range.
+        // retention of whole accounts, 2023–2025 (§6), read on band_renewal.
         let retention = per_seed(&renewal_retention);
-        let retention_quantity = "mean renewal_retention over years 1.. (of last year's lines, the share the same syndicate writes again on the same band), per seed";
-        let retention_figure = "§6's 82–89% (US commercial insurers, Travelers and CNA)";
-        let mut c8 = range_reader("C8", retention_quantity, &retention);
-        c8.against(retention_figure, Some(0.82), Some(0.89));
+        let mut c8 = range_reader(
+            "C8",
+            "mean band_renewal over years 1.. (of last year's lines, the share whose band is bound again by any syndicate: whole-account retention), per seed",
+            &per_seed(&band_renewal),
+        )
+        .note(&format!(
+            "§6's figure counts whole accounts retained, so C8 reads whether a band renews at all; line-level retention (P5's quantity) is {}.",
+            summary(&retention)
+        ));
+        c8.against(
+            "§6's 82–89% (US commercial insurers, Travelers and CNA; whole accounts)",
+            Some(0.82),
+            Some(0.89),
+        );
         c8.record();
-        let mut p5 = range_reader("P5", retention_quantity, &retention)
-            .note("The quantity C8 reads, as the end state declares.");
-        p5.against(retention_figure, Some(0.82), Some(0.89));
+        // P5: line-level retention, the same syndicate writing its line again.
+        // No source gives it for Lloyd's, so its line is unsourced: §6's
+        // whole-account range, carried until a Lloyd's measure turns up.
+        let mut p5 = range_reader(
+            "P5",
+            "mean renewal_retention over years 1.. (of last year's lines, the share the same syndicate writes again on the same band), per seed",
+            &retention,
+        )
+        .note("Unsourced line: no source gives line-level retention for Lloyd's; §6's 82–89% counts whole accounts (C8's quantity), carried as P5's line until a Lloyd's measure turns up.");
+        p5.against(
+            "82–89%, unsourced for line-level retention (§6's whole-account range)",
+            Some(0.82),
+            Some(0.89),
+        );
         p5.record();
     }
 
@@ -437,6 +472,7 @@ mod tests {
             attritional_loss_ratio: 0.0,
             combined_ratio: 0.0,
             renewal_retention: 0.0,
+            band_renewal: 0.0,
             insolvencies: 0,
             solvent_count: 10,
         }
@@ -574,10 +610,23 @@ mod tests {
     }
 
     #[test]
-    fn c8_is_the_mean_renewal_retention_skipping_the_first_year_which_has_nothing_to_renew() {
+    fn c8_is_the_mean_band_renewal_skipping_the_first_year_which_has_nothing_to_renew() {
+        // Whether an insured's band was bound again at all, by anyone: the
+        // whole-account retention §6's figure counts. Line-level retention
+        // doesn't enter it.
+        let mut ys = [year(0), year(1), year(2)];
+        ys[1].band_renewal = 0.8;
+        ys[2].band_renewal = 0.9;
+        ys[1].renewal_retention = 0.1;
+        assert!((band_renewal(&ys) - 0.85).abs() < 1e-12);
+    }
+
+    #[test]
+    fn p5_is_the_mean_renewal_retention_skipping_the_first_year_which_has_nothing_to_renew() {
         let mut ys = [year(0), year(1), year(2)];
         ys[1].renewal_retention = 0.5;
         ys[2].renewal_retention = 0.7;
+        ys[1].band_renewal = 1.0;
         assert!((renewal_retention(&ys) - 0.6).abs() < 1e-12);
     }
 

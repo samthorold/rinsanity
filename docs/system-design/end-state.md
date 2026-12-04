@@ -6,9 +6,9 @@ The end state is a tree. Its top is the **Purpose** in the [system design](READM
 
 - **[The substrate is physically correct](#the-substrate-is-physically-correct)** (`S`): the diagnostic invariants. It gates every phenomenon: no phenomenon hypothesis is read as a finding on a substrate whose hypotheses don't hold ([*Two tiers of behaviour*](README.md#two-tiers-of-behaviour-diagnostic-invariants-vs-phenomena)).
 - **[The reference market is calibrated](#the-reference-market-is-calibrated)** (`C`): one hypothesis per row of the domain's [§6 *Validation-target metrics*](../lloyds/README.md#validation-target-metrics-with-empirical-ranges), and two from §6 *By major-cat year*.
-- **[The phenomena](#the-phenomena)** (`P1`–`P14`): one part per row of the [phenomenon coverage map](README.md#phenomenon-coverage-map), each the hypothesis that the model reproduces §5 #k from its mechanism without hardcoding it. Finer hypotheses (`Pk.n`) hang under their phenomenon. P2 and P7 are mechanism checks instead: the sources show neither §5 #2 nor §5 #7 at Lloyd's.
+- **[The phenomena](#the-phenomena)** (`P1`–`P14`): one part per row of the [phenomenon coverage map](README.md#phenomenon-coverage-map), each the hypothesis that the model reproduces §5 #k from its mechanism without hardcoding it. Finer hypotheses (`Pk.n`) hang under their phenomenon. P2 and P7 are retired: the sources show neither §5 #2 nor §5 #7 at Lloyd's.
 
-Ids are stable: a hypothesis keeps its id while its words, rule or test change, and a retired id is not reused.
+Ids are stable: a hypothesis keeps its id while its words, rule or test change, and a retired id is not reused. A retired hypothesis keeps its place, marked *Retired* with its reason, and nothing reads it (the register shows it as retired).
 
 ## How the rules read
 
@@ -38,6 +38,7 @@ The diagnostic invariants of [*Diagnostic invariants*](README.md#diagnostic-inva
 - **S7.** An insurer's aggregate attritional loss pools: its coefficient of variation falls as ~1/√N (§5 #0), on a pool of identical assets and on a heterogeneous one. *Rule* D in N. *Tests* `aggregate_attritional_cv_falls_as_one_over_sqrt_n`, `aggregate_attritional_cv_falls_as_one_over_sqrt_n_on_a_heterogeneous_pool`. *Supported* (T) the CV falls at every step, every quadrupling of N gives a CV ratio in [0.40, 0.60] around §5 #0's 1/√4, and the end-to-end compression is near √(the N ratio) (6.5–9.5 over 64×; 3.2–4.8 over 16× on the heterogeneous pool). *Refuted* D.
 - **S8.** The catastrophe component does not compress with pool size, because a cat is one shared occurrence per zone (§5 #0); spreading the same exposure across uncorrelated zones does diversify it. *Rule* D. *Test* `catastrophe_cv_is_flat_in_pool_size_but_falls_when_spread_across_territories`. *Supported* (T) within one zone every CV ratio as N grows is in [0.9, 1.1]; across zones the CV falls at every step, each 4× spread giving a ratio in [0.40, 0.62]. *Refuted* D.
 - **S9.** The engine's own run holds the substrate: over decades every settlement passes S1–S6 and capital stays at or above zero, and the engine's perils keep S7 and S8. *Rule* E for the settlement half, D for the pooling half. *Tests* `a_multi_decade_run_stays_physical_and_holds_the_loss_settlement_invariants` (40 years, one seed), `the_engines_loss_architecture_preserves_the_risk_pooling_invariant` (*supported* (T): attritional CV at 4× the pool below 0.65 of the smaller pool's; cat CV at 4× above 0.85 of it). *Refuted* any settlement counterexample (E); D for the pooling half.
+- **S10.** The path from insolvency through runoff to entry still runs: a syndicate driven to the floor goes into runoff, settles its in-force layers, writes no new business and never leaves the floor, and capacity re-enters through entry. The reference market puts no syndicate on the floor, so the path is read in a stressed variant: the small test market at a quarter of its capital, with a shared optimistic cat belief (spread 0.02, bias −0.6) and entry wired, seed 1, 10 years. *Rule* E. *Tests* `an_insolvent_syndicate_in_runoff_writes_no_new_business`, `an_insolvent_syndicate_declines_every_risk`, `a_syndicate_in_runoff_settles_in_force_layers_until_they_expire`, `an_entrant_starts_with_fresh_capital_and_no_broker_relationships` (each step), and `a_syndicate_driven_to_the_floor_runs_off_and_capacity_re_enters_through_entry` (end to end: some founders reach the floor and the year counts each, some capacity survives; every syndicate on the floor stays at zero capital and writes nothing in every later year; entrants come online after the shock, lift the solvent count above what it left, and write). *Refuted* any counterexample.
 
 ## The reference market is calibrated
 
@@ -69,7 +70,7 @@ Coverage map **#1**. **P1.** The model reproduces the underwriting cycle (§5 #1
 
 ### P2: catastrophe-amplified capital crisis
 
-Coverage map **#2**. **P2.** Where capital is thin enough that one event exceeds it, the shared occurrence correlating losses across exposed syndicates makes insolvencies cluster in catastrophe years. It is a mechanism check of the loss architecture and the zero floor, not a phenomenon of Lloyd's: the sources show no cat-year cluster there (§6 *By major-cat year*; C9 reads the reference market against that), and show the crisis only in a thinner-capitalised market, Florida's property insurers after Andrew (§5 #2). *Read in* a controlled variant thin enough on capital that the floor is reachable (the reference market puts no syndicate on it). *Rule* D on the panel's insolvencies per cat year less insolvencies per cat-free year. *Test* none.
+Coverage map **#2**. **P2.** *Retired:* the crisis is not shown at Lloyd's (§5 #2; C9 reads the reference market against §6 *By major-cat year*), and the insolvency path it exercised is S10.
 
 ### P3: broker–syndicate herding
 
@@ -97,7 +98,7 @@ Coverage map **#6**. **P6.** The model reproduces counter-cyclical capacity supp
 
 ### P7: post-catastrophe concentration surge
 
-Coverage map **#7**. **P7.** Where a capital shock makes syndicates insolvent, insolvency removing capacity lifts the survivors' share, and it erodes as entrants build relationships. It is a mechanism check of runoff, entry and the relational ramp, with no empirical target: no source read shows a post-catastrophe concentration surge at Lloyd's or elsewhere (§5 #7). *Read in* a controlled variant: a homogeneous, optimistic belief (spread 0.02, bias −0.6) at capital scale 0.65, seeds 1–6, 35 years; a seed counts when its first shock (year ≥ 3) leaves 12 years to watch and the market keeps writing. *Test* `slow_share_concentrates_on_the_survivors_of_a_capital_shock_and_erodes_as_entrants_build_relationships`. *Supported* (T) on every counted seed the survivors' peak share in the 4 years from the shock exceeds their mean over the 3 years before, their share 11 years on is more than 0.05 below that peak, and entrants then hold more than 0.05; at least one seed counts. *Refuted* not yet declared.
+Coverage map **#7**. **P7.** *Retired:* no source read shows a post-catastrophe concentration surge at Lloyd's (§5 #7), and the runoff-to-entry path it exercised is S10.
 
 ### P8: geographic accumulation
 

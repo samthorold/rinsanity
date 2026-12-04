@@ -3605,8 +3605,8 @@ pub struct YearReport {
     /// Number of layers bound this year.
     pub placements: usize,
     /// Mean number of subscribing syndicates on a layer bound this year — the
-    /// **panel-size** reading. Granularity is what post-cat concentration (P7) is
-    /// defined on and what gives herding (P3) a population of followers to cluster:
+    /// **panel-size** reading. Granularity is what lets placement share move across
+    /// a panel and what gives herding (P3) a population of followers to cluster:
     /// a two-member panel has nowhere for share to move. Zero in a year that bound
     /// nothing.
     pub mean_panel_size: f64,
@@ -4179,8 +4179,8 @@ impl Market {
     /// A syndicate's **panel share**: the fraction of all limit subscribed across
     /// the market in the year just stepped that this syndicate wrote. It is the
     /// direct reading of how placement share is distributed — and so of how it
-    /// redistributes toward survivors after a catastrophe (P7) and erodes again as
-    /// entrants build broker relationships (P7). Zero before the first year.
+    /// redistributes toward survivors when syndicates go into runoff and erodes
+    /// again as entrants build broker relationships. Zero before the first year.
     pub fn panel_share(&self, id: SyndicateId) -> f64 {
         let written = |a: &SyndicateAgent| a.book.lines.iter().map(|l| l.net_limit).sum::<f64>();
         let total: f64 = self.agents.iter().map(written).sum();
@@ -10631,7 +10631,7 @@ mod tests {
 
     #[test]
     fn a_shared_catastrophe_hardens_exposed_syndicates_headroom_and_avt_together() {
-        // P2's mechanism: a shared occurrence strikes every syndicate exposed to
+        // The shared occurrence (S8): one event strikes every syndicate exposed to
         // the zone at once. With the feedback channel silenced to isolate the
         // headroom channel, the correlated capital drawdown collapses EVERY exposed
         // syndicate's headroom together and lifts EVERY one's AvT target above the
@@ -11106,6 +11106,105 @@ mod tests {
         }
     }
 
+    /// S10's end-to-end check (`docs/system-design/end-state.md`): the path from
+    /// insolvency through runoff to entry still runs.
+    #[test]
+    fn a_syndicate_driven_to_the_floor_runs_off_and_capacity_re_enters_through_entry() {
+        // The reference market puts no syndicate on the floor, so the path runs
+        // only in a stressed market: the small market at a quarter of its
+        // capital, with a shared optimistic cat belief (P14's condition) and
+        // entry wired after the scale, so entrants arrive with full capital.
+        // Each step has its own fast test (runoff writes nothing new, runoff
+        // settles in-force layers, an entrant arrives fresh); this one checks
+        // they still join up in a running market. Every settlement on the way
+        // is checked against the substrate invariants as it happens.
+        const SEED: u64 = 1;
+        const YEARS: usize = 10;
+        let supply = CapitalSupply {
+            hurdle_return: 0.002,
+            marginal_return_slope: 0.00001,
+            formation_lag: 2,
+            entrant_capital: 400.0,
+            population: GenomePopulation::new(test_genome(0.5), 0.25),
+            inheritance: None,
+        };
+        let beliefs = CatBeliefPopulation {
+            centre: test_genome(0.5).cat_model,
+            heterogeneity_spread: 0.02,
+            shared_bias: -0.6,
+        };
+        let mut market = small_market(SEED)
+            .with_capital_scale(0.25)
+            .with_capital_supply(supply)
+            .with_cat_beliefs(beliefs);
+        let founders = market.roster_size();
+        let mut reports: Vec<YearReport> = Vec::new();
+        let mut capital: Vec<Vec<f64>> = Vec::new();
+        let mut share: Vec<Vec<f64>> = Vec::new();
+        for _ in 0..YEARS {
+            reports.push(market.step_year());
+            let n = market.roster_size();
+            capital.push((0..n).map(|i| market.capital(SyndicateId(i))).collect());
+            share.push((0..n).map(|i| market.panel_share(SyndicateId(i))).collect());
+        }
+
+        // Founders are driven to the floor, and the year's report counts them.
+        let shock = (0..YEARS)
+            .find(|&y| (0..founders).any(|i| capital[y][i] <= 0.0))
+            .expect("the stressed market drives a founder to the floor");
+        let failed: Vec<usize> = (0..founders)
+            .filter(|&i| capital[shock][i] <= 0.0)
+            .collect();
+        assert_eq!(
+            reports[shock].insolvencies,
+            failed.len(),
+            "year {shock} counts each founder that hit the floor"
+        );
+        assert!(failed.len() < founders, "some capacity survives the shock");
+
+        // Runoff: once on the floor a syndicate never leaves it, and writes no
+        // new business in any later year. Checked for every syndicate, founder
+        // or entrant, from the year it first reaches the floor.
+        let n = market.roster_size();
+        for i in 0..n {
+            let Some(down) = (0..YEARS).find(|&y| capital[y].get(i).is_some_and(|&c| c <= 0.0))
+            else {
+                continue;
+            };
+            for y in down + 1..YEARS {
+                assert_eq!(
+                    capital[y][i], 0.0,
+                    "syndicate {i} left the floor in year {y}, in runoff since {down}"
+                );
+                assert_eq!(
+                    share[y][i], 0.0,
+                    "syndicate {i} wrote business in year {y}, in runoff since {down}"
+                );
+            }
+        }
+
+        // Capacity re-enters through entry: entrants come online after the
+        // shock, lift the solvent count above what the shock left, and write.
+        let entry = (shock + 1..YEARS)
+            .find(|&y| reports[y].entrants > 0)
+            .expect("capacity re-enters through entry after the shock");
+        assert_eq!(
+            n,
+            founders + reports.iter().map(|r| r.entrants).sum::<usize>(),
+            "the roster is the founders plus every entrant"
+        );
+        assert!(
+            reports[entry].solvent_count > reports[shock].solvent_count,
+            "entry in year {entry} lifts solvent capacity above year {shock}'s: {} !> {}",
+            reports[entry].solvent_count,
+            reports[shock].solvent_count
+        );
+        assert!(
+            (entry..YEARS).any(|y| share[y].iter().skip(founders).sum::<f64>() > 0.0),
+            "an entrant that came online in year {entry} writes business"
+        );
+    }
+
     #[test]
     fn capacity_arrives_only_through_entry_and_nothing_ever_leaves_the_roster() {
         // The exact substrate half of the slow multi-decade test below, kept in
@@ -11250,7 +11349,7 @@ mod tests {
 
     #[test]
     fn an_entrant_builds_broker_relationships_from_zero_over_the_years() {
-        // P6/P7's relational ramp: an entrant arrives unknown to every broker and
+        // P6's relational ramp: an entrant arrives unknown to every broker and
         // is shortlisted only rarely, but each placement it does win lifts its
         // score — so the survivors' post-cat grip on the panels erodes as entrants
         // build relationships. Nothing grants the entrant a book; it earns one.
@@ -11283,8 +11382,8 @@ mod tests {
     fn the_reference_market_places_layers_across_many_followers() {
         // Real Lloyd's lines run roughly 5-15% with a larger lead line, so a fully
         // placed layer carries a panel of many subscribers. The granularity is not
-        // cosmetic: post-cat concentration (P7) is defined on share redistributing
-        // across a panel, and herding (P3) is a clustering phenomenon that needs a
+        // cosmetic: share redistributes across a panel when a member goes into
+        // runoff, and herding (P3) is a clustering phenomenon that needs a
         // population of followers.
         let mut market = demonstration_market(2024);
         let reports = market.run(30);
@@ -11308,155 +11407,6 @@ mod tests {
             lead_line(central) > central,
             "a lead writes more than it would as a follower"
         );
-    }
-
-    /// Reads P7 (`docs/system-design/end-state.md`).
-    #[test]
-    fn slow_share_concentrates_on_the_survivors_of_a_capital_shock_and_erodes_as_entrants_build_relationships()
-     {
-        // Post-catastrophe concentration, eroded by entry's relational ramp:
-        // when a shared shock puts syndicates into runoff, the placement share
-        // they were carrying does not vanish — it redistributes across the panel
-        // onto the survivors, whose share jumps and then STAYS high for years,
-        // because a fresh entrant has no broker relationships and is shortlisted
-        // rarely. Only as those relationships build does the survivors' grip
-        // erode again.
-        //
-        // The reference market itself never reaches the zero floor, so the shock is
-        // supplied the documented way: a homogeneous, optimistic cat belief in a
-        // thinly capitalised market (P14's systemic-risk condition). Nothing about
-        // the placement machinery differs.
-        let beliefs = CatBeliefPopulation {
-            centre: demonstration_genome().cat_model,
-            heterogeneity_spread: 0.02,
-            shared_bias: -0.6,
-        };
-        const SEEDS: [u64; 6] = [1, 2, 3, 4, 5, 6];
-        /// What one counted seed read.
-        struct Counted {
-            seed: u64,
-            runoff: bool,
-            before: f64,
-            peak: f64,
-            late: f64,
-            newcomers: f64,
-        }
-        let mut counted: Vec<Counted> = Vec::new();
-        for seed in SEEDS {
-            let mut market = demonstration_market(seed)
-                .with_capital_scale(0.65)
-                .with_cat_beliefs(beliefs);
-            let mut roster: Vec<usize> = Vec::new();
-            let mut shares: Vec<Vec<f64>> = Vec::new();
-            let mut capital: Vec<Vec<f64>> = Vec::new();
-            let mut failed_in: Vec<usize> = Vec::new();
-            for y in 0..35 {
-                let report = market.step_year();
-                let n = market.roster_size();
-                roster.push(n);
-                shares.push((0..n).map(|i| market.panel_share(SyndicateId(i))).collect());
-                capital.push((0..n).map(|i| market.capital(SyndicateId(i))).collect());
-                if report.insolvencies > 0 {
-                    failed_in.push(y);
-                }
-            }
-            // The first year syndicates hit the zero floor, with enough run left
-            // after it to watch the survivors' grip erode.
-            let Some(&shock) = failed_in.iter().find(|&&y| y >= 3 && y + 12 < shares.len()) else {
-                continue;
-            };
-            let cohort = roster[shock - 1].min(roster[shock]);
-            let survivors: Vec<usize> = (0..cohort).filter(|&i| capital[shock][i] > 0.0).collect();
-            let runoff = survivors.len() < cohort;
-            let held = |y: usize| {
-                survivors
-                    .iter()
-                    .map(|&i| shares[y].get(i).copied().unwrap_or(0.0))
-                    .sum::<f64>()
-            };
-            // A market that stops writing altogether is a total collapse, not a
-            // redistribution — there is no panel left for share to move across.
-            if (shock..shock + 12).any(|y| shares[y].iter().sum::<f64>() <= 0.0) {
-                continue;
-            }
-
-            let before = (shock - 3..shock).map(held).sum::<f64>() / 3.0;
-            let peak = (shock..shock + 4).map(held).fold(f64::MIN, f64::max);
-            let late = held(shock + 11);
-            let newcomers: f64 = shares[shock + 11].iter().skip(cohort).sum();
-            counted.push(Counted {
-                seed,
-                runoff,
-                before,
-                peak,
-                late,
-                newcomers,
-            });
-        }
-
-        let erosion: Vec<f64> = counted.iter().map(|c| c.peak - c.late).collect();
-        let mut reader = Reader::new(
-            "P7",
-            "slow_share_concentrates_on_the_survivors_of_a_capital_shock_and_erodes_as_entrants_build_relationships",
-            Rule::TestLine,
-            &SEEDS,
-            35,
-            "the survivors' peak share less their share 11 years on, per counted seed",
-        )
-        .per_seed(&erosion)
-        .note(&format!(
-            "counted seeds {:?}",
-            counted.iter().map(|c| c.seed).collect::<Vec<_>>()
-        ));
-        let on_every = |what: &str, f: &dyn Fn(&Counted) -> (bool, String)| {
-            let each: Vec<(bool, String)> = counted.iter().map(f).collect();
-            (
-                format!(
-                    "on every counted seed {what}: {}",
-                    each.iter()
-                        .map(|(_, s)| s.as_str())
-                        .collect::<Vec<_>>()
-                        .join(", ")
-                ),
-                each.iter().all(|(h, _)| *h),
-            )
-        };
-        reader.check(
-            format!("at least one seed counts: {}", counted.len()),
-            !counted.is_empty(),
-        );
-        let (clause, holds) = on_every("the shock puts syndicates into runoff", &|c| {
-            (c.runoff, format!("seed {} {}", c.seed, c.runoff))
-        });
-        reader.check(clause, holds);
-        let (clause, holds) = on_every(
-            "the survivors' peak share exceeds their mean over the 3 years before",
-            &|c| {
-                (
-                    c.peak > c.before,
-                    format!("seed {} {:.3} > {:.3}", c.seed, c.peak, c.before),
-                )
-            },
-        );
-        reader.check(clause, holds);
-        let (clause, holds) = on_every(
-            "their share 11 years on is more than 0.05 below the peak",
-            &|c| {
-                (
-                    c.late < c.peak - 0.05,
-                    format!("seed {} {:.3} vs {:.3}", c.seed, c.late, c.peak),
-                )
-            },
-        );
-        reader.check(clause, holds);
-        let (clause, holds) = on_every("entrants then hold more than 0.05", &|c| {
-            (
-                c.newcomers > 0.05,
-                format!("seed {} {:.3}", c.seed, c.newcomers),
-            )
-        });
-        reader.check(clause, holds);
-        reader.record();
     }
 
     #[test]
@@ -11483,8 +11433,8 @@ mod tests {
 
     #[test]
     fn the_year_report_makes_panel_composition_observable() {
-        // Panel granularity is what post-cat concentration (P7) and herding (P3)
-        // are defined on, so the run has to be able to say how many syndicates
+        // Panel granularity is what share redistribution and herding (P3) are
+        // defined on, so the run has to be able to say how many syndicates
         // subscribed to the average bound layer.
         let mut market = demonstration_market(2024);
         let reports = market.run(6);

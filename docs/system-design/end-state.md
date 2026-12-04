@@ -5,8 +5,8 @@
 The end state is a tree. Its top is the **Purpose** in the [system design](README.md#purpose): the market's macro behaviours emerge from first-principles agent behaviour, not from hardcoded response functions. Under it hang three kinds of part, and each part's hypotheses hang under the part:
 
 - **[The substrate is physically correct](#the-substrate-is-physically-correct)** (`S`): the diagnostic invariants. It gates every phenomenon: no phenomenon hypothesis is read as a finding on a substrate whose hypotheses don't hold ([*Two tiers of behaviour*](README.md#two-tiers-of-behaviour-diagnostic-invariants-vs-phenomena)).
-- **[The reference market is calibrated](#the-reference-market-is-calibrated)** (`C`): one hypothesis per row of the domain's [§6 *Validation-target metrics*](../lloyds/README.md#validation-target-metrics-with-empirical-ranges).
-- **[The phenomena](#the-phenomena)** (`P1`–`P14`): one part per row of the [phenomenon coverage map](README.md#phenomenon-coverage-map), each the hypothesis that the model reproduces §5 #k from its mechanism without hardcoding it. Finer hypotheses (`Pk.n`) hang under their phenomenon.
+- **[The reference market is calibrated](#the-reference-market-is-calibrated)** (`C`): one hypothesis per row of the domain's [§6 *Validation-target metrics*](../lloyds/README.md#validation-target-metrics-with-empirical-ranges), and two from §6 *By major-cat year*.
+- **[The phenomena](#the-phenomena)** (`P1`–`P14`): one part per row of the [phenomenon coverage map](README.md#phenomenon-coverage-map), each the hypothesis that the model reproduces §5 #k from its mechanism without hardcoding it. Finer hypotheses (`Pk.n`) hang under their phenomenon. P2 and P7 are mechanism checks instead: the sources show neither §5 #2 nor §5 #7 at Lloyd's.
 
 Ids are stable: a hypothesis keeps its id while its words, rule or test change, and a retired id is not reused.
 
@@ -41,7 +41,7 @@ The diagnostic invariants of [*Diagnostic invariants*](README.md#diagnostic-inva
 
 ## The reference market is calibrated
 
-One hypothesis per row of [§6 *Validation-target metrics*](../lloyds/README.md#validation-target-metrics-with-empirical-ranges). Each is read in the **reference market** over `CYCLE_SEEDS` (twelve seeds fixed in advance) for `CYCLE_YEARS` (80 years), one statistic per seed, under rule R against the row's range. A *benign year* is a year with no catastrophe event and a *cat year* one with at least one (`cat_events`); that split is provisional. There is no insolvency-frequency row: the sources read give no syndicate insolvency rate that maps onto a model syndicate-year, since at Lloyd's the insolvent party is a member, not a syndicate ([§6 *Insolvency and capital calls*](../lloyds/README.md#insolvency-and-capital-calls) says what they leave open).
+One hypothesis per row of [§6 *Validation-target metrics*](../lloyds/README.md#validation-target-metrics-with-empirical-ranges) (C1–C8), and two for what [§6 *By major-cat year*](../lloyds/README.md#insolvency-and-capital-calls) shows of Lloyd's after a catastrophe (C9, C10). Each is read in the **reference market** over `CYCLE_SEEDS` (twelve seeds fixed in advance) for `CYCLE_YEARS` (80 years), one statistic per seed, under rule R against the row's range. A *benign year* is a year with no catastrophe event and a *cat year* one with at least one (`cat_events`); that split is provisional. There is no insolvency-frequency row: the sources read give no syndicate insolvency rate that maps onto a model syndicate-year, since at Lloyd's the insolvent party is a member, not a syndicate ([§6 *Insolvency and capital calls*](../lloyds/README.md#insolvency-and-capital-calls) says what they leave open).
 
 - **C1.** Annual expected catastrophe loss / TIV lies in §6's range. *Rule* R. *Test* `slow_the_reference_market_reads_against_the_calibration_targets`.
 - **C2.** Cat-loss-year std/mean lies in §6's range (heavy-tailed). *Rule* R (a one-sided range: refuted if the interval lies wholly at or below its bound). *Test* `slow_the_reference_market_reads_against_the_calibration_targets`.
@@ -51,6 +51,8 @@ One hypothesis per row of [§6 *Validation-target metrics*](../lloyds/README.md#
 - **C6.** The benign-year combined ratio lies in §6's range. *Rule* R. *Test* `slow_the_reference_market_reads_against_the_calibration_targets`.
 - **C7.** The cat-year combined ratio lies in §6's range. *Rule* R. *Test* `slow_the_reference_market_reads_against_the_calibration_targets`.
 - **C8.** The renewal retention rate lies in §6's range. *Rule* R. *Test* `slow_the_reference_market_reads_against_the_calibration_targets`.
+- **C9.** Insolvencies don't cluster in catastrophe years: each seed's insolvencies per year over a cat year and the two years after it, less its insolvencies per year over the other years, is not above zero (§6 *By major-cat year*: the Central Fund's use did not rise in any of the three natural-cat years read or the two years after each). *Rule* R (a one-sided range: refuted if the interval lies wholly above zero). Three years are not a frequency, so the line is the sign alone; the model's insolvency stands against Lloyd's member failures met by the Central Fund, the unit §6 leaves open. Which cat years count as major is not yet declared (the split above counts every cat year). *Test* none.
+- **C10.** Capacity doesn't fall after a catastrophe: each seed's mean change in market capacity from a cat year to the next is not below zero (§6 *By major-cat year*: capacity rose for the next year in every year with a figure). *Rule* R (a one-sided range: refuted if the interval lies wholly below zero). The capacity measure (solvent capital, or limit offered) and which cat years count as major are not yet declared. *Test* none.
 
 ## The phenomena
 
@@ -67,7 +69,7 @@ Coverage map **#1**. **P1.** The model reproduces the underwriting cycle (§5 #1
 
 ### P2: catastrophe-amplified capital crisis
 
-Coverage map **#2**. **P2.** The model reproduces the catastrophe-amplified capital crisis (§5 #2) from the shared occurrence correlating losses across exposed syndicates: insolvencies cluster in catastrophe years. *Read in* a controlled variant thin enough on capital that the floor is reachable (the reference market puts no syndicate on it). *Rule* D on the panel's insolvencies per cat year less insolvencies per cat-free year. *Test* none.
+Coverage map **#2**. **P2.** Where capital is thin enough that one event exceeds it, the shared occurrence correlating losses across exposed syndicates makes insolvencies cluster in catastrophe years. It is a mechanism check of the loss architecture and the zero floor, not a phenomenon of Lloyd's: the sources show no cat-year cluster there (§6 *By major-cat year*; C9 reads the reference market against that), and show the crisis only in a thinner-capitalised market, Florida's property insurers after Andrew (§5 #2). *Read in* a controlled variant thin enough on capital that the floor is reachable (the reference market puts no syndicate on it). *Rule* D on the panel's insolvencies per cat year less insolvencies per cat-free year. *Test* none.
 
 ### P3: broker–syndicate herding
 
@@ -95,7 +97,7 @@ Coverage map **#6**. **P6.** The model reproduces counter-cyclical capacity supp
 
 ### P7: post-catastrophe concentration surge
 
-Coverage map **#7**. **P7.** The model reproduces the post-catastrophe concentration surge (§5 #7) from insolvency removing capacity: the survivors' share jumps after a capital shock and erodes as entrants build relationships. *Read in* a controlled variant: a homogeneous, optimistic belief (spread 0.02, bias −0.6) at capital scale 0.65, seeds 1–6, 35 years; a seed counts when its first shock (year ≥ 3) leaves 12 years to watch and the market keeps writing. *Test* `slow_share_concentrates_on_the_survivors_of_a_capital_shock_and_erodes_as_entrants_build_relationships`. *Supported* (T) on every counted seed the survivors' peak share in the 4 years from the shock exceeds their mean over the 3 years before, their share 11 years on is more than 0.05 below that peak, and entrants then hold more than 0.05; at least one seed counts. *Refuted* not yet declared.
+Coverage map **#7**. **P7.** Where a capital shock makes syndicates insolvent, insolvency removing capacity lifts the survivors' share, and it erodes as entrants build relationships. It is a mechanism check of runoff, entry and the relational ramp, with no empirical target: no source read shows a post-catastrophe concentration surge at Lloyd's or elsewhere (§5 #7). *Read in* a controlled variant: a homogeneous, optimistic belief (spread 0.02, bias −0.6) at capital scale 0.65, seeds 1–6, 35 years; a seed counts when its first shock (year ≥ 3) leaves 12 years to watch and the market keeps writing. *Test* `slow_share_concentrates_on_the_survivors_of_a_capital_shock_and_erodes_as_entrants_build_relationships`. *Supported* (T) on every counted seed the survivors' peak share in the 4 years from the shock exceeds their mean over the 3 years before, their share 11 years on is more than 0.05 below that peak, and entrants then hold more than 0.05; at least one seed counts. *Refuted* not yet declared.
 
 ### P8: geographic accumulation
 

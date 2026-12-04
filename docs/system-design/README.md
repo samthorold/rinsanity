@@ -12,7 +12,7 @@ The model is built and trusted **bottom-up**. Two kinds of behaviour are disting
 
 - **Foundational behaviours — diagnostic invariants.** Checks that the substrate is *physically correct*: the loss-settlement invariants (ground-up loss never exceeds sum insured, no claim below attachment, panel claims sum to the insured loss) and, above all, **risk pooling** — an insurer's aggregate attritional loss is more predictable than any single insured's, with the aggregate coefficient of variation falling as ~1/√N as the pool grows, *while the catastrophe component's CV does not compress with pool size*. A diagnostic invariant is not a research finding; it is an instrument reading that confirms the engine works.
 
-- **True phenomena.** The actual research targets: the underwriting cycle, catastrophe-amplified capital crises, broker–syndicate herding, post-cat concentration, and the rest of the §5 catalogue.
+- **True phenomena.** The actual research targets: the underwriting cycle, broker–syndicate herding, counter-cyclical capacity supply, and the rest of the §5 catalogue. Two §5 rows are not Lloyd's phenomena in the sources: the catastrophe-amplified capital crisis (#2) is shown only in a thinner-capitalised market, and post-cat concentration (#7) in none, so the model carries them as mechanism checks and is calibrated against what Lloyd's does instead (no cat-year insolvency cluster, no post-cat capacity fall).
 
 The load-bearing principle: **no phenomenon is a finding unless the substrate's diagnostic invariants hold.** A phenomenon sitting on an incorrect substrate is an artifact, not a result. And — separately — a phenomenon produced by a hardcoded response function (a fixed capacity price uplift, a designer-set cycle amplitude, a fixed herding weight) is tautologically consistent with its own parameters and cannot falsify anything. Both failure modes are disqualifying; the design exists to avoid them.
 
@@ -34,12 +34,12 @@ Each §5 behaviour has a home in the design, and none is hardcoded into existenc
 |---|---|---|---|---|
 | 0 | Risk pooling (LLN) | Attritional drawn independently per asset (CV ~ 1/√N); cat a single shared occurrence per zone (CV flat in N) | *Loss architecture*; *Diagnostic invariants* | [S1–S9](end-state.md#the-substrate-is-physically-correct) |
 | 1 | Underwriting cycle | AvT multiplier driven by local headroom + placement feedback; capacity/cost-of-capital tightening; distributions re-soften | *Placement*; *Exposure management*; *Capital lifecycle* | [P1](end-state.md#p1-underwriting-cycle) |
-| 2 | Cat-amplified capital crisis | Shared cat occurrence correlates losses across exposed syndicates; zero-floor partial settlement; simultaneous limit tightening | *Loss architecture*; *Capital, insolvency, and runoff*; *Exposure management* | [P2](end-state.md#p2-catastrophe-amplified-capital-crisis) |
+| 2 | Cat-amplified capital crisis (thin capital; a mechanism check, not shown at Lloyd's) | Shared cat occurrence correlates losses across exposed syndicates; zero-floor partial settlement; simultaneous limit tightening | *Loss architecture*; *Capital, insolvency, and runoff*; *Exposure management* | [P2](end-state.md#p2-catastrophe-amplified-capital-crisis) |
 | 3 | Broker–syndicate herding | Followers anchor *price* (not belief) toward a reputable lead with a derived weight `w` | *Lead, follow, and herding* | [P3](end-state.md#p3-brokersyndicate-herding) |
 | 4 | Specialist vs generalist divergence | Bühlmann-Straub credibility `Z = n/(n+k)` on information content | *Building the technical premium* | [P4](end-state.md#p4-specialist-vs-generalist-divergence) |
 | 5 | Relationship stickiness | Slow, experience-driven broker relationship scores; broker-level inertia | *Broker routing and relationships* | [P5](end-state.md#p5-relationship-stickiness) |
 | 6 | Counter-cyclical capacity supply | Endogenous entry on a rising supply curve + formation lag + relational ramp | *Capital lifecycle*; *Broker routing* | [P6](end-state.md#p6-counter-cyclical-capacity-supply) |
-| 7 | Post-cat concentration surge | Insolvency removes capacity; survivors hold share until lagged entrants erode it | *Capital, insolvency, and runoff*; *Capital lifecycle* | [P7](end-state.md#p7-post-catastrophe-concentration-surge) |
+| 7 | Post-cat concentration surge (a mechanism check; no source shows it) | Insolvency removes capacity; survivors hold share until lagged entrants erode it | *Capital, insolvency, and runoff*; *Capital lifecycle* | [P7](end-state.md#p7-post-catastrophe-concentration-surge) |
 | 8 | Geographic accumulation | Portfolio tail measure with explicit zone correlation binds the cat aggregate | *Exposure management* | [P8](end-state.md#p8-geographic-accumulation) |
 | 9 | Experience rating & insured quality | Broker-presented per-risk loss record adjusts loss cost, meets WTP exit → pool self-selects | *Demand and clearing* | [P9](end-state.md#p9-experience-rating-and-insured-quality) |
 | 10 | Layer-position premium gradient | Cost-of-capital derived from marginal tail-capital consumed by each layer | *Cost of capital*; *Layers and towers* | [P10](end-state.md#p10-layer-position-premium-gradient) |
@@ -66,7 +66,7 @@ The uniform within-territory footprint is deliberate. A shared intensity field w
 
 ### Catastrophe tail regime
 
-Catastrophe severity is **heavy-tailed**. The empirical US-hurricane damage tail is genuinely fat (Pareto α ≈ 1.25–1.52, i.e. near-infinite variance), and that fatness is the engine of cat-year capital volatility and the catastrophe-amplified capital crisis (#2). A finite-variance regime (α ≈ 3) would buy well-behaved estimators only by *understating the hazard*, defeating the phenomenon under study.
+Catastrophe severity is **heavy-tailed**. The empirical US-hurricane damage tail is genuinely fat (Pareto α ≈ 1.25–1.52, i.e. near-infinite variance), and that fatness is the engine of cat-year capital volatility and, where capital is thin, of the catastrophe-amplified capital crisis (#2). A finite-variance regime (α ≈ 3) would buy well-behaved estimators only by *understating the hazard*, defeating the phenomenon under study.
 
 The heavy tail's worst pathology — divergent variance breaking experience-based estimators — is tamed not by an arbitrary cap but by **two hard domain invariants stacked on each other**:
 
@@ -93,7 +93,7 @@ This fixes a clean boundary. **The substrate owns the panel *representation* and
 
 ### Capital, insolvency, and runoff
 
-A syndicate's capital is a **persistent balance**: premiums credit it, claim shares debit it, and the balance carries over between years with **no annual re-endowment**. Persistence is the precondition for every dynamic phenomenon — capital depletion and slow rebuild generate the multi-year cycle (#1) and the post-cat capacity crunch (#2, #6, #7). A capital figure that reset each year would make all of them impossible.
+A syndicate's capital is a **persistent balance**: premiums credit it, claim shares debit it, and the balance carries over between years with **no annual re-endowment**. Persistence is the precondition for every dynamic phenomenon — capital depletion and slow rebuild generate the multi-year cycle (#1), the depletion a catastrophe leaves is what entry answers (#6), and where capital is thin it ends in insolvency (#2, #7). A capital figure that reset each year would make all of them impossible.
 
 Capital has a **hard floor at zero**. When a claim share would take a syndicate below zero, it pays `min(share, remaining_capital)` and the remainder is an **unrecovered shortfall**. Subscription liability is **several, not joint**: each panel member is liable only for its own share, so an insolvent member's shortfall **falls on the insured**, not on the solvent co-subscribers. This keeps insolvency a *capacity-and-recovery* event localised to the failing syndicate and its cedents, rather than a contagion path between primaries on the same panel.
 
@@ -158,7 +158,7 @@ Two limits derive from it, both computed on a **net (post-reinsurance) basis** a
 
 A quote is **declined** when adding the risk would breach either limit, or when the syndicate is insolvent.
 
-Because both limits and the cost-of-capital loading read *current* capital and the *same* tail measure, a post-cat drawdown **tightens capacity and raises price at once** — the capacity crunch and the hardening are two faces of one depletion. This is a core driver of the cycle (#1, #2, #6, #7), emerging from local capital accounting with no market-phase variable.
+Because both limits and the cost-of-capital loading read *current* capital and the *same* tail measure, a post-cat drawdown **tightens capacity and raises price at once** for the syndicate it struck — its capacity crunch and the hardening are two faces of one depletion. This is a core driver of the cycle (#1, #6), emerging from local capital accounting with no market-phase variable. It is a syndicate's crunch, not the market's: whether the market's capacity falls turns on how fast capital re-enters, and at Lloyd's it rose for the next year after every natural catastrophe with a figure (§6 *By major-cat year*), which the reference market is read against ([C10](end-state.md#the-reference-market-is-calibrated)).
 
 ### Estimating it: the tail sample
 

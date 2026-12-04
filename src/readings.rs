@@ -770,10 +770,14 @@ fn parse_object(text: &str) -> Result<BTreeMap<String, Value>, String> {
 pub struct Hypothesis {
     pub id: String,
     pub part: String,
+    /// Retired in place (`**P2.** *Retired:* …`): the id stays, never reused,
+    /// and nothing reads it.
+    pub retired: bool,
 }
 
 /// The hypotheses of an end-state document, in order: every bold id
-/// (`**S1.**`, `**P1.**`, `**P1.1.**`), under the heading it sits beneath.
+/// (`**S1.**`, `**P1.**`, `**P1.1.**`), under the heading it sits beneath. An
+/// id followed directly by `*Retired*` is retired.
 pub fn hypotheses_in(design: &str) -> Vec<Hypothesis> {
     let mut part = String::new();
     let mut out: Vec<Hypothesis> = Vec::new();
@@ -790,15 +794,16 @@ pub fn hypotheses_in(design: &str) -> Vec<Hypothesis> {
             let after = &rest[start + 2..];
             let Some(end) = after.find("**") else { break };
             let token = &after[..end];
+            rest = &after[end + 2..];
             if let Some(id) = token.strip_suffix('.').filter(|id| is_hypothesis_id(id))
                 && !out.iter().any(|h| h.id == id)
             {
                 out.push(Hypothesis {
                     id: id.to_string(),
                     part: part.clone(),
+                    retired: rest.trim_start().starts_with("*Retired"),
                 });
             }
-            rest = &after[end + 2..];
         }
     }
     out
@@ -857,7 +862,10 @@ pub fn register(design: &str, dir: &Path) -> Result<String, String> {
     let mut out = String::from(
         "| Part | Hypothesis | Outcome | Rule | Quantity | Lines | Note | Commit |\n|---|---|---|---|---|---|---|---|\n",
     );
-    let mut row = |part: &str, id: &str, reading: Option<&Reading>| match reading {
+    let mut row = |part: &str, id: &str, retired: bool, reading: Option<&Reading>| match reading {
+        _ if retired => {
+            let _ = writeln!(out, "| {} | {id} | retired |  |  |  |  |  |", cell(part));
+        }
         None => {
             let _ = writeln!(out, "| {} | {id} | no reading |  |  |  |  |  |", cell(part));
         }
@@ -892,11 +900,11 @@ pub fn register(design: &str, dir: &Path) -> Result<String, String> {
     };
     let hypotheses = hypotheses_in(design);
     for h in &hypotheses {
-        row(&h.part, &h.id, stored.get(&h.id));
+        row(&h.part, &h.id, h.retired, stored.get(&h.id));
     }
     for (id, reading) in &stored {
         if !hypotheses.iter().any(|h| &h.id == id) {
-            row("(not in the design)", id, Some(reading));
+            row("(not in the design)", id, false, Some(reading));
         }
     }
     Ok(out)
@@ -1237,15 +1245,62 @@ Coverage map **#1**. **P1.** The model reproduces the cycle.
         );
     }
 
+    const RETIRING: &str = "\
+## The phenomena
+
+### P2: a mechanism with no basis
+
+Coverage map **#2**. **P2.** *Retired:* no source shows it.
+
+### P3: herding
+
+Coverage map **#3**. **P3.** Quotes cluster behind the lead.
+";
+
+    #[test]
+    fn a_retired_hypothesis_keeps_its_id_and_reads_as_retired_in_the_register() {
+        let hs = hypotheses_in(RETIRING);
+        let got: Vec<(&str, bool)> = hs.iter().map(|h| (h.id.as_str(), h.retired)).collect();
+        assert_eq!(got, vec![("P2", true), ("P3", false)]);
+
+        // A stale reading of a retired id is neither read nor an orphan: the row
+        // says retired, whatever the directory holds.
+        let dir = fixture_dir("retired");
+        let mut stale = panel_reader().reading("abc");
+        stale.hypothesis = "P2".to_string();
+        std::fs::write(dir.join("P2.json"), stale.to_json()).unwrap();
+        let table = register(RETIRING, &dir).expect("the register derives");
+        let rows: Vec<&str> = table.lines().collect();
+        assert_eq!(rows.len(), 2 + 2, "header and two hypotheses: {table}");
+        assert!(
+            rows[2].starts_with("| P2: a mechanism with no basis | P2 | retired |"),
+            "{table}"
+        );
+        assert!(!table.contains("(not in the design)"), "{table}");
+        assert!(rows[3].contains("| P3 | no reading |"), "{table}");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     #[test]
     fn the_real_end_state_states_its_hypotheses() {
         let design = include_str!("../docs/system-design/end-state.md");
-        let ids: Vec<String> = hypotheses_in(design).into_iter().map(|h| h.id).collect();
+        let hs = hypotheses_in(design);
+        let ids: Vec<&str> = hs.iter().map(|h| h.id.as_str()).collect();
         for id in [
-            "S1", "S9", "C1", "C8", "P1", "P1.4", "P6.2", "P9.3", "P14.1",
+            "S1", "S9", "S10", "C1", "C8", "P1", "P1.4", "P6.2", "P9.3", "P14.1",
         ] {
-            assert!(ids.iter().any(|i| i == id), "{id} missing from {ids:?}");
+            assert!(ids.contains(&id), "{id} missing from {ids:?}");
         }
+        let retired: Vec<&str> = hs
+            .iter()
+            .filter(|h| h.retired)
+            .map(|h| h.id.as_str())
+            .collect();
+        assert_eq!(
+            retired,
+            vec!["P2", "P7"],
+            "the retired ids keep their place"
+        );
     }
 
     fn fixture_dir(name: &str) -> PathBuf {

@@ -68,6 +68,10 @@ A syndicate whose inwards risks are other syndicates' aggregate losses. Not a se
 **Retention**:
 The primary's attachment on its treaty — the aggregate loss it keeps before the treaty responds. Sized off its own current capital at renewal, ahead of the year's writing.
 
+**Renewal retention**:
+Of the **lines** written last year (one syndicate's share of one insured's band), the share the same syndicate writes again this year on the same band. A syndicate's own retention rate, pooled across the market. A shed band, a lost insured and a syndicate replaced on the panel all count against it.
+_Avoid_: "retention" unqualified, which is the treaty attachment above; and reading it as the insured's renewal (whether the risk bought cover again, from anyone).
+
 **Gross / net**:
 **Gross** is the loss the substrate actually debited a primary; **net** is what remains after reinsurance recoveries *actually received*. The regulatory exposure limits and the portfolio tail measure bind on **net**; the gross figure is tracked alongside, because net is only as good as the reinsurers standing behind it.
 _Avoid_: a single blended figure — the distinction is what makes reinsurance contagion expressible.
@@ -170,4 +174,5 @@ _Avoid_: widening or narrowing a panel after seeing the numbers; a hypothesis th
 
 ## Flagged ambiguities
 
+- **"Retention"** names two things in the domain: the treaty attachment a primary keeps, and the rate business renews at. Resolved: **retention** alone is the treaty attachment; the renewal rate is always **renewal retention**.
 - **"Phenomenon"** was historically used for both substrate checks (e.g. risk pooling, §5 #0) and genuine emergent market behaviours. Resolved: substrate checks are **diagnostic invariants**; only emergent market behaviours are **phenomena**.

@@ -3821,14 +3821,16 @@ pub struct YearReport {
     /// share of one insured's band), the share the same syndicate writes again
     /// this year on the same band — a syndicate's own retention rate, pooled
     /// across the market and counted per line. A shed band, a lost insured and a
-    /// syndicate replaced on the panel all count against it. The quantity C8 and
-    /// P5 read. Zero in the first year, which has nothing expiring.
+    /// syndicate replaced on the panel all count against it. The quantity P5
+    /// reads. Zero in the first year, which has nothing expiring.
     pub renewal_retention: f64,
     /// **Band renewal**: of the lines written last year, the share whose band
     /// (the same insured's same band) is bound again this year, by any
     /// syndicate — the demand side of renewal retention. Counted per line, so
     /// `renewal_retention / band_renewal` is exactly the retention on renewed
-    /// bands, the panel side. Zero in the first year, which has nothing expiring.
+    /// bands, the panel side. The quantity C8 reads: whether an insured's
+    /// account renewed at all, the whole-account retention §6's figure counts.
+    /// Zero in the first year, which has nothing expiring.
     pub band_renewal: f64,
     /// The **Central Fund's balance** at year-end: what the levies have built,
     /// less what it has paid for failed syndicates.

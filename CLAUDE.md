@@ -8,7 +8,7 @@ An agent-based model of the Lloyd's insurance market, in which the underwriting 
 
 ## Where things live
 
-- **Code**: `src/lib.rs` (the engine, with its tests in `mod tests`), `src/readings.rs` (what a slow test stores, and the register derived from it), `src/calibration.rs` (the statistics C1–C4 and C8 read off the emission, and their slow test) and `src/main.rs` (the CLI).
+- **Code**: `src/lib.rs` (the engine, with its tests in `mod tests`), `src/readings.rs` (what a slow test stores, and the register derived from it), `src/calibration.rs` (the calibration statistics, C1–C10 and P5, read off the emission, and their slow test) and `src/main.rs` (the CLI).
 - **System design**: [docs/system-design/README.md](docs/system-design/README.md), the model and why it has its shape, including the two test lanes.
 - **End state**: [docs/system-design/end-state.md](docs/system-design/end-state.md), the end state as hypotheses with reading rules, each with a stable id (`S…`, `C…`, `P…`).
 - **Domain**: [docs/lloyds/README.md](docs/lloyds/README.md), the market as it is, with its sources.

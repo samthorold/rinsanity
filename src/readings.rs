@@ -1565,8 +1565,9 @@ Coverage map **#10**. **P10.** Rate on line falls with attachment.
         assert_eq!(r.outcome.as_str(), "not shown");
         assert_eq!(Reading::from_json(&r.to_json()), Ok(r));
 
-        // A directional exploration (#115's reserving-bias direction): each
-        // direction's line reads shown or not shown, never supported.
+        // A directional exploration (P12.1, which way selection moves the
+        // reserving bias): each direction's line reads shown or not shown, never
+        // supported.
         let mut dir = Reader::new(
             "P12.1",
             "slow_t",

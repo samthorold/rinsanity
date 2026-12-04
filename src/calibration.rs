@@ -429,7 +429,7 @@ mod tests {
         // interval on the 7 corporate members Lloyd's first supported from the
         // Central Fund over about 1,500 syndicate-years, 2006–2023 (§6
         // *Insolvent corporate members by year first named*). A model syndicate
-        // stands for a syndicate and its dedicated member (#74). The note
+        // stands for a syndicate and its dedicated member. The note
         // carries the same frequency over the major-cat and benign years.
         let mut c9 = range_reader(
             "C9",

@@ -1309,7 +1309,7 @@ pub fn net_portfolio_tail_loss(
 ///
 /// Reinsurers are **shared**: the same reinsurer id appears on many primaries'
 /// panels, which is what makes one reinsurer's failure a correlated shock across
-/// primaries rather than a private one (#11).
+/// primaries rather than a private one (P11).
 #[derive(Debug, Clone, PartialEq)]
 pub struct ReinsuranceTreaty {
     /// The layer the treaty covers, sitting over the primary's aggregate loss:
@@ -1777,8 +1777,8 @@ pub fn marginal_capital(
 ///
 /// It is the private, per-syndicate counterpart of the risk's broker-presented
 /// [`LossRecord`], and the two must not be confused. The loss record rates the
-/// *risk* (#9) and is the same in every syndicate's hands. This rates the
-/// *syndicate's confidence in itself* (#4): it is what a syndicate has seen, so
+/// *risk* (P9) and is the same in every syndicate's hands. This rates the
+/// *syndicate's confidence in itself* (P4): it is what a syndicate has seen, so
 /// no two syndicates hold the same one, and it is what turns accumulated exposure
 /// into credibility. Specialism is earned here.
 ///
@@ -1862,7 +1862,7 @@ pub struct AttritionalExperience {
 /// The per-syndicate **pricing genome** parameters and pricing calibration that
 /// build the technical premium. `hurdle_rate` (the cost-of-capital loading rate)
 /// and `credibility_k` (the Bühlmann-Straub information-content parameter) are
-/// selectable genome parameters that vary across the population (#12);
+/// selectable genome parameters that vary across the population (P12);
 /// `target_loss_ratio` is pricing calibration; and `return_period` / `tail_trials`
 /// configure the portfolio tail measure the cost-of-capital loading reads. They
 /// live with the syndicate.
@@ -1925,8 +1925,8 @@ pub fn technical_premium(
     rng: &mut Rng,
 ) -> TechnicalPremium {
     // Two experience channels meet here and stay separate. The blend below is the
-    // SYNDICATE's own book against an industry benchmark (#4) — how much it trusts
-    // itself. The modifier is the RISK's own broker-presented record (#9) — how
+    // SYNDICATE's own book against an industry benchmark (P4) — how much it trusts
+    // itself. The modifier is the RISK's own broker-presented record (P9) — how
     // much worse than the market mean this particular insured has burnt. One rates
     // the underwriter's confidence, the other rates the submission.
     let attritional = risk.loss_record.modifier(params.credibility_k)
@@ -2044,8 +2044,8 @@ fn compose_technical_premium(
 /// [`SyndicateId`]) and a **broker-level update inertia** governing how slowly
 /// those scores move at year-end. Several brokers coexist with heterogeneous
 /// relationship portfolios, so different brokers favour different syndicates;
-/// that heterogeneity is part of the network topology herding (#3) and
-/// stickiness (#5) live on. Routing is relationship-driven — never price-driven.
+/// that heterogeneity is part of the network topology herding (P3) and
+/// stickiness (P5) live on. Routing is relationship-driven — never price-driven.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Broker {
     /// Relationship score per syndicate, indexed by `SyndicateId.0`. Higher is a
@@ -2054,7 +2054,7 @@ pub struct Broker {
     relationships: Vec<f64>,
     /// Year-end update inertia in `[0, 1]`: the weight kept on the old score when
     /// blending in the year's signal. High inertia → sticky relationships that
-    /// trail the competitive landscape, which is where renewal stickiness (#5)
+    /// trail the competitive landscape, which is where renewal stickiness (P5)
     /// emerges. A per-broker parameter, so brokers differ in loyalty.
     pub inertia: f64,
 }
@@ -2110,7 +2110,7 @@ impl Broker {
     /// year's [`RelationshipOutcome`], blending the old score toward the outcome's
     /// signal with the broker's inertia: `new = inertia·old + (1 − inertia)·signal`.
     /// High inertia makes the score trail the competitive landscape, which is
-    /// where renewal stickiness (#5) emerges — the lag is the mechanism, not a
+    /// where renewal stickiness (P5) emerges — the lag is the mechanism, not a
     /// hardcoded stickiness factor. Grows the roster if it sees a new syndicate.
     pub fn update_relationship(&mut self, syndicate: SyndicateId, outcome: RelationshipOutcome) {
         if syndicate.0 >= self.relationships.len() {
@@ -2130,10 +2130,10 @@ impl Broker {
     /// inclusion weight rising with its relationship score. A small floor on the
     /// weight keeps new entrants (relationship zero) shortlisted *rarely but not
     /// never*, so they can build relationships over years — the relational half
-    /// of the counter-cyclical entry lag (#6). Crucially, **price is not an
+    /// of the counter-cyclical entry lag (P6). Crucially, **price is not an
     /// input**: routing does relationship-driven shortlisting and lead
     /// designation only; which quote wins is the insured's separate clearing
-    /// decision, so routing stickiness (#5) never entangles with price selection.
+    /// decision, so routing stickiness (P5) never entangles with price selection.
     pub fn shortlist(
         &self,
         capable: &[SyndicateId],
@@ -2192,7 +2192,7 @@ pub const HEADROOM_TARGET_SLOPE: f64 = 1.0;
 
 /// The per-syndicate **AvT genome**: how a syndicate re-prices its ask around the
 /// technical-premium floor. All three are selectable parameters market selection
-/// acts on (#12) — a syndicate that chases share too hard runs soft and is punished
+/// acts on (P12) — a syndicate that chases share too hard runs soft and is punished
 /// when the tail arrives.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct AvtParams {
@@ -2266,7 +2266,7 @@ pub fn blind_quote(syndicate: SyndicateId, technical_premium: f64, ask_multiplie
 
 /// The **derived follower weight** `w ∈ [0, 1]` a follower places on the lead's
 /// quote when anchoring its own (see [`anchored_quote`]). It is computed, never
-/// a fixed constant — a fixed herding weight would make herding (#3)
+/// a fixed constant — a fixed herding weight would make herding (P3)
 /// tautological. It rises when the follower's **own estimate is low-confidence**
 /// (`1 − own_confidence`, the same information-content logic as credibility:
 /// thin own data leans on the lead) and when the **lead is more reputable**
@@ -2285,8 +2285,8 @@ pub fn follower_weight(
 /// observed quote by the derived weight `w` (see [`follower_weight`]),
 /// `(1 − w)·own_price + w·lead_quote`. The blend moves **price, not belief** — it
 /// consumes only prices, so a follower's cat-model parameters are untouched. This
-/// is where herding (#3) emerges, and confining it to price keeps it orthogonal
-/// to cat-model homogeneity (#14).
+/// is where herding (P3) emerges, and confining it to price keeps it orthogonal
+/// to cat-model homogeneity (P14).
 pub fn anchored_quote(own_price: f64, lead_quote: f64, w: f64) -> f64 {
     (1.0 - w) * own_price + w * lead_quote
 }
@@ -2298,7 +2298,7 @@ pub fn anchored_quote(own_price: f64, lead_quote: f64, w: f64) -> f64 {
 pub const HERDING_CONCESSION: f64 = 0.25;
 
 /// A follower's **acceptance threshold**: the lowest firm order it will subscribe
-/// to, `own_price · (1 − w · concession)`. This is where herding (#3) becomes
+/// to, `own_price · (1 − w · concession)`. This is where herding (P3) becomes
 /// causally live — the derived weight `w` (see [`follower_weight`]) moves the
 /// follower's *reservation price*, i.e. how far below its own technical view it
 /// will write at a reputable lead's terms. At `w = 0` it is strict independent
@@ -2309,7 +2309,7 @@ pub const HERDING_CONCESSION: f64 = 0.25;
 /// Herding is a **reservation-price concession, not a quote blend**: the threshold
 /// moves, the firm order everyone pays does not (see [`form_panel`]). It consumes
 /// only prices, so a follower's cat-model beliefs are untouched — that is what
-/// keeps #3 orthogonal to cat-model homogeneity (#14). Floored at `0`.
+/// keeps P3 orthogonal to cat-model homogeneity (P14). Floored at `0`.
 pub fn acceptance_threshold(own_price: f64, w: f64, concession: f64) -> f64 {
     (own_price * (1.0 - w * concession)).max(0.0)
 }
@@ -2391,7 +2391,7 @@ pub struct SubscriptionOffer {
 /// The threshold is what the herding weight moves, never the price: measuring an
 /// anchored *quote* against the firm order it is anchored to cancels the weight out
 /// of the decision — `(1 − w)·own + w·lead ≤ lead ⟺ own ≤ lead` for every `w < 1` —
-/// which left the channel inert (#31). Herding is a reservation-price concession.
+/// which would leave the channel inert. Herding is a reservation-price concession.
 ///
 /// Fill is **capacity-first**: shares accumulate in order up to the full layer, the
 /// last needed share trimmed so the panel never exceeds `1.0`; once full, later
@@ -2462,7 +2462,7 @@ impl Insured {
 /// **Clearing**: the insured takes the **cheapest** quote at or below `wtp`, or
 /// `None` if every quote exceeds it. Clearing is a demand-side decision distinct
 /// from routing — the relationship-designated lead does not win on its status, so
-/// routing stickiness (#5) never entangles with price selection.
+/// routing stickiness (P5) never entangles with price selection.
 pub fn clear_cheapest(quotes: &[Quote], wtp: f64) -> Option<Quote> {
     quotes
         .iter()
@@ -2499,7 +2499,7 @@ pub enum TowerPurchase {
 /// **worst value-for-money** band (highest price-to-expected-loss ratio) and
 /// retries — the fine-grained quantity elasticity that raises retention, lowers
 /// limit, or self-insures a tranche when prices spike, damping apparent
-/// hard-market profitability (#1). If not even one band fits, it declines.
+/// hard-market profitability (P1). If not even one band fits, it declines.
 pub fn restructure_tower(offers: &[TowerLayerOffer], wtp: f64) -> TowerPurchase {
     let mut kept: Vec<&TowerLayerOffer> = offers.iter().collect();
     // Worst value-for-money first, so popping from the end drops it.
@@ -2529,7 +2529,7 @@ pub fn restructure_tower(offers: &[TowerLayerOffer], wtp: f64) -> TowerPurchase 
 }
 
 /// A risk's **loss record**: its own history of realised **attritional** losses,
-/// presented by the broker with the submission (#9).
+/// presented by the broker with the submission (P9).
 ///
 /// The record travels with the risk, so every syndicate quoting it sees the same
 /// history and the credibility volume `n` on the [`experience_modifier`] is a
@@ -2609,7 +2609,7 @@ impl LossRecord {
 
 /// The **experience-rating modifier** a syndicate applies to its loss-cost
 /// estimate for a *specific* risk, given that insured's own **loss history**
-/// (#9). It credibility-weights the insured's realised loss relativity
+/// (P9). It credibility-weights the insured's realised loss relativity
 /// (`own_losses / expected_losses`) against unity: `(1 − Z) · 1 + Z · relativity`
 /// with `Z = credibility(n, k)` on the volume `n` of the insured's own history.
 ///
@@ -2632,28 +2632,28 @@ pub fn experience_modifier(own_losses: f64, expected_losses: f64, n: f64, k: f64
 // ----------------------------------------------------------------------------
 // The full end-to-end annual simulation loop that exercises the real substrate:
 // demand → placement → within-year losses → year-end. The emergent underwriting
-// cycle (#1) is whatever the population of local AvT rules produces over a
+// cycle (P1) is whatever the population of local AvT rules produces over a
 // multi-decade run — there is no market-phase variable, coordinator, or
 // `AP = TP × f(t)` curve anywhere in here.
 //
 // Capital turns over inside the loop: distributions release profit at year-end and
-// endogenous entry (#8) commits fresh capital along a rising supply curve, lagged
+// endogenous entry (P6) commits fresh capital along a rising supply curve, lagged
 // through formation. Exit stays emergent — a syndicate withdraws by pricing itself
 // out or by hitting the zero floor into runoff; there is no leave-the-market event.
 //
 // Both experience channels are live in here and stay separate. Each insured
 // carries a broker-presented `LossRecord` of its realised attritional losses,
 // travelling with the risk onto every submission, and it rates the risk's own
-// attritional loss cost (#9). Each syndicate carries a `BookExperience` of what it
+// attritional loss cost (P9). Each syndicate carries a `BookExperience` of what it
 // has written and what that book has burnt, and it is what the credibility blend
-// weighs against the industry benchmark (#4). Neither is fed by a catastrophe.
+// weighs against the industry benchmark (P4). Neither is fed by a catastrophe.
 //
 // Deferred (seams documented, end-state design intact): the decomposed GWP→NEP
 // chain (a single expense ratio, reinsurance ceded = 0); and the quarter-day
 // renewal calendar (one annual cohort, all policies incept at 0 and expire at 1).
 // One stub also remains beside the two channels above: the follower's own-confidence
 // input to the herding weight still reads a constant volume rather than its book
-// experience. Wiring it changes the herding channel (#3), not experience rating,
+// experience. Wiring it changes the herding channel (P3), not experience rating,
 // so it belongs with that phenomenon rather than here.
 // ============================================================================
 
@@ -2662,7 +2662,7 @@ pub fn experience_modifier(own_losses: f64, expected_losses: f64, n: f64, k: f64
 pub struct BrokerId(pub usize);
 
 /// The per-syndicate **genome**: the full vector of selectable parameters market
-/// selection acts on (#12), bundled so a population varies across them. It unions
+/// selection acts on (P12), bundled so a population varies across them. It unions
 /// the pricing, exposure, AvT, and distribution parameters with the herding
 /// susceptibility and the target line a syndicate offers on any one layer.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -2672,7 +2672,7 @@ pub struct SyndicateGenome {
     pub pricing: PricingParams,
     pub avt: AvtParams,
     pub distribution: DistributionParams,
-    /// Scales the follower weight `w` when anchoring toward a lead (#3).
+    /// Scales the follower weight `w` when anchoring toward a lead (P3).
     pub herding_susceptibility: f64,
     /// The share of any one layer's limit the syndicate offers to subscribe.
     pub target_line: f64,
@@ -2681,7 +2681,7 @@ pub struct SyndicateGenome {
     /// optimistic (under-reserved, releasing apparent profit now and paying for it
     /// at development); positive is conservative. This is the agent's estimation
     /// error, not a property of the loss — the truth is the substrate's — and it is
-    /// selectable (#12), so the market can punish the over-optimistic.
+    /// selectable (P12), so the market can punish the over-optimistic.
     pub reserving_bias: f64,
 }
 
@@ -2743,7 +2743,7 @@ pub struct SyndicateAgent {
     /// The syndicate's **track record**: an exponentially-weighted mean of the
     /// annual total-return signal it earned per unit of opening capital —
     /// underwriting result plus investment income. It is the success measure
-    /// inheritance weights on (#12), so a genome that has actually made money for
+    /// inheritance weights on (P12), so a genome that has actually made money for
     /// several years is more likely to seed new capacity than one that had a
     /// single lucky year. A fresh entrant carries no record at all (zero), so it
     /// cannot be a parent until it has earned one.
@@ -2874,7 +2874,7 @@ struct ReservingRoll {
     closed: Vec<f64>,
 }
 
-/// The **cat-belief population** (#14): the market-level distribution a syndicate's
+/// The **cat-belief population** (P14): the market-level distribution a syndicate's
 /// *cat model* — its belief about the true cat process — is drawn from, held
 /// separately from the general genome population so belief dispersion can be varied
 /// with every other trait pinned.
@@ -2976,9 +2976,9 @@ fn cat_model_from_load(frequency: f64, min_damage: f64, mean_damage: f64) -> Cat
 /// The **population distribution** a market's syndicate genomes are drawn from: a
 /// central genome plus a fractional `spread` of heterogeneity around its selectable
 /// traits. It is the distribution used at market formation, and it is the *only*
-/// source of an entrant's genome (#8) — entry deliberately carries no
+/// source of an entrant's genome (P6) — entry deliberately carries no
 /// survivor-weighted inheritance and no mutation, which belong to selection over
-/// the genome (#12) and are built separately.
+/// the genome (P12) and are built separately.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct GenomePopulation {
     /// The population's central genome — every draw jitters around this.
@@ -2987,7 +2987,7 @@ pub struct GenomePopulation {
     /// It governs the *general* genome traits only — the cat model has its own
     /// population, so belief dispersion can be swept with everything else pinned.
     pub spread: f64,
-    /// The **cat-belief population** the syndicate's cat model is drawn from (#14):
+    /// The **cat-belief population** the syndicate's cat model is drawn from (P14):
     /// its own heterogeneity spread and shared bias, deliberately independent of
     /// `spread`.
     pub cat_belief: CatBeliefPopulation,
@@ -2995,8 +2995,8 @@ pub struct GenomePopulation {
 
 impl GenomePopulation {
     /// A population around `centre` whose general traits *and* whose beliefs both
-    /// disperse at `spread`, correctly calibrated (no shared bias) — the pre-#14
-    /// behaviour, and the base a sweep overrides the belief knobs on.
+    /// disperse at `spread`, correctly calibrated (no shared bias) — the default,
+    /// and the base a sweep overrides the belief knobs on.
     pub fn new(centre: SyndicateGenome, spread: f64) -> Self {
         Self {
             centre,
@@ -3054,7 +3054,7 @@ impl GenomePopulation {
 
 /// The market's **genome distribution** at a point in time: the population mean of
 /// the traits selection acts on, and the width of the distribution around the
-/// hurdle rate. It is the reading #12 is judged on — a converged population holds
+/// hurdle rate. It is the reading P12 is judged on — a converged population holds
 /// its mean and keeps its width bounded, a diffusing one does not.
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
 struct GenomeDistribution {
@@ -3100,7 +3100,7 @@ impl GenomeDistribution {
 /// stops seeding new capacity within a cycle.
 const TRACK_RECORD_INERTIA: f64 = 0.7;
 
-/// The market's **evolutionary parameters** (#12): how new capacity inherits its
+/// The market's **evolutionary parameters** (P12): how new capacity inherits its
 /// genome from the incumbents that are making money, and how much variation
 /// mutation injects on the way in.
 ///
@@ -3172,7 +3172,7 @@ impl Inheritance {
         let rate = self.mutation_rate;
         let mut jitter = |base: f64| base * (1.0 + rate * (2.0 * rng.uniform() - 1.0));
         // The cat model mutates through the three quantities it *costs* risk with,
-        // exactly as a belief is drawn (#14): perturbing the tail index directly
+        // exactly as a belief is drawn (P14): perturbing the tail index directly
         // would not be load-neutral, so mutation would drift the believed cat load
         // even with no selection acting on it.
         let c = parent.cat_model;
@@ -3212,7 +3212,7 @@ impl Inheritance {
     }
 }
 
-/// The market's **capital-supply curve** (#8): how much fresh capital commits to
+/// The market's **capital-supply curve** (P6): how much fresh capital commits to
 /// the market at a given observable return, and how long it takes to trade.
 ///
 /// The curve **rises** — the easiest capital deploys first and each further unit
@@ -3230,7 +3230,7 @@ pub struct CapitalSupply {
     pub marginal_return_slope: f64,
     /// Years between capital committing and the syndicate it funds writing its
     /// first business. The lag is what lets a hard market sustain elevated rates
-    /// long enough to attract capital before that capital competes it away (#6).
+    /// long enough to attract capital before that capital competes it away (P6).
     pub formation_lag: usize,
     /// The capital one new syndicate is founded with. Committed capital forms
     /// whole syndicates; a remainder too small to found one does not trade.
@@ -3238,8 +3238,8 @@ pub struct CapitalSupply {
     /// The distribution an entrant's genome is drawn from when there is no
     /// success to inherit from — the same population the market was formed from.
     pub population: GenomePopulation,
-    /// The market's **evolutionary parameters** (#12): success-weighted
-    /// inheritance with mutation. `None` is the pre-#12 behaviour — every entrant
+    /// The market's **evolutionary parameters** (P12): success-weighted
+    /// inheritance with mutation. `None` is the fixed prior — every entrant
     /// drawn from the fixed `population` prior, which prunes but never converges.
     pub inheritance: Option<Inheritance>,
 }
@@ -3254,7 +3254,7 @@ pub fn committed_capital(observed_return: f64, supply: &CapitalSupply) -> f64 {
     ((observed_return - supply.hurdle_return) / supply.marginal_return_slope).max(0.0)
 }
 
-/// The **exogenous market-yield process** (#9): a mean-reverting AR(1) interest-rate
+/// The **exogenous market-yield process** (read by P1.3 and P1.4): a mean-reverting AR(1) interest-rate
 /// path that capital and premium float earn their investment return at.
 ///
 /// The yield is exogenous by design, not by simplification — the interest-rate
@@ -3295,7 +3295,7 @@ pub fn next_yield(current: f64, process: &YieldProcess, rng: &mut Rng) -> f64 {
 }
 
 /// The **investment income** a syndicate earns over one year at the exogenous
-/// market `rate` (#9): its `opening_capital` earns the full year, and the year's
+/// market `rate`: its `opening_capital` earns the full year, and the year's
 /// premium **float** — the net underwriting flow written and run off across the
 /// year, so held for half of it on average — earns
 /// [`FLOAT_EARNING_FRACTION`] of it.
@@ -3309,7 +3309,7 @@ pub fn investment_income(rate: f64, opening_capital: f64, underwriting_result: f
 }
 
 /// The fraction of a year the **premium float** earns its investment return for
-/// (#9). Premium is written and losses run off across the year rather than at its
+/// Premium is written and losses run off across the year rather than at its
 /// start, so on average the year's net underwriting flow is held for half of it,
 /// while opening capital earns the full year.
 pub const FLOAT_EARNING_FRACTION: f64 = 0.5;
@@ -3590,12 +3590,12 @@ pub struct YearReport {
     /// the AvT and headroom aggregates above).
     pub solvent_count: usize,
     /// Syndicates formed at the start of this year — lagged capital coming online
-    /// along the supply curve (#8). Zero in a market with no capital supply wired.
+    /// along the supply curve (P6). Zero in a market with no capital supply wired.
     pub entrants: usize,
     /// Syndicates that hit the **zero floor this year** — solvent at the year's
     /// opening and in runoff at its close. The clustering of this count in time is
     /// what makes a correlated failure visible as *systemic* rather than as a run
-    /// of unlucky individuals (#14).
+    /// of unlucky individuals (P14).
     pub insolvencies: usize,
     /// Mean post-distribution capacity headroom across solvent syndicates.
     pub mean_headroom: f64,
@@ -3604,8 +3604,8 @@ pub struct YearReport {
     /// Number of layers bound this year.
     pub placements: usize,
     /// Mean number of subscribing syndicates on a layer bound this year — the
-    /// **panel-size** reading. Granularity is what post-cat concentration (#7) is
-    /// defined on and what gives herding (#3) a population of followers to cluster:
+    /// **panel-size** reading. Granularity is what post-cat concentration (P7) is
+    /// defined on and what gives herding (P3) a population of followers to cluster:
     /// a two-member panel has nowhere for share to move. Zero in a year that bound
     /// nothing.
     pub mean_panel_size: f64,
@@ -3618,7 +3618,7 @@ pub struct YearReport {
     /// Subscriptions bound this year at a firm order **below the subscriber's own
     /// technical view** — a follower writing at the lead's terms on the strength of
     /// who set them. Zero in a market with no price herding; it is the direct
-    /// reading of herding (#3) propagating a lead's price across the panel.
+    /// reading of herding (P3) propagating a lead's price across the panel.
     pub concessive_subscriptions: usize,
     /// Insureds that bought **no cover at all** this year — priced out of every
     /// band they were offered, or offered nothing that placed. Read it with its
@@ -3649,7 +3649,7 @@ pub struct YearReport {
     /// The **limit the insureds actually kept**: the same figure restricted to the
     /// bands that survived [`restructure_tower`]. Below `limit_offered` is a pool
     /// that has shed cover under price without necessarily declining anything
-    /// (#9, and the quantity elasticity that damps the cycle, #1).
+    /// (P9, and the quantity elasticity that damps the cycle, P1).
     pub limit_bound: f64,
     /// The **burning cost of the pool the market actually took on** this year:
     /// the mean realised-over-expected on the broker-presented loss records of the
@@ -3675,7 +3675,7 @@ pub struct YearReport {
     /// Reinsurance recoveries actually received by primaries this year.
     pub reinsurance_recoveries: f64,
     /// Recoveries that were **due but not paid** because a reinsurer ran out of
-    /// capital — the contagion channel (#11). The ceding primaries retain this.
+    /// capital — the contagion channel (P11). The ceding primaries retain this.
     pub reinsurance_shortfall: f64,
     /// How many **distinct primaries** were left short by a reinsurer this year.
     /// A count above one is the correlated secondary shock itself: several cedents
@@ -3685,7 +3685,7 @@ pub struct YearReport {
     /// Reinsurers still solvent at year-end. Zero in a market with no reinsurance.
     pub solvent_reinsurers: usize,
     /// The exogenous market yield this year's investment return was earned at
-    /// (#9). Zero in a market with no yield process wired.
+    /// Zero in a market with no yield process wired.
     pub yield_rate: f64,
     /// Total investment income credited to capital this year — the second half of
     /// the total-return signal agents act on.
@@ -3701,7 +3701,7 @@ pub struct YearReport {
     pub distributions: f64,
     /// The **genome distribution** at year-end, across the solvent population —
     /// the traits selection acts on, so a long run's convergence toward its
-    /// attractor is legible from the emission itself (#12).
+    /// attractor is legible from the emission itself (P12).
     pub mean_hurdle_rate: f64,
     /// Population standard deviation of the hurdle rate: the *width* of the genome
     /// distribution, which is what tells a diffusing population from a converged
@@ -3781,7 +3781,7 @@ pub struct Market {
     panel_size: usize,
     rng: Rng,
     year: usize,
-    /// The capital-supply regime, if this market has endogenous entry wired (#8).
+    /// The capital-supply regime, if this market has endogenous entry wired (P6).
     capital_supply: Option<CapitalSupply>,
     /// Capital that has committed but not yet finished forming: `(year it can
     /// first trade, amount)`.
@@ -3790,9 +3790,9 @@ pub struct Market {
     /// the formation queue and joins the next tranche that can fund one.
     unformed_capital: f64,
     /// The exogenous market-yield regime, if this market has investment income
-    /// wired (#9), together with the current rate and the path's own generator.
+    /// wired, together with the current rate and the path's own generator.
     investment: Option<(YieldProcess, f64, Rng)>,
-    /// The **reinsurers** (#11). They are syndicate agents in every respect — the
+    /// The **reinsurers** (P11). They are syndicate agents in every respect — the
     /// same finite capital with its hard zero floor, the same portfolio tail
     /// measure over a net book of zone lines, the same TP-style pricing, the same
     /// insolvency-into-runoff lifecycle — and are held in their own roster only
@@ -3845,7 +3845,7 @@ impl Market {
         }
     }
 
-    /// Wire the **exogenous market yield** (#9) onto the market: from here on,
+    /// Wire the **exogenous market yield** (read by P1.3 and P1.4) onto the market: from here on,
     /// each year capital and premium float earn an investment return at the
     /// prevailing rate, the income credits capital, and it joins the underwriting
     /// result in the total-return signal that drives distributions and entry.
@@ -3860,22 +3860,22 @@ impl Market {
         self
     }
 
-    /// The market's exogenous yield regime, if investment income is wired (#9).
+    /// The market's exogenous yield regime, if investment income is wired.
     pub fn yield_process(&self) -> Option<YieldProcess> {
         self.investment.as_ref().map(|(p, _, _)| *p)
     }
 
-    /// Wire **endogenous entry** (#8) onto the market: from here on, each year-end
+    /// Wire **endogenous entry** (P6) onto the market: from here on, each year-end
     /// reads the market's own realised return on capital, commits whatever the
     /// rising supply curve offers at that return, and instantiates the resulting
     /// syndicates once they clear the formation lag. Without a supply the pool
-    /// only ever shrinks (through insolvency), which is the pre-#8 behaviour.
+    /// only ever shrinks (through insolvency).
     pub fn with_capital_supply(mut self, supply: CapitalSupply) -> Self {
         self.capital_supply = Some(supply);
         self
     }
 
-    /// Wire **outward reinsurance** (#11) onto the market: a shared pool of
+    /// Wire **outward reinsurance** (P11) onto the market: a shared pool of
     /// finite-capital `reinsurers` and the `programme` every primary buys at
     /// renewal. From here on each primary cedes a layer of its own aggregate
     /// portfolio loss, its exposure limits bind on the resulting net figure, and a
@@ -3927,9 +3927,9 @@ impl Market {
         self.agents[id.0].treaty.as_ref()
     }
 
-    /// The market's capital-supply regime, if endogenous entry is wired (#8).
+    /// The market's capital-supply regime, if endogenous entry is wired (P6).
     /// Set every syndicate's **reserving bias** — the founders' and the entrant
-    /// population's alike — to a single value. The controlled-study lever for #13:
+    /// population's alike — to a single value. The controlled-study lever for P13:
     /// holding the seed and every other genome trait fixed and moving only the
     /// bias makes the optimistic-vs-honest comparison genuinely other-things-equal.
     pub fn with_reserving_bias(mut self, bias: f64) -> Self {
@@ -3970,8 +3970,8 @@ impl Market {
     /// The control lever for both experience-rating channels at once, because `k`
     /// is what turns accumulated evidence into weight: a very large `k` drives
     /// every `Z` to zero, so a risk's broker-presented loss record earns it no
-    /// modifier (#9) and a syndicate's own book earns it no departure from the
-    /// benchmark (#4). Running that arm against the reference is how much of an
+    /// modifier (P9) and a syndicate's own book earns it no departure from the
+    /// benchmark (P4). Running that arm against the reference is how much of an
     /// effect is the *rating mechanism* rather than the heterogeneity underneath
     /// it.
     pub fn with_credibility_k(mut self, k: f64) -> Self {
@@ -3989,7 +3989,7 @@ impl Market {
 
     /// Pin every syndicate's **herding susceptibility** — founders and the entrant
     /// population alike — to one value. The control lever that keeps price herding
-    /// (#3) and cat-model homogeneity (#14) separable: pinning it at zero removes
+    /// (P3) and cat-model homogeneity (P14) separable: pinning it at zero removes
     /// the price channel entirely, so anything that survives is belief.
     pub fn with_herding_susceptibility(mut self, susceptibility: f64) -> Self {
         for agent in self.agents.iter_mut() {
@@ -4001,7 +4001,7 @@ impl Market {
         self
     }
 
-    /// Draw every syndicate's **cat model** from a [`CatBeliefPopulation`] (#14):
+    /// Draw every syndicate's **cat model** from a [`CatBeliefPopulation`] (P14):
     /// the founders on the roster now *and* the entrant population alike, so a
     /// spread/bias sweep reaches the market's initial state and not merely the
     /// syndicates that arrive later.
@@ -4031,7 +4031,7 @@ impl Market {
     /// knob — that is [`with_cat_beliefs`](Self::with_cat_beliefs) — it is a
     /// **regime** knob, and the only thing it changes about the market is the
     /// **composition of the loss cost**: how much of what an insured is buying
-    /// cover against is the attritional component experience rating (#9) is
+    /// cover against is the attritional component experience rating (P9) is
     /// allowed to rate, and how much is the model-anchored catastrophe component it
     /// is not. It consumes nothing from the market's generator, so `1.0` is the
     /// market it was applied to, year for year.
@@ -4083,7 +4083,7 @@ impl Market {
         self.attritional
     }
 
-    /// Set (or clear) the market's **evolutionary parameters** (#12): how new
+    /// Set (or clear) the market's **evolutionary parameters** (P12): how new
     /// capacity inherits its genome from the incumbents that are making money.
     ///
     /// Clearing it (`None`) puts entry back on the fixed population prior, which
@@ -4144,22 +4144,22 @@ impl Market {
 
     /// A syndicate's **genome** — the vector of selectable parameters selection
     /// acts on. Read to observe how the population's genome distribution moves
-    /// over a long run (#12).
+    /// over a long run (P12).
     pub fn genome(&self, id: SyndicateId) -> SyndicateGenome {
         self.agents[id.0].genome
     }
 
     /// A syndicate's **track record**: the exponentially-weighted mean total
     /// return on capital it has earned, and the success measure inheritance
-    /// weights entrants' parents by (#12).
+    /// weights entrants' parents by (P12).
     pub fn realised_return(&self, id: SyndicateId) -> f64 {
         self.agents[id.0].realised_return
     }
 
     /// A syndicate's **own book experience** in the attritional class: the
     /// exposure it has accumulated and how that book has run against the
-    /// benchmark. It is what its credibility blend is built from (#4) — private to
-    /// it, and never the broker-presented loss record that rates a risk (#9).
+    /// benchmark. It is what its credibility blend is built from (P4) — private to
+    /// it, and never the broker-presented loss record that rates a risk (P9).
     pub fn book_experience(&self, id: SyndicateId) -> BookExperience {
         self.agents[id.0].book_experience
     }
@@ -4172,8 +4172,8 @@ impl Market {
     /// A syndicate's **panel share**: the fraction of all limit subscribed across
     /// the market in the year just stepped that this syndicate wrote. It is the
     /// direct reading of how placement share is distributed — and so of how it
-    /// redistributes toward survivors after a catastrophe (#7) and erodes again as
-    /// entrants build broker relationships (#8). Zero before the first year.
+    /// redistributes toward survivors after a catastrophe (P7) and erodes again as
+    /// entrants build broker relationships (P7). Zero before the first year.
     pub fn panel_share(&self, id: SyndicateId) -> f64 {
         let written = |a: &SyndicateAgent| a.book.lines.iter().map(|l| l.net_limit).sum::<f64>();
         let total: f64 = self.agents.iter().map(written).sum();
@@ -4230,7 +4230,7 @@ impl Market {
         // genome drawn from the population distribution, an AvT on the technical
         // floor, and NO broker relationships — every broker's roster scores an
         // unknown syndicate zero, so an entrant is shortlisted rarely at first and
-        // has to build its book over years (the relational half of the lag, #6).
+        // has to build its book over years (the relational half of the lag, P6).
         let mut entrants = 0usize;
         if let Some(supply) = capital_supply.as_ref() {
             let ready: f64 = forming
@@ -4241,7 +4241,7 @@ impl Market {
             forming.retain(|(ready_year, _)| *ready_year > *year);
             if supply.entrant_capital > 0.0 {
                 let count = (ready / supply.entrant_capital).floor() as usize;
-                // Success-weighted inheritance (#12): the pool capital can imitate
+                // Success-weighted inheritance (P12): the pool capital can imitate
                 // is the SOLVENT incumbents and their track records — a syndicate
                 // in runoff has already been culled and cannot seed anything. With
                 // no inheritance wired, or with nothing in the market making
@@ -4300,7 +4300,7 @@ impl Market {
 
         // --- The year's believed catastrophe years ----------------------------
         // Every syndicate draws its believed years ONCE, at renewal, and prices
-        // and assesses the whole year off them (#45). Two things follow. The cost
+        // and assesses the whole year off them. Two things follow. The cost
         // of a Monte-Carlo read stops scaling with the number of quotes, so a
         // trial count that can actually resolve the 1-in-200 the limits bind on is
         // affordable. And the syndicates competing for a band are compared on the
@@ -4327,7 +4327,7 @@ impl Market {
         // sized off its CURRENT capital, from a panel drawn out of the shared
         // reinsurer pool. The panels deliberately OVERLAP: the pool is small and
         // every reinsurer sits on several primaries' treaties, which is the
-        // structure reinsurance contagion needs (#11) — with a private reinsurer
+        // structure reinsurance contagion needs (P11) — with a private reinsurer
         // per primary there is nothing to transmit.
         if let Some(programme) = programme.as_ref() {
             place_outward_programmes(
@@ -4345,28 +4345,28 @@ impl Market {
         let mut placements: Vec<Vec<InsuredPlacement>> = Vec::with_capacity(territories.len());
         let mut bound_layers = 0usize;
         // Subscriptions written at a firm order below the subscriber's own price —
-        // the herding channel (#3) in the act of propagating the lead's terms.
+        // the herding channel (P3) in the act of propagating the lead's terms.
         let mut concessive_subscriptions = 0usize;
         // The panel-composition tally: subscribers summed over bound layers.
         let mut panel_members = 0usize;
         let mut placed_portions = 0.0f64;
-        // The self-selection readout (#9): the attritional exposure the market takes
+        // The self-selection readout (P9): the attritional exposure the market takes
         // on, and how heavily the risks carrying it have been burning. Accumulated
         // at binding, off the records as the brokers presented them.
         let mut pool_exposure = 0.0f64;
         let mut pool_burden = 0.0f64;
-        // The band-shedding readout (#9): the limit the market actually put in
+        // The band-shedding readout (P9): the limit the market actually put in
         // front of the insureds, and how much of it they kept. A risk that sheds
         // its worst-value band still buys, so this — not `insured_declines` —
         // is what sees a pool contract under price.
         let mut limit_offered = 0.0f64;
         let mut limit_bound = 0.0f64;
-        // The headroom readout (#9): what the market asked for the whole tower it
+        // The headroom readout (P9): what the market asked for the whole tower it
         // offered, against the willingness-to-pay it was offered against. It is
         // the distance a surcharge has to climb before it prices anyone out.
         let mut offered_price = 0.0f64;
         let mut offered_wtp = 0.0f64;
-        // The rateable-share readout (#9): how much of the loss cost the market
+        // The rateable-share readout (P9): how much of the loss cost the market
         // offered cover on is ATTRITIONAL — the only component an experience
         // modifier may touch, cat being model-anchored. It bounds how far a
         // surcharge can move a price at all.
@@ -4374,7 +4374,7 @@ impl Market {
         let mut offered_loss_cost = 0.0f64;
         let mut sum_ap = 0.0; // premium-weighted actual premium (rate index numerator)
         let mut sum_tp = 0.0; // premium-weighted technical premium (denominator)
-        // The renewal readout (#5): who writes each band bound this year, compared
+        // The renewal readout (P5): who writes each band bound this year, compared
         // with last year's lines once the year is placed.
         let mut lines: Lines = territories
             .iter()
@@ -4420,7 +4420,7 @@ impl Market {
                     shortlist: Vec<SyndicateId>,
                     /// Each follower's OWN price on the band, kept so a subscription
                     /// written below the follower's own technical view — the
-                    /// propagation of the lead's price (#3) — is countable.
+                    /// propagation of the lead's price (P3) — is countable.
                     follower_views: Vec<(SyndicateId, f64)>,
                     /// The industry benchmark attritional loss cost on the band —
                     /// what a share of it is expected to burn, and so the exposure
@@ -4449,7 +4449,7 @@ impl Market {
                     let lead_id = shortlist[0];
                     // The submission carries the broker-presented loss record, so
                     // the lead and every follower quoting this band rate it off the
-                    // SAME history (#9). What differs between them is their own
+                    // SAME history (P9). What differs between them is their own
                     // credibility `k`, not their data.
                     let risk = LayerExposure {
                         layer: band,
@@ -4472,7 +4472,7 @@ impl Market {
                     // The lead quotes blind: firm order = its TP · AvT.
                     let lead = &agents[lead_id.0];
                     // The credibility blend is the lead's OWN book against the
-                    // industry benchmark (#4) — what it has written and what that
+                    // industry benchmark (P4) — what it has written and what that
                     // book has burnt, not a constant.
                     let lead_experience = lead.book_experience.against(attr_mean);
                     let lead_tp = technical_premium_from(
@@ -4537,11 +4537,11 @@ impl Market {
                             // content the blend reads: a syndicate that has written
                             // little has little to be confident about, and anchors
                             // harder on a reputable lead.
-                            // NOTE: still the pre-#36 constant. Feeding the
-                            // follower's real accumulated volume in here changes how
-                            // hard a mature syndicate herds — a change to the herding
-                            // channel (#3), not to experience rating — so it is left
-                            // where #31 put it.
+                            // NOTE: the volume here is a fixed constant, not the
+                            // follower's accumulated volume. Feeding the real volume
+                            // in would change how hard a mature syndicate herds — a
+                            // change to the herding channel (P3), not to experience
+                            // rating — so the two stay apart.
                             let own_confidence =
                                 credibility(10.0, agent.genome.pricing.credibility_k);
                             let w = follower_weight(
@@ -4553,7 +4553,7 @@ impl Market {
                             // w moves the ACCEPTANCE THRESHOLD, not the price paid: the
                             // anchored quote is carried for reporting, but what decides
                             // subscription is how far below its own view the follower
-                            // will write at the lead's terms (#3).
+                            // will write at the lead's terms (P3).
                             let reservation_price =
                                 acceptance_threshold(own_price, w, HERDING_CONCESSION);
                             follower_views.push((id, own_price));
@@ -4604,7 +4604,7 @@ impl Market {
 
                 // Elastic demand: the insured fits its tower to its WTP, dropping the
                 // worst value-for-money bands when the market hardens (the cycle
-                // damper, #1).
+                // damper, P1).
                 let wtp = insured.risk_aversion * expected_total;
                 offered_price += offers.iter().map(|o| o.price).sum::<f64>();
                 offered_wtp += wtp;
@@ -4689,7 +4689,7 @@ impl Market {
         }
 
         // How many risks bought nothing at all: the exit the pool self-selects
-        // through (#9), read straight off who ended renewal without a tower.
+        // through (P9), read straight off who ended renewal without a tower.
         let insured_declines: usize = territories
             .iter()
             .enumerate()
@@ -4700,7 +4700,7 @@ impl Market {
         } else {
             0.0
         };
-        // Renewal retention (#5): of last year's lines, the share the same
+        // Renewal retention (P5): of last year's lines, the share the same
         // syndicate writes again on the same insured's same band. A band shed, an
         // insured lost, or a syndicate replaced on the panel all count against it.
         let (expiring, retained) = last_lines
@@ -4792,7 +4792,7 @@ impl Market {
         // `min(share, capital)` and the unpaid remainder falls back on the CEDING
         // PRIMARY — a different path from primary insolvency, where the shortfall
         // falls on the insured. Because reinsurers are shared, one failure strips
-        // expected recoveries from several primaries in the same instant (#11).
+        // expected recoveries from several primaries in the same instant (P11).
         let mut total_recoveries = 0.0;
         let mut total_shortfall = 0.0;
         let mut cedents_short = 0usize;
@@ -4843,7 +4843,7 @@ impl Market {
             // the syndicate can only estimate.
             let paid = agent.losses;
 
-            // Investment income (#9): opening capital earns a full year at the
+            // Investment income: opening capital earns a full year at the
             // exogenous yield, and the year's premium float — net of the claims
             // actually PAID out of it — earns the part-year it was held for. Float
             // is cash, so an unpaid IBNR reserve does not shrink it.
@@ -4858,7 +4858,7 @@ impl Market {
 
             // The syndicate's own **total-return signal** for the year, per unit of
             // the capital it opened with: underwriting result plus investment
-            // income. It rolls into the track record inheritance reads (#12) — a
+            // income. It rolls into the track record inheritance reads (P12) — a
             // slow mean, so one lucky year does not make a genome the market copies.
             if opening_capitals[i] > 0.0 {
                 let total_return = (agent.premium - paid + income) / opening_capitals[i];
@@ -4866,7 +4866,7 @@ impl Market {
                     + (1.0 - TRACK_RECORD_INERTIA) * total_return;
             }
 
-            // --- The 3-year account rolls (#13) -------------------------------
+            // --- The 3-year account rolls (P13) -------------------------------
             // Open years develop toward the true ultimate, years reaching RITC
             // close, and this year's claims split into settled + IBNR. Every
             // movement is a real capital debit or credit arriving 12 and 24 months
@@ -4956,7 +4956,7 @@ impl Market {
 
         // --- Entry: this year's return commits capital along the supply curve --
         // The signal is the market's OWN realised **total** return on capital:
-        // underwriting result PLUS investment income (#9). It is an observable
+        // underwriting result PLUS investment income. It is an observable
         // market outcome, not a cycle phase: nothing here knows whether the market
         // is hard or soft.
         if let Some(supply) = capital_supply.as_ref() {
@@ -5264,9 +5264,8 @@ pub fn demonstration_genome() -> SyndicateGenome {
         // The tail measure is an empirical order statistic, so its trial count has
         // to clear its own return period: at n trials a 1-in-200 read is the
         // `ceil(0.995·n)`-th of n, which is the sample MAXIMUM for every n below
-        // 200. The reference market ran at 48 (and, before #32, at 120) — both
-        // inside that regime, so its "1-in-200" was the worst of 48 believed years
-        // and biased low against the quantile it claimed to be (#45). 240 puts the
+        // 200, so a "1-in-200" read on fewer trials is the worst of the believed
+        // years and biased low against the quantile it claims to be. 240 puts the
         // read a clear step inside the sample. Cost is paid for by the reusable
         // `TailSample` (drawn once per syndicate per year), not by the trial count.
         exposure: ExposurePolicy {
@@ -5323,7 +5322,7 @@ pub fn demonstration_market(seed: u64) -> Market {
             // Reserving bias is heterogeneous from the start and centred on zero:
             // the founders span optimists and conservatives, so development is
             // real for most of them without the population being systematically
-            // wrong. Selection (#12) is what would move that centre.
+            // wrong. Selection (P12) is what would move that centre.
             reserving_bias: -0.10 + 0.05 * (i % 5) as f64,
             ..demonstration_genome()
         }
@@ -5370,7 +5369,7 @@ pub fn demonstration_market(seed: u64) -> Market {
         // The broker's shortlist has to be long enough to fill a layer at
         // Lloyd's-scale lines and still leave slack for followers that decline on
         // their own exposure limits — but short of the whole market, so routing
-        // stickiness (#5) still selects.
+        // stickiness (P5) still selects.
         14,
         Rng::seeded(seed),
     )
@@ -5385,7 +5384,7 @@ pub fn demonstration_market(seed: u64) -> Market {
         // The fallback prior, used only when nothing in the market is making
         // money: the mid-population genome, jittered across the founders' spread.
         population: GenomePopulation::new(genome_of(1, 0.5), 0.25),
-        // Selection over the genome (#12): entrants inherit from the incumbents
+        // Selection over the genome (P12): entrants inherit from the incumbents
         // that are making money, with enough mutation to keep the population from
         // collapsing to clones. The strength is scaled to the return on capital a
         // syndicate actually earns (a few percent to a few tens of percent), so it
@@ -5396,16 +5395,16 @@ pub fn demonstration_market(seed: u64) -> Market {
         }),
     })
     .with_yield_process(BASELINE_YIELD)
-    // The insured population (#35): the cohort above fixes only how many risks sit
+    // The insured population: the cohort above fixes only how many risks sit
     // in each territory — what they ARE is drawn here, dispersed in size, in
     // willingness-to-pay, and in the loss-proneness of the asset itself. The draw
     // runs on its own generator, so a spread sweep moves the risks and nothing
-    // else, and at zero spread the market is the homogeneous one it was.
+    // else, and at zero spread the market is a homogeneous cohort.
     .with_insured_population(reference_insured_population(seed))
 }
 
 /// The reference market's **insured population**: the population averages the
-/// market has always been calibrated on, dispersed at [`INSURED_SPREAD`]. Its
+/// market is calibrated on, dispersed at [`INSURED_SPREAD`]. Its
 /// generator is seeded off the market seed, so a fresh seed draws a fresh
 /// population of risks as well as a fresh sequence of years.
 pub fn reference_insured_population(seed: u64) -> InsuredPopulation {
@@ -5413,14 +5412,14 @@ pub fn reference_insured_population(seed: u64) -> InsuredPopulation {
         .dispersed(INSURED_SPREAD, seed ^ 0x1D_5E_A5_ED)
 }
 
-/// The reference population's mean sum insured — the value every insured used to
-/// carry, now the average of a dispersed population.
+/// The reference population's mean sum insured — the average of a dispersed
+/// population, and the value every insured carries at zero spread.
 const MEAN_SUM_INSURED: f64 = 100.0;
 
 /// The reference population's mean risk aversion: the WTP loading on expected loss.
 const MEAN_RISK_AVERSION: f64 = 2.0;
 
-/// The reference market's **population spread** (#35): how widely the insureds
+/// The reference market's **population spread**: how widely the insureds
 /// differ. Wide enough that a chronic loss-generator burns a multiple of what a
 /// benign risk does — the signal experience rating has to find — and narrow enough
 /// that the population still averages to the market attritional peril and every
@@ -5429,7 +5428,7 @@ const MEAN_RISK_AVERSION: f64 = 2.0;
 /// the design.
 pub const INSURED_SPREAD: f64 = 0.3;
 
-/// The reference market's **baseline macro environment** (#9): a moderate,
+/// The reference market's **baseline macro environment** (read by P1.3 and P1.4): a moderate,
 /// persistent interest-rate regime. Persistence near 0.85 gives rate regimes that
 /// last several years — the empirical interest-rate cycle the underwriting cycle's
 /// period is documented to track. Like every other constant here it is calibration;
@@ -5448,7 +5447,7 @@ pub const BASELINE_YIELD: YieldProcess = YieldProcess {
 const FOUNDING_CAPITAL: f64 = 280.0;
 
 // ============================================================================
-// The self-selection experiment (#9)
+// The self-selection experiment (P9)
 // ----------------------------------------------------------------------------
 // The instrument the experience-rating diagnosis is read on. Each arm is the
 // reference market with the two STRUCTURAL knobs the diagnosis implicates moved —
@@ -5460,7 +5459,7 @@ const FOUNDING_CAPITAL: f64 = 280.0;
 // construction, not by argument.
 // ============================================================================
 
-/// One **arm** of the self-selection experiment (#9): a regime the reference
+/// One **arm** of the self-selection experiment (P9): a regime the reference
 /// market is moved into so the mechanism can be read where it should be loudest.
 #[derive(Debug, Clone, PartialEq)]
 pub struct SelfSelectionArm {
@@ -5527,7 +5526,7 @@ pub struct SelfSelectionRow {
     /// carries whatever the population is.
     pub unrated_pool_burning_cost: f64,
     /// The **self-selection gap**: unrated less rated. Positive is rating leaving
-    /// the worse risks behind; it is the effect size #9 is claimed on.
+    /// the worse risks behind; it is the effect size P9 is claimed on.
     pub selection_gap: f64,
     /// The share of the offered limit the rated market's pool kept — the
     /// **band-shedding** reading (`1.0` is a pool that bought everything).
@@ -5601,7 +5600,7 @@ pub fn run_self_selection_arm(arm: &SelfSelectionArm, seed: u64, years: usize) -
 }
 
 // ============================================================================
-// The cat-model homogeneity sweep (#14)
+// The cat-model homogeneity sweep (P14)
 // ============================================================================
 
 /// One **arm** of the homogeneity sweep: a setting of the two belief knobs, plus
@@ -5781,7 +5780,7 @@ pub fn run_homogeneity_arm(
         heterogeneity_spread: arm.heterogeneity_spread,
         shared_bias: arm.shared_bias,
     };
-    // Inheritance is switched OFF for the sweep, deliberately: #14 is a controlled
+    // Inheritance is switched OFF for the sweep, deliberately: P14 is a controlled
     // experiment in the belief knobs, and it needs the cat-belief population to
     // govern founders and entrants alike. With success-weighted inheritance live an
     // entrant's belief would come from whichever incumbent happened to prosper, so
@@ -6123,7 +6122,7 @@ mod tests {
 
     #[test]
     fn credibility_differs_between_a_dense_specialist_and_a_thin_generalist() {
-        // Specialist/generalist divergence (#4) is straight from information
+        // Specialist/generalist divergence (P4) is straight from information
         // content: a narrow specialist with dense, low-variance data in its line
         // earns a high Z and trusts its own burning cost; a thin generalist earns
         // a low Z and leans on the industry benchmark — over the SAME own/benchmark
@@ -6454,7 +6453,7 @@ mod tests {
 
     #[test]
     fn the_risks_loss_record_rates_the_attritional_loss_cost_and_never_the_cat_elf() {
-        // Experience rating (#9) at quote time: the broker-presented loss record
+        // Experience rating (P9) at quote time: the broker-presented loss record
         // travelling with the submission scales the ATTRITIONAL half of the loss
         // cost and nothing else. The catastrophe ELF is model-anchored — a benign
         // sample says nothing about a heavy tail — so it is byte-identical however
@@ -6529,7 +6528,7 @@ mod tests {
 
     #[test]
     fn the_layer_position_premium_gradient_emerges_up_a_tower() {
-        // Layer-position premium gradient (#10), derived — never scheduled. Pricing
+        // Layer-position premium gradient (P10), derived — never scheduled. Pricing
         // a vertical tower of equal-limit catastrophe layers over one exposure:
         //
         //   * rate-on-line (TP per unit limit) FALLS as attachment rises — the
@@ -6610,7 +6609,7 @@ mod tests {
 
     #[test]
     fn the_reference_market_resolves_the_return_period_its_limits_bind_on() {
-        // #45. The reference market's exposure limits and its cost-of-capital
+        // The reference market's exposure limits and its cost-of-capital
         // loading both bind on a 1-in-200. A Monte-Carlo estimate of that quantile
         // needs at least as many believed years as the return period, or the rank
         // it reads saturates on the sample maximum and the market is running on a
@@ -6634,7 +6633,7 @@ mod tests {
 
     #[test]
     fn a_tail_measure_read_on_fewer_trials_than_its_return_period_is_only_the_sample_maximum() {
-        // #45. The tail measure is an empirical order statistic: at return period
+        // The tail measure is an empirical order statistic: at return period
         // R over n believed years it reads rank `ceil(n·(1 − 1/R))`. That rank is
         // the LAST one — the sample maximum — for every n below R, so a measure
         // read on fewer trials than its own return period is not a 1-in-R at all.
@@ -6893,7 +6892,7 @@ mod tests {
 
     #[test]
     fn writing_into_one_zone_trips_the_cat_aggregate_while_a_spread_book_does_not() {
-        // Geographic accumulation pressure (#8) emerges from the cat-aggregate
+        // Geographic accumulation pressure (P8) emerges from the cat-aggregate
         // limit, not a hardcoded goal. Repeatedly writing comparable lines into
         // ONE zone accumulates one shared occurrence, driving the return-period
         // net loss up until further risks there are declined; spreading the same
@@ -7899,7 +7898,7 @@ mod tests {
     fn several_brokers_have_heterogeneous_portfolios_and_lead_different_syndicates() {
         // The market has SEVERAL brokers with heterogeneous relationship
         // portfolios — different brokers favour different syndicates, and that
-        // heterogeneity is the network topology herding (#3) and the entry lag (#6)
+        // heterogeneity is the network topology herding (P3) and the entry lag (P6)
         // ride on. Two brokers over the SAME capable roster lead different
         // syndicates, purely from their own relationship books (and they differ in
         // loyalty via inertia).
@@ -7935,7 +7934,7 @@ mod tests {
     fn a_new_entrant_is_occasionally_shortlisted_so_relationships_can_be_built() {
         // New entrants start at zero everywhere, yet must be able to win a little
         // business to build relationships over years (the relational half of the
-        // entry lag, #6). So a zero-relationship syndicate is shortlisted rarely
+        // entry lag, P6). So a zero-relationship syndicate is shortlisted rarely
         // but not never, against an incumbent — weighting, not exclusion.
         let broker = Broker::new(vec![5.0, 0.0], 0.9);
         let capable = [SyndicateId(0), SyndicateId(1)];
@@ -8005,7 +8004,7 @@ mod tests {
     #[test]
     fn the_follower_weight_is_derived_from_confidence_reputation_and_susceptibility() {
         // The herding weight w is DERIVED, never a fixed constant (a fixed weight
-        // would make #3 tautological). It rises when the follower's OWN estimate
+        // would make P3 tautological). It rises when the follower's OWN estimate
         // is low-confidence (thin own data leaning on the lead, the same
         // information-content logic as credibility) and when the LEAD is more
         // reputable, and it is scaled by the follower's per-syndicate herding
@@ -8063,8 +8062,8 @@ mod tests {
         // Belief is NOT overwritten — only the price moves. A follower prices off
         // its OWN cat model, anchors its quote toward a lead, then re-prices: its
         // technical premium is byte-identical, because anchoring touched price
-        // alone (this keeps pricing herding #3 orthogonal to model homogeneity
-        // #14). anchored_quote cannot even see the model — it takes only prices.
+        // alone (this keeps pricing herding P3 orthogonal to model homogeneity
+        // P14). anchored_quote cannot even see the model — it takes only prices.
         let model = cat_model();
         let book = NetBook { lines: vec![] };
         let risk = LayerExposure {
@@ -8107,7 +8106,7 @@ mod tests {
     #[test]
     fn a_follower_declines_on_its_own_exposure_limits_regardless_of_the_lead() {
         // Herding moves price, never capacity discipline: a follower applies its
-        // OWN exposure limits (#4's ExposurePolicy) and may decline regardless of
+        // OWN exposure limits (its ExposurePolicy) and may decline regardless of
         // how attractive the lead quote is. Here a follower already loaded up in a
         // zone trips its cat aggregate, so it declines even though anchoring to the
         // cheap, reputable lead would otherwise be irresistible.
@@ -8225,7 +8224,7 @@ mod tests {
 
     #[test]
     fn a_priced_out_insured_restructures_its_tower_or_declines() {
-        // Demand is price-elastic in QUANTITY (the cycle damper, #1). Facing the
+        // Demand is price-elastic in QUANTITY (the cycle damper, P1). Facing the
         // cleared price per band, the insured buys the whole tower when it fits its
         // WTP budget; when priced out it drops the worst value-for-money band first
         // (raising retention / lowering limit / self-insuring a tranche); and when
@@ -8347,7 +8346,7 @@ mod tests {
 
     #[test]
     fn experience_rating_surcharges_chronic_loss_generators_so_the_pool_self_selects() {
-        // Experience rating (#9) is supply-side pricing on a demand-side attribute:
+        // Experience rating (P9) is supply-side pricing on a demand-side attribute:
         // a syndicate scales its loss-cost estimate for a SPECIFIC risk by that
         // insured's own loss history, credibility-weighted. A clean history earns a
         // credit (modifier < 1), a chronic one a surcharge (modifier > 1), and an
@@ -8404,7 +8403,7 @@ mod tests {
         // Relationship scores update slowly at year-end with broker-level inertia:
         //   new = inertia·old + (1 − inertia)·signal.
         // A single good year barely moves the score (the lag), and that lag is
-        // where renewal stickiness (#5) emerges — it is not a hardcoded stickiness
+        // where renewal stickiness (P5) emerges — it is not a hardcoded stickiness
         // factor.
         let mut broker = Broker::new(vec![0.5], 0.9);
         broker.update_relationship(
@@ -8497,7 +8496,7 @@ mod tests {
 
     #[test]
     fn herding_emerges_as_quote_clustering_behind_a_reputable_lead() {
-        // The #3 emergent test, composing the derived weight and the price anchor:
+        // The P3 emergent test, composing the derived weight and the price anchor:
         // followers with dispersed own beliefs but POOR own info, facing a
         // REPUTABLE lead, derive a high w and cluster their quotes tightly around
         // the lead. The SAME followers, confident in their own estimates (or facing
@@ -8536,7 +8535,7 @@ mod tests {
                 "quote {q} did not cluster near the lead {lead_quote}"
             );
         }
-        // A facsimile of #14-orthogonality: clustering is on PRICE; the dispersion
+        // A facsimile of P14-orthogonality: clustering is on PRICE; the dispersion
         // of underlying beliefs (own_prices) is untouched by the blend.
         assert!(coefficient_of_variation(&own_prices) > spread_clustered);
     }
@@ -9216,7 +9215,7 @@ mod tests {
 
     #[test]
     fn a_mispricing_lead_propagates_its_price_to_the_followers_that_herd() {
-        // The propagation path (#3). The lead underprices — its firm order is 80
+        // The propagation path (P3). The lead underprices — its firm order is 80
         // where the followers' own technical view is 100. Independent followers
         // will not write it: the layer is left short at the lead's own share.
         // Followers that herd take the lead's terms, so the layer fills at a price
@@ -9277,7 +9276,7 @@ mod tests {
 
     #[test]
     fn herding_lets_a_follower_subscribe_to_a_firm_order_below_its_own_price() {
-        // The causal core of #3: the herding weight moves the follower's ACCEPTANCE
+        // The causal core of P3: the herding weight moves the follower's ACCEPTANCE
         // THRESHOLD — how far below its own technical view it will write at a
         // reputable lead's terms — not a quote that is then discarded. Same own
         // price, same firm order: the independent follower declines, the herded one
@@ -9490,11 +9489,11 @@ mod tests {
         );
     }
 
-    // --- Capital lifecycle: endogenous entry (#8) ----------------------------
+    // --- Capital lifecycle: endogenous entry (P6) ----------------------------
 
     #[test]
     fn no_capital_commits_at_or_below_the_hurdle_and_supply_rises_with_the_return() {
-        // #8: entry responds to the market's own observable return along a RISING
+        // P6: entry responds to the market's own observable return along a RISING
         // supply curve — the easiest capital deploys first and the marginal unit
         // demands a progressively higher return. Below the hurdle nothing forms.
         let supply = CapitalSupply {
@@ -9696,9 +9695,9 @@ mod tests {
 
     #[test]
     fn the_reference_market_offers_a_dispersed_population_of_risks() {
-        // The reference market is no longer thirty carbon copies: its insureds
+        // The reference market's thirty insureds are not carbon copies: they
         // differ in the size of the asset, in the asset's own loss-proneness, and
-        // in what they will pay — around the same population averages as before.
+        // in what they will pay — around the population averages.
         let market = demonstration_market(3);
         let insureds: Vec<MarketInsured> = market.insureds().copied().collect();
         assert_eq!(insureds.len(), 30);
@@ -9786,7 +9785,7 @@ mod tests {
     fn the_insured_population_spreads_realised_burning_costs_wide_enough_to_rate_on() {
         // What the dispersion is FOR: over a long run the risks in the market must
         // separate into chronic loss-generators and benign ones, or experience
-        // rating (#9) has only sampling noise to find. Read on the burning cost
+        // rating (P9) has only sampling noise to find. Read on the burning cost
         // each insured actually realises, per unit of sum insured, so the reading
         // is the hazard and not the size of the asset.
         let market = demonstration_market(31);
@@ -9919,7 +9918,7 @@ mod tests {
 
     #[test]
     fn a_syndicate_earns_its_credibility_from_the_book_it_has_actually_written() {
-        // The other experience channel (#4): the credibility blend is the
+        // The other experience channel (P4): the credibility blend is the
         // syndicate's OWN book against an industry benchmark, so the volume `n` in
         // it has to be exposure the syndicate genuinely accumulated and the
         // burning cost has to be what that book genuinely burnt. A syndicate that
@@ -9984,8 +9983,8 @@ mod tests {
         );
         // In BOTH directions — read over the market's whole roster, which is the
         // population the claim is about. Ten founders on one seed are a sample of
-        // it, and after #45 corrected the tail measure the bound pool runs benign
-        // enough that a given decade's founders can all sit one side of the
+        // it, and with a tail measure that resolves its return period the bound
+        // pool runs benign enough that a given decade's founders can all sit one side of the
         // benchmark; the population still straddles it.
         let roster_blends: Vec<AttritionalExperience> = (0..market.roster_size())
             .map(|i| market.book_experience(SyndicateId(i)).against(25.0))
@@ -10002,7 +10001,8 @@ mod tests {
                 .any(|b| b.own_burning_cost < b.benchmark),
             "nobody in the market ran better than the benchmark"
         );
-        // Z now differs across the population at a COMMON k — the stub pinned it.
+        // Z differs across the population at a COMMON k: each syndicate's volume is
+        // its own book's.
         let zs: Vec<f64> = blends.iter().map(|b| credibility(b.volume, 50.0)).collect();
         let z_max = zs.iter().cloned().fold(0.0, f64::max);
         let z_min = zs.iter().cloned().fold(f64::MAX, f64::min);
@@ -10075,7 +10075,7 @@ mod tests {
 
     #[test]
     fn a_chronic_loss_generator_is_surcharged_past_its_willingness_to_pay_and_leaves_the_pool() {
-        // #9 end to end through the market engine, with the catastrophe channel
+        // P9 end to end through the market engine, with the catastrophe channel
         // removed so the reading is unambiguous: a cat-free zone, and syndicates
         // whose cat models agree there is nothing there, so the whole loss cost is
         // the attritional ELF the broker-presented loss record rates.
@@ -10166,7 +10166,7 @@ mod tests {
 
     #[test]
     fn the_cycle_emission_sees_a_tower_shed_a_band_without_the_risk_declining() {
-        // Band-shedding is the observable #9 actually moves. A risk surcharged or
+        // Band-shedding is the observable P9 actually moves. A risk surcharged or
         // hard-priced past its budget sheds its worst value-for-money band and
         // keeps buying the rest, so `insured_declines` — risks that bought
         // NOTHING — can read flat while the pool has genuinely contracted.
@@ -10204,7 +10204,7 @@ mod tests {
 
     #[test]
     fn the_cycle_emission_reads_how_close_the_offered_tower_sits_to_what_the_pool_will_pay() {
-        // Cause (1) of #9's weakness — the market running soft — is a distance,
+        // Cause (1) of P9's weakness — the market running soft — is a distance,
         // and this is the instrument for it: the price of the WHOLE tower the
         // market offered, over the WTP it was offered against. Below 1.0 there is
         // slack, and a surcharge has to climb through all of it before it prices
@@ -10235,7 +10235,7 @@ mod tests {
 
     #[test]
     fn the_cycle_emission_reads_the_attritional_share_of_the_loss_cost_it_offered() {
-        // Cause (2) of #9's weakness: the experience modifier scopes to the
+        // Cause (2) of P9's weakness: the experience modifier scopes to the
         // ATTRITIONAL loss cost only — cat is model-anchored and must never be
         // experience-updated — so how much a surcharge can move the price is
         // bounded by how much of the loss cost is attritional at all. This is the
@@ -10298,7 +10298,7 @@ mod tests {
 
     #[test]
     fn scaling_the_catastrophe_regime_moves_the_loss_cost_composition_and_nothing_else() {
-        // The lever a #9 diagnostic arm is built on: it scales the true cat process
+        // The lever a P9 diagnostic arm is built on: it scales the true cat process
         // and every syndicate's belief about it TOGETHER, so the market stays as
         // well calibrated as it was and only the composition of the loss cost —
         // how much of it is the rateable attritional component — moves. At 1.0 it
@@ -10327,7 +10327,7 @@ mod tests {
 
     #[test]
     fn a_self_selection_arm_runs_the_same_market_rated_and_unrated() {
-        // The instrument the #9 diagnosis is read on: one market, run twice on the
+        // The instrument the P9 diagnosis is read on: one market, run twice on the
         // SAME seed — once rating the broker-presented loss records, once with
         // credibility pinned so high that nothing is rated at all. Both arms see
         // the same population of risks, so none of the gap between them can be
@@ -10361,7 +10361,7 @@ mod tests {
         );
     }
 
-    /// The seed panel the self-selection experiment (#9) is read over, fixed in
+    /// The seed panel the self-selection experiment (P9) is read over, fixed in
     /// advance: every seed in it is counted, and a claim that survives on only some
     /// of them is reported as such rather than filtered.
     const SELECTION_SEEDS: [u64; 8] = [1, 7, 11, 19, 23, 31, 47, 101];
@@ -10613,7 +10613,7 @@ mod tests {
 
     #[test]
     fn a_shared_catastrophe_hardens_exposed_syndicates_headroom_and_avt_together() {
-        // Criterion 5 / #2: a shared occurrence strikes every syndicate exposed to
+        // P2's mechanism: a shared occurrence strikes every syndicate exposed to
         // the zone at once. With the feedback channel silenced to isolate the
         // headroom channel, the correlated capital drawdown collapses EVERY exposed
         // syndicate's headroom together and lifts EVERY one's AvT target above the
@@ -10950,9 +10950,9 @@ mod tests {
 
     #[test]
     fn a_genome_drawn_from_the_population_varies_around_the_population_centre() {
-        // #8 scope guard: an entrant's genome is drawn from the SAME population
+        // P6 scope guard: an entrant's genome is drawn from the SAME population
         // distribution the market was formed from — no survivor-weighted
-        // inheritance, no mutation (that is #12/#14's job). Draws are
+        // inheritance, no mutation (that is selection's job, P12). Draws are
         // heterogeneous and stay inside the population's support.
         let population = GenomePopulation::new(test_genome(0.5), 0.3);
         let mut rng = Rng::seeded(17);
@@ -10988,7 +10988,7 @@ mod tests {
                 g.cat_model.annual_frequency
             );
             // The tail index is *derived* from the believed minimum and mean damage
-            // (the load parameterisation, #14), so the support the spread bounds is
+            // (the load parameterisation, P14), so the support the spread bounds is
             // the mean damage; alpha follows it and ranges wider.
             assert!(
                 within(
@@ -11007,7 +11007,7 @@ mod tests {
 
     #[test]
     fn committed_capital_only_trades_after_the_formation_lag() {
-        // #8: entry is lagged. Capital that commits at the end of a profitable year
+        // P6: entry is lagged. Capital that commits at the end of a profitable year
         // cannot underwrite until it has been through formation, so no entrant
         // appears for `formation_lag` years however attractive the return is.
         let lag = 3;
@@ -11043,7 +11043,7 @@ mod tests {
 
     #[test]
     fn an_entrant_starts_with_fresh_capital_and_no_broker_relationships() {
-        // #8: new capacity instantiates as a NEW syndicate — fresh capital (not a
+        // P6: new capacity instantiates as a NEW syndicate — fresh capital (not a
         // slice of an incumbent's), a genome drawn from the population, and no
         // broker relationships at all, so it must earn its way onto shortlists
         // over years rather than arriving with an incumbent's book.
@@ -11232,7 +11232,7 @@ mod tests {
 
     #[test]
     fn an_entrant_builds_broker_relationships_from_zero_over_the_years() {
-        // #6/#7's relational ramp: an entrant arrives unknown to every broker and
+        // P6/P7's relational ramp: an entrant arrives unknown to every broker and
         // is shortlisted only rarely, but each placement it does win lifts its
         // score — so the survivors' post-cat grip on the panels erodes as entrants
         // build relationships. Nothing grants the entrant a book; it earns one.
@@ -11265,8 +11265,8 @@ mod tests {
     fn the_reference_market_places_layers_across_many_followers() {
         // Real Lloyd's lines run roughly 5-15% with a larger lead line, so a fully
         // placed layer carries a panel of many subscribers. The granularity is not
-        // cosmetic: post-cat concentration (#7) is defined on share redistributing
-        // across a panel, and herding (#3) is a clustering phenomenon that needs a
+        // cosmetic: post-cat concentration (P7) is defined on share redistributing
+        // across a panel, and herding (P3) is a clustering phenomenon that needs a
         // population of followers.
         let mut market = demonstration_market(2024);
         let reports = market.run(30);
@@ -11465,7 +11465,7 @@ mod tests {
 
     #[test]
     fn the_year_report_makes_panel_composition_observable() {
-        // Panel granularity is what post-cat concentration (#7) and herding (#3)
+        // Panel granularity is what post-cat concentration (P7) and herding (P3)
         // are defined on, so the run has to be able to say how many syndicates
         // subscribed to the average bound layer.
         let mut market = demonstration_market(2024);
@@ -11739,7 +11739,7 @@ mod tests {
 
     #[test]
     fn a_yield_process_reverts_toward_its_long_run_mean() {
-        // #9: the market yield is EXOGENOUS and mean-reverting — a macro input the
+        // The market yield is EXOGENOUS and mean-reverting — a macro input the
         // market responds to, never a phenomenon the market generates. With the
         // shock silenced, the AR(1) recursion is pure reversion: each step closes
         // `1 - persistence` of the gap to the long-run mean, and the level walks
@@ -11780,7 +11780,7 @@ mod tests {
 
     #[test]
     fn a_volatile_yield_path_is_stationary_around_its_mean_and_reproducible_from_its_seed() {
-        // #9: with the shock live the path is a stationary AR(1) — it wanders on
+        // With the shock live the path is a stationary AR(1) — it wanders on
         // both sides of the long-run mean, its sample mean sits near it, and its
         // dispersion matches the stationary standard deviation
         // `volatility / sqrt(1 - persistence^2)`. Being seeded, the whole macro
@@ -11840,7 +11840,7 @@ mod tests {
 
     #[test]
     fn capital_and_float_earn_an_investment_return_at_the_exogenous_yield() {
-        // #9 tracer: wire an exogenous yield onto the market and capital earns on
+        // Tracer: wire an exogenous yield onto the market and capital earns on
         // it. Two runs of the SAME market off the SAME seed differ in nothing but
         // the macro environment — the yield path has its own stream, so every
         // underwriting draw is identical — and the invested market ends richer.
@@ -11888,13 +11888,13 @@ mod tests {
 
     #[test]
     fn distributions_release_profit_on_the_total_return_not_underwriting_alone() {
-        // #9: the profitability capital providers are paid out of is underwriting
+        // The profitability capital providers are paid out of is underwriting
         // PLUS investment return. Over a single year the two runs' underwriting is
         // bit-identical (the yield path has its own stream), so the ONLY difference
         // is the income credited. Were distributions blind to it, every penny of
         // income would be retained and the capital gap would equal the income
         // exactly; because they read the total return, part of it is released.
-        // The release is gated by RITC (#13), so the run is carried to the close of
+        // The release is gated by RITC (P13), so the run is carried to the close of
         // the first underwriting year account before the capital gap is read.
         let flat = YieldProcess {
             mean: 0.08,
@@ -11924,7 +11924,7 @@ mod tests {
 
     #[test]
     fn entry_commits_capital_on_the_total_return_so_a_high_yield_regime_funds_entrants() {
-        // #9 × #8: the return fresh capital reads off the supply curve is the
+        // Investment income meets entry (P6): the return fresh capital reads off the supply curve is the
         // market's TOTAL return — underwriting plus investment. With the supply
         // hurdle set above what this market's underwriting alone ever earns, no
         // capital commits in a zero-yield world; the same market under a high-yield
@@ -12138,7 +12138,7 @@ mod tests {
 
     #[test]
     fn opening_capital_earns_the_full_year_and_premium_float_only_the_part_it_is_held() {
-        // #9: what actually earns. Capital is on the balance sheet from day one and
+        // What actually earns. Capital is on the balance sheet from day one and
         // earns the whole year; the year's net underwriting flow is written and run
         // off across the year, so it earns the float fraction of it. A loss year
         // deep enough to consume the float earns nothing rather than paying a
@@ -12295,7 +12295,7 @@ mod tests {
         // Every founder books the truth, so nothing develops while the market is
         // the founders. (Entrants are a separate matter: inheritance mutates the
         // bias additively off its parent's, so the first entrant's own years do
-        // develop a little. That is #12 working, not a reserving artefact — the
+        // develop a little. That is P12 working, not a reserving artefact — the
         // claim here is about the reserver, so it is read before entry.)
         let first_entrant = base
             .iter()
@@ -12363,7 +12363,7 @@ mod tests {
 
     #[test]
     fn adverse_development_hardens_a_cat_free_year_with_no_fresh_catastrophe() {
-        // #13: the second shock. A catastrophe lands in year 0 and the syndicate
+        // P13: the second shock. A catastrophe lands in year 0 and the syndicate
         // under-reserves the IBNR half of it. The next two years see NO fresh
         // catastrophe at all — yet the estimate's true-up debits capital again,
         // collapsing headroom further and lifting the AvT target the syndicate
@@ -12879,7 +12879,7 @@ mod tests {
 
     #[test]
     fn a_shared_reinsurers_insolvency_strips_recoveries_from_several_primaries_at_once() {
-        // Reinsurance contagion (#11), mechanism first. Two primaries cede to the
+        // Reinsurance contagion (P11), mechanism first. Two primaries cede to the
         // SAME reinsurer. A bad year exhausts it on the first primary's treaty, and
         // the second — whose GROSS book was well controlled, comfortably inside its
         // own capital once the recovery it had bought is counted — is left holding
@@ -12928,18 +12928,18 @@ mod tests {
             "the counterparty failure, not its own book, put B into runoff"
         );
     }
-    /// A market built to make reinsurance contagion (#11) legible: primaries close
+    /// A market built to make reinsurance contagion (P11) legible: primaries close
     /// enough to the edge that a lost recovery matters, a heavy-tailed cat process,
     /// and a **small shared pool** of reinsurers whose cat model understates the
     /// truth (thin tail, low frequency), so they underprice the treaties they write.
     /// The only lever the arms differ on is the reinsurers' **capital**.
     fn contagion_scenario(seed: u64, reinsurer_capital: f64) -> Market {
         // The stress this scenario needs — a cat load heavy enough that a stripped
-        // recovery actually topples a cedent — was re-cut when the price-herding
-        // channel went live (#31): followers now subscribe to firm orders they used
-        // to reject, so the primaries carry more premium into the shock and the old
-        // peril (frequency 0.4, tail 1.15) no longer floors one. Only the peril's
-        // frequency and tail move, and both arms see exactly the same peril, so the
+        // recovery actually topples a cedent — is frequency 0.5, tail 1.0.
+        // Followers subscribe to firm orders below their own price, so the
+        // primaries carry more premium into the shock, and a lighter peril
+        // (frequency 0.4, tail 1.15) floors none of them. Only the peril's frequency
+        // and tail are set here, and both arms see exactly the same peril, so the
         // controlled comparison — capital, and nothing else — is untouched.
         let (primary_capital, alpha, freq) = (100.0, 1.0, 0.5);
         let n = 8usize;
@@ -13179,7 +13179,7 @@ mod tests {
         reader.record();
     }
 
-    // --- Cat-model homogeneity as systemic risk (#14) ------------------------
+    // --- Cat-model homogeneity as systemic risk (P14) ------------------------
 
     #[test]
     fn a_calibrated_belief_population_draws_the_centre_exactly() {
@@ -13779,14 +13779,14 @@ mod tests {
         }
     }
 
-    // --- Selection over the genome: inheritance + mutation (#12) -------------
+    // --- Selection over the genome: inheritance + mutation (P12) -------------
 
     #[test]
     fn an_entrant_genome_is_inherited_from_a_profitable_incumbent_not_the_prior() {
-        // #12: new capacity adopts the parameters of incumbents that are making
+        // P12: new capacity adopts the parameters of incumbents that are making
         // money — capital follows what works. With mutation switched off and a
         // single profitable incumbent, the entrant is that incumbent's genome,
-        // NOT a draw from the population prior it would have come from under #8.
+        // NOT a draw from the population prior it would have come from without inheritance.
         let winner = test_genome(0.9);
         let prior = GenomePopulation::new(test_genome(0.2), 0.0);
         let inheritance = Inheritance {
@@ -13805,7 +13805,7 @@ mod tests {
     #[test]
     fn a_loss_making_incumbent_is_never_a_parent_and_an_unprofitable_market_falls_back_to_the_prior()
      {
-        // #12: inheritance is success-weighted, so a genome that lost money cannot
+        // P12: inheritance is success-weighted, so a genome that lost money cannot
         // seed new capacity however common it is. And when NOTHING in the market is
         // making money there is no success to imitate — the entrant comes off the
         // population prior rather than copying a failure.
@@ -13838,7 +13838,7 @@ mod tests {
 
     #[test]
     fn inheritance_weighting_controls_how_hard_the_draw_crowds_onto_the_best_performer() {
-        // #12: `selection_strength` is the market-level knob on how sharply capital
+        // P12: `selection_strength` is the market-level knob on how sharply capital
         // chases the winners. At zero the profitable pool is imitated uniformly;
         // raised, the draw crowds onto the incumbent with the strongest realised
         // return — the same pool, a different selection pressure.
@@ -13877,7 +13877,7 @@ mod tests {
 
     #[test]
     fn mutation_varies_the_whole_inherited_genome_without_moving_it_off_the_parent() {
-        // #12: inheritance without mutation is copying, and a population of clones
+        // P12: inheritance without mutation is copying, and a population of clones
         // gives selection nothing left to act on. Mutation perturbs EVERY selectable
         // trait — pricing, exposure, AvT, distribution, herding, reserving bias and
         // the cat model — by a bounded fraction around the parent's value, so the
@@ -13969,7 +13969,7 @@ mod tests {
 
     #[test]
     fn wired_entry_draws_an_entrant_genome_from_the_incumbents_rather_than_the_prior() {
-        // #12 end-to-end: with inheritance wired, capacity that forms adopts the
+        // P12 end-to-end: with inheritance wired, capacity that forms adopts the
         // parameters of the incumbents that made money. The prior is deliberately
         // set to a genome no incumbent holds, so an entrant that resembles the
         // incumbents cannot have come off the prior.
@@ -14005,7 +14005,7 @@ mod tests {
         }
 
         // Control: the same market with inheritance switched off replenishes from
-        // the fixed prior, which is exactly what #12 says cannot converge.
+        // the fixed prior, which is exactly what P12 says cannot converge.
         let mut from_prior = small_market(5).with_capital_supply(supply(None));
         let incumbents = from_prior.roster_size();
         from_prior.run(10);
@@ -14024,7 +14024,7 @@ mod tests {
 
     #[test]
     fn a_syndicates_track_record_starts_empty_and_accumulates_from_its_own_total_return() {
-        // #12: the success measure inheritance weights on is the syndicate's OWN
+        // P12: the success measure inheritance weights on is the syndicate's OWN
         // total-return signal, accumulated slowly. A syndicate that has not traded
         // a year yet has no record at all, so fresh capacity cannot seed further
         // capacity off a track record it has not earned.
@@ -14092,7 +14092,7 @@ mod tests {
     #[test]
     fn the_reference_market_evolves_its_genome_by_default() {
         // The configuration both slow genome tests below rest on, kept in the
-        // fast lane so it blocks: entry inherits from survivors (#12).
+        // fast lane so it blocks: entry inherits from survivors (P12).
         let inheritance = demonstration_market(7)
             .capital_supply()
             .expect("the reference market has entry wired")
@@ -14333,7 +14333,7 @@ mod tests {
 
     #[test]
     fn the_year_report_carries_the_genome_distribution_so_convergence_can_be_read() {
-        // #12 is closed by a human read of where the genome distribution goes, so
+        // P12 is closed by a human read of where the genome distribution goes, so
         // the per-year emission has to carry it: the population mean of the traits
         // selection acts on, and the width of the distribution around them.
         let mut market = demonstration_market(4);

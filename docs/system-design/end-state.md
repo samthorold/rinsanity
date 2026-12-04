@@ -47,9 +47,9 @@ One hypothesis per row of [§6 *Validation-target metrics*](../lloyds/README.md#
 - **C2.** Cat-loss-year std/mean lies in §6's range (heavy-tailed). *Rule* R (a one-sided range: refuted if the interval lies wholly at or below its bound). *Test* `slow_the_reference_market_reads_against_the_calibration_targets`.
 - **C3.** Premium / TIV (effective ROL) lies in §6's range for direct property. *Rule* R. *Test* `slow_the_reference_market_reads_against_the_calibration_targets`.
 - **C4.** The attritional loss ratio lies in §6's range. *Rule* R; which of §6's two figures (benign, or the richer base) the reference market's base is read against is not yet declared. *Test* `slow_the_reference_market_reads_against_the_calibration_targets`.
-- **C5.** The long-run average combined ratio lies in §6's range. *Rule* R. *Test* none.
-- **C6.** The benign-year combined ratio lies in §6's range. *Rule* R. *Test* none.
-- **C7.** The cat-year combined ratio lies in §6's range. *Rule* R. *Test* none.
+- **C5.** The long-run average combined ratio lies in §6's range. *Rule* R. *Test* `slow_the_reference_market_reads_against_the_calibration_targets`.
+- **C6.** The benign-year combined ratio lies in §6's range. *Rule* R. *Test* `slow_the_reference_market_reads_against_the_calibration_targets`.
+- **C7.** The cat-year combined ratio lies in §6's range. *Rule* R. *Test* `slow_the_reference_market_reads_against_the_calibration_targets`.
 - **C8.** The renewal retention rate lies in §6's range. *Rule* R. *Test* `slow_the_reference_market_reads_against_the_calibration_targets`.
 - **C9.** Insolvencies don't cluster in catastrophe years: each seed's insolvencies per year over a cat year and the two years after it, less its insolvencies per year over the other years, is not above zero (§6 *By major-cat year*: the Central Fund's use did not rise in any of the three natural-cat years read or the two years after each). *Rule* R (a one-sided range: refuted if the interval lies wholly above zero). Three years are not a frequency, so the line is the sign alone; the model's insolvency stands against Lloyd's member failures met by the Central Fund, the unit §6 leaves open. Which cat years count as major is not yet declared (the split above counts every cat year). *Test* none.
 - **C10.** Capacity doesn't fall after a catastrophe: each seed's mean change in market capacity from a cat year to the next is not below zero (§6 *By major-cat year*: capacity rose for the next year in every year with a figure). *Rule* R (a one-sided range: refuted if the interval lies wholly below zero). The capacity measure (solvent capital, or limit offered) and which cat years count as major are not yet declared. *Test* none.
@@ -86,7 +86,7 @@ Coverage map **#4**. **P4.** The model reproduces specialist–generalist diverg
 
 ### P5: relationship stickiness
 
-Coverage map **#5**. **P5.** The model reproduces relationship-driven placement stickiness (§5 #5) from slow, experience-driven relationship scores: share adjusts slowly. *Read in* the reference market, `CYCLE_SEEDS`, 80 years. *Rule* R on renewal retention against §6's range (the quantity C8 reads). *Test* none.
+Coverage map **#5**. **P5.** The model reproduces relationship-driven placement stickiness (§5 #5) from slow, experience-driven relationship scores: share adjusts slowly. *Read in* the reference market, `CYCLE_SEEDS`, 80 years. *Rule* R on renewal retention against §6's range (the quantity C8 reads). *Test* `slow_the_reference_market_reads_against_the_calibration_targets`.
 
 ### P6: counter-cyclical capacity supply
 

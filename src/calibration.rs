@@ -1,5 +1,6 @@
-//! The calibration statistics: what C1–C4 and C8 (`docs/system-design/end-state.md`,
-//! *The reference market is calibrated*) read off one run's `cycle` emission.
+//! The calibration statistics: what C1–C8 (`docs/system-design/end-state.md`,
+//! *The reference market is calibrated*), and P5 through C8's quantity, read
+//! off one run's `cycle` emission.
 //! Each function is one statistic per seed, computed from that seed's years
 //! alone; the slow test reads them over the panel under rule R.
 
@@ -14,6 +15,7 @@ pub struct CalibrationYear {
     pub written_premium: f64,
     pub cat_losses: f64,
     pub attritional_loss_ratio: f64,
+    pub combined_ratio: f64,
     pub renewal_retention: f64,
 }
 
@@ -26,6 +28,7 @@ impl From<&YearReport> for CalibrationYear {
             written_premium: r.written_premium,
             cat_losses: r.cat_losses,
             attritional_loss_ratio: r.attritional_loss_ratio,
+            combined_ratio: r.combined_ratio,
             renewal_retention: r.renewal_retention,
         }
     }
@@ -105,7 +108,19 @@ pub fn attritional_loss_ratio(years: &[CalibrationYear], which: Years) -> f64 {
     )
 }
 
-/// C8: the mean `renewal_retention`, skipping year 0, which has nothing
+/// C5 (every year), C6 (benign years) and C7 (cat years): the mean of the
+/// emission's `combined_ratio` over `which` years, on the emission's base
+/// (calendar-year incurred loss, net of reinsurance, over net earned premium).
+pub fn combined_ratio(years: &[CalibrationYear], which: Years) -> f64 {
+    mean(
+        years
+            .iter()
+            .filter(|y| which.admits(y))
+            .map(|y| y.combined_ratio),
+    )
+}
+
+/// C8 (and P5): the mean `renewal_retention`, skipping year 0, which has nothing
 /// expiring and reads 0.
 pub fn renewal_retention(years: &[CalibrationYear]) -> f64 {
     mean(
@@ -152,7 +167,7 @@ mod tests {
         }
     }
 
-    /// Reads C1, C2, C3, C4 and C8 (`docs/system-design/end-state.md`).
+    /// Reads C1–C8 and P5 (`docs/system-design/end-state.md`).
     #[test]
     fn slow_the_reference_market_reads_against_the_calibration_targets() {
         // The reference market over the cycle panel: one statistic per seed for
@@ -233,14 +248,50 @@ mod tests {
         );
         c4.record();
 
-        // C8: renewal retention, ~90–95%.
-        let mut c8 = range_reader(
-            "C8",
-            "mean renewal_retention over years 1.. (of last year's lines, the share the same syndicate writes again on the same band), per seed",
-            &per_seed(&renewal_retention),
-        );
+        // C5–C7: combined ratio, long-run 85–95%, benign 50–70%, cat 100–160%.
+        // Read on the emission's base, which is not changed here (#65): it is
+        // an open question whether that base is §6's.
+        let cr_base = "Base: the emission's combined_ratio, calendar-year incurred loss net of reinsurance (with development on earlier years and IBNR estimates in it) over net earned premium (premium after the expense ratio, plus reinstatements); no expense ratio is added to it, where §6's combined ratio is loss ratio + expense ratio. Not changed here (#65).";
+        for (id, which, years, figure, low, high) in [
+            ("C5", Years::All, "every year", "§6's 85–95%", 0.85, 0.95),
+            (
+                "C6",
+                Years::Benign,
+                "the benign years (cat_events == 0)",
+                "§6's 50–70%",
+                0.50,
+                0.70,
+            ),
+            (
+                "C7",
+                Years::Cat,
+                "the cat years (cat_events > 0)",
+                "§6's 100–160%",
+                1.00,
+                1.60,
+            ),
+        ] {
+            let mut r = range_reader(
+                id,
+                &format!("mean of combined_ratio (incurred loss net of reinsurance over net earned premium, the emission's base) over {years}, per seed"),
+                &per_seed(&|ys| combined_ratio(ys, which)),
+            )
+            .note(cr_base);
+            r.against(figure, Some(low), Some(high));
+            r.record();
+        }
+
+        // C8: renewal retention, ~90–95%. P5 is read under R on the same
+        // quantity against the same range.
+        let retention = per_seed(&renewal_retention);
+        let retention_quantity = "mean renewal_retention over years 1.. (of last year's lines, the share the same syndicate writes again on the same band), per seed";
+        let mut c8 = range_reader("C8", retention_quantity, &retention);
         c8.against("§6's ~90–95%", Some(0.90), Some(0.95));
         c8.record();
+        let mut p5 = range_reader("P5", retention_quantity, &retention)
+            .note("The quantity C8 reads, as the end state declares.");
+        p5.against("§6's ~90–95%", Some(0.90), Some(0.95));
+        p5.record();
     }
 
     fn year(year: usize, cat_events: usize) -> CalibrationYear {
@@ -251,6 +302,7 @@ mod tests {
             written_premium: 0.0,
             cat_losses: 0.0,
             attritional_loss_ratio: 0.0,
+            combined_ratio: 0.0,
             renewal_retention: 0.0,
         }
     }
@@ -297,6 +349,20 @@ mod tests {
         ys[2].attritional_loss_ratio = 0.3;
         assert!((attritional_loss_ratio(&ys, Years::Benign) - 0.25).abs() < 1e-12);
         assert!((attritional_loss_ratio(&ys, Years::All) - 1.4 / 3.0).abs() < 1e-12);
+    }
+
+    #[test]
+    fn c5_to_c7_are_the_mean_combined_ratio_over_every_benign_or_cat_year() {
+        let mut ys = [year(0, 0), year(1, 1), year(2, 0), year(3, 2)];
+        ys[0].combined_ratio = 0.4;
+        ys[1].combined_ratio = 1.5;
+        ys[2].combined_ratio = 0.6;
+        ys[3].combined_ratio = 1.1;
+        assert!((combined_ratio(&ys, Years::All) - 0.9).abs() < 1e-12);
+        assert!((combined_ratio(&ys, Years::Benign) - 0.5).abs() < 1e-12);
+        assert!((combined_ratio(&ys, Years::Cat) - 1.3).abs() < 1e-12);
+        // No year of the kind has no ratio to read.
+        assert!(combined_ratio(&ys[..1], Years::Cat).is_nan());
     }
 
     #[test]

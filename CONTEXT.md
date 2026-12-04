@@ -81,11 +81,26 @@ _Avoid_: reading it as a count of bands; it is weighted by the lines each band c
 _Avoid_: a single blended figure — the distinction is what makes reinsurance contagion expressible.
 
 **Retained shortfall**:
-A recovery a primary was **due but never received**, because the reinsurer ran out of capital. It falls on the **ceding primary** — deliberately a different path from primary insolvency, where the shortfall falls on the *insured*. The retained shortfall is the contagion channel.
+A recovery a primary was **due but never received**, because the reinsurer ran out of capital. It falls on the **ceding primary** — deliberately a different path from primary insolvency, where the **Central Fund** meets the shortfall. The retained shortfall is the contagion channel.
 _Avoid_: calling it a "default loss"; the reinsurer is not in breach, it is exhausted, and liability is several, not joint.
+
+**Insolvency**:
+A syndicate reaching the zero floor. A model syndicate stands for a Lloyd's syndicate together with the corporate member dedicated to it, so its insolvency is that member failing its cash call and the syndicate going into **runoff** at once. Its **shortfall** — the claim shares it can no longer pay — goes to the **Central Fund**, not to the insured.
+_Avoid_: reading a shortfall as a loss to the insured; only a dry Central Fund leaves one unpaid. And applying the term's Central Fund half to a reinsurer, which is not a Lloyd's member here.
+
+**Central Fund levy**:
+The yearly contribution every primary pays the Central Fund, a fixed rate on its gross written premium. A charge on capital, not an expense in the gross-to-net statement.
 
 **Ceded premium**:
 The reinsurance premium a primary pays out — an explicit deduction in the gross-to-net statement between gross written and net earned premium, never folded into a blended expense ratio.
+
+**Net earned premium (NEP)**:
+Gross written premium, reinstatement premiums included, less **ceded premium**: the denominator of every ratio Lloyd's reports. Expenses are not deducted from it.
+_Avoid_: calling the premium a syndicate keeps after expenses (the emission's `gross_premium`) NEP.
+
+**Combined ratio**:
+The **loss ratio** (incurred losses net of reinsurance over **NEP**) plus the **expense ratio** (acquisition and management expenses over the same NEP). Below 1 is an underwriting profit.
+_Avoid_: the loss ratio alone under this name.
 
 **Cat-belief population**:
 The market-level distribution a syndicate's *cat model* is drawn from, held separately from the general genome population so belief dispersion can be varied with every other trait pinned. It governs founders and entrants alike.

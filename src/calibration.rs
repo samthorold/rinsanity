@@ -189,13 +189,19 @@ mod tests {
             panel.iter().map(|ys| f(ys)).collect()
         };
 
-        // C1: annual expected cat loss / TIV, 1–2% (unsourced in §6).
+        // C1: annual expected cat loss / TIV, 0.16–0.69%: Florida commercial
+        // property's hurricane loss cost, statewide to the most exposed county
+        // (§6, FDEM 2009).
         let mut c1 = range_reader(
             "C1",
             "mean over years of cat_losses / tiv (TIV the whole insured cohort; the loss owed in the year it occurred, gross of reinsurance), per seed",
             &per_seed(&cat_loss_to_tiv),
         );
-        c1.against("§6's 1–2% (unsourced)", Some(0.01), Some(0.02));
+        c1.against(
+            "§6's 0.16–0.69% (Florida commercial property, FDEM 2009)",
+            Some(0.0016),
+            Some(0.0069),
+        );
         c1.record();
 
         // C2: the year's cat loss, std/mean over every year, 0.63–1.26: Lloyd's
@@ -228,49 +234,55 @@ mod tests {
         );
         c3.record();
 
-        // C4: attritional loss ratio over every year, 47.1–58.9% of NEP: Lloyd's
-        // ratio excludes major claims in every year. The note carries the
-        // benign years alone.
+        // C4: attritional loss ratio over every year, 35.2–58.9% of gross earned
+        // premium: bounds on Lloyd's ratio gross of reinsurance, the reference
+        // market's basis. Lloyd's ratio excludes major claims in every year.
+        // The note carries the benign years alone.
         let benign_years = per_seed(&|ys| attritional_loss_ratio(ys, Years::Benign));
         let mut c4 = range_reader(
             "C4",
-            "mean of attritional_loss_ratio (attritional loss owed in the year over net earned premium, the emission's base) over every year, per seed",
+            "mean of attritional_loss_ratio (attritional loss owed in the year over net earned premium, which with no outward reinsurance is gross earned premium) over every year, per seed",
             &per_seed(&|ys| attritional_loss_ratio(ys, Years::All)),
         )
         .note(&format!(
-            "Base: net earned premium (gross_premium), as the emission computes it; not changed here (#65). Over the benign years (cat_events == 0) alone: {}.",
+            "Base: net earned premium, the combined ratio's (gross_premium with the expenses added back); the reference market cedes nothing, so it is gross earned premium, the basis of §6's gross bounds. Over the benign years (cat_events == 0) alone: {}.",
             summary(&benign_years)
         ));
-        c4.against("§6's 47.1–58.9% of NEP", Some(0.471), Some(0.589));
+        c4.against(
+            "§6's 35.2–58.9% of gross earned premium (bounds, gross of reinsurance)",
+            Some(0.352),
+            Some(0.589),
+        );
         c4.record();
 
-        // C5–C7: combined ratio, long-run 90.1–99.2%, benign 83.1–102.1%, cat
-        // 91.3–114.0%. Read on §6's definition, the emission's combined_ratio.
+        // C5–C7: combined ratio gross of reinsurance, the reference market's
+        // basis: long-run 82.1–94.8% (ten-year means), benign 73.1–97.9%, cat
+        // 85.2–135.3%. Read on §6's definition, the emission's combined_ratio.
         let cr_base = "Base: the emission's combined_ratio on §6's definition, loss ratio + expense ratio over net earned premium (gross written premium plus reinstatements, less outward reinsurance ceded). The loss ratio is calendar-year incurred loss net of reinsurance, with development on earlier years and IBNR estimates in it; the expense ratio is the model's single expense ratio on what the insureds paid (15% of NEP in a year with no reinstatement or cession).";
         for (id, which, years, figure, low, high) in [
             (
                 "C5",
                 Years::All,
                 "every year",
-                "§6's 90.1–99.2%",
-                0.901,
-                0.992,
+                "§6's 82.1–94.8% (gross of reinsurance)",
+                0.821,
+                0.948,
             ),
             (
                 "C6",
                 Years::Benign,
                 "the benign years (cat_events == 0)",
-                "§6's 83.1–102.1%",
-                0.831,
-                1.021,
+                "§6's 73.1–97.9% (gross of reinsurance)",
+                0.731,
+                0.979,
             ),
             (
                 "C7",
                 Years::Cat,
                 "the cat years (cat_events > 0)",
-                "§6's 91.3–114.0%",
-                0.913,
-                1.140,
+                "§6's 85.2–135.3% (gross of reinsurance)",
+                0.852,
+                1.353,
             ),
         ] {
             let mut r = range_reader(
@@ -283,16 +295,18 @@ mod tests {
             r.record();
         }
 
-        // C8: renewal retention, ~90–95% (unsourced in §6). P5 is read under R
-        // on the same quantity against the same range.
+        // C8: renewal retention, 82–89%: two US commercial insurers' own
+        // retention, 2023–2025 (§6). P5 is read under R on the same quantity
+        // against the same range.
         let retention = per_seed(&renewal_retention);
         let retention_quantity = "mean renewal_retention over years 1.. (of last year's lines, the share the same syndicate writes again on the same band), per seed";
+        let retention_figure = "§6's 82–89% (US commercial insurers, Travelers and CNA)";
         let mut c8 = range_reader("C8", retention_quantity, &retention);
-        c8.against("§6's ~90–95% (unsourced)", Some(0.90), Some(0.95));
+        c8.against(retention_figure, Some(0.82), Some(0.89));
         c8.record();
         let mut p5 = range_reader("P5", retention_quantity, &retention)
             .note("The quantity C8 reads, as the end state declares.");
-        p5.against("§6's ~90–95% (unsourced)", Some(0.90), Some(0.95));
+        p5.against(retention_figure, Some(0.82), Some(0.89));
         p5.record();
     }
 

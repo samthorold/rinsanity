@@ -3728,8 +3728,14 @@ pub struct YearReport {
     /// attritional band away has left the pool even though it still buys a cat
     /// layer. Zero in a year that took on no attritional exposure at all.
     pub pool_burning_cost: f64,
-    /// Total net earned premium this year.
+    /// Total premium the syndicates kept this year, after the expense ratio
+    /// came off what the insureds paid.
     pub gross_premium: f64,
+    /// **Net earned premium** on §6's definition: `gross_premium` with the
+    /// expenses added back (gross written premium less outward reinsurance).
+    /// The base of `combined_ratio`, `loss_ratio` and `attritional_loss_ratio`,
+    /// and of the catastrophe ratio the major-cat split reads (C6, C7, C9).
+    pub net_earned_premium: f64,
     /// Total incurred losses this year, **net** of reinsurance recoveries — the
     /// figure the combined ratio and the total-return signal read.
     pub incurred_losses: f64,
@@ -5169,6 +5175,7 @@ impl Market {
             },
             pool_burning_cost,
             gross_premium: total_premium,
+            net_earned_premium,
             incurred_losses: total_losses,
             // Gross calendar-year incurred is the net figure with the recoveries
             // added back: reserve development and the booking adjustment sit on the
@@ -5234,14 +5241,14 @@ impl YearReport {
     }
 
     /// The CSV header matching [`csv_row`](Self::csv_row), column for column.
-    pub const CSV_HEADER: &'static str = "year,mean_avt,avt_spread,rate_index,combined_ratio,loss_ratio,solvent_count,entrants,insolvencies,mean_headroom,cat_events,placements,mean_panel_size,mean_placed_portion,concessive_subscriptions,insured_declines,limit_offered,limit_bound,offered_price_to_wtp,attritional_share,pool_burning_cost,gross_premium,incurred_losses,gross_incurred_losses,ceded_premium,reinsurance_recoveries,reinsurance_shortfall,cedents_short,solvent_reinsurers,yield_rate,investment_income,reserve_development,outstanding_reserves,distributions,mean_hurdle_rate,hurdle_rate_spread,mean_share_appetite,mean_reserving_bias,mean_herding_susceptibility,tiv,written_premium,cat_losses,attritional_losses,attritional_loss_ratio,renewal_retention,band_renewal,central_fund_balance,central_fund_levy,central_fund_payments,central_fund_unpaid";
+    pub const CSV_HEADER: &'static str = "year,mean_avt,avt_spread,rate_index,combined_ratio,loss_ratio,solvent_count,entrants,insolvencies,mean_headroom,cat_events,placements,mean_panel_size,mean_placed_portion,concessive_subscriptions,insured_declines,limit_offered,limit_bound,offered_price_to_wtp,attritional_share,pool_burning_cost,gross_premium,incurred_losses,gross_incurred_losses,ceded_premium,reinsurance_recoveries,reinsurance_shortfall,cedents_short,solvent_reinsurers,yield_rate,investment_income,reserve_development,outstanding_reserves,distributions,mean_hurdle_rate,hurdle_rate_spread,mean_share_appetite,mean_reserving_bias,mean_herding_susceptibility,tiv,written_premium,cat_losses,attritional_losses,attritional_loss_ratio,renewal_retention,band_renewal,central_fund_balance,central_fund_levy,central_fund_payments,central_fund_unpaid,net_earned_premium";
 
     /// The year's diagnostics as ordered `(column, value)` pairs — the single
     /// source of truth for column order and per-field formatting that both
     /// [`csv_row`](Self::csv_row) and [`reports_to_json`] render from, so the CSV
     /// and JSON emissions can never drift out of sync. Every value is a bare JSON
     /// number (no quoting needed); the keys match [`CSV_HEADER`](Self::CSV_HEADER).
-    fn columns(&self) -> [(&'static str, String); 50] {
+    fn columns(&self) -> [(&'static str, String); 51] {
         [
             ("year", self.year.to_string()),
             ("mean_avt", format!("{:.6}", self.mean_avt)),
@@ -5358,6 +5365,10 @@ impl YearReport {
             (
                 "central_fund_unpaid",
                 format!("{:.6}", self.central_fund_unpaid),
+            ),
+            (
+                "net_earned_premium",
+                format!("{:.6}", self.net_earned_premium),
             ),
         ]
     }
@@ -13091,6 +13102,30 @@ mod tests {
             );
         }
         assert!(header_has("attritional_loss_ratio"));
+    }
+
+    #[test]
+    fn the_emission_carries_net_earned_premium_the_base_of_every_ratio() {
+        // The major-cat split reads cat_losses over net earned premium, so the
+        // emission carries NEP itself: `gross_premium` with the expenses (15%
+        // of what the insureds paid) added back, the base of every ratio.
+        let reports = small_market(3).run(8);
+        for r in &reports {
+            let nep = r.gross_premium + 0.15 * r.written_premium;
+            assert!(
+                (r.net_earned_premium - nep).abs() < 1e-9,
+                "year {}: {} against {nep}",
+                r.year,
+                r.net_earned_premium
+            );
+            assert!(
+                (r.attritional_loss_ratio * r.net_earned_premium - r.attritional_losses).abs()
+                    < 1e-9,
+                "year {}: the attritional loss ratio is on the emitted NEP",
+                r.year
+            );
+        }
+        assert!(header_has("net_earned_premium"));
     }
 
     #[test]

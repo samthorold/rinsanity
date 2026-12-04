@@ -1,4 +1,4 @@
-//! The calibration statistics: what C1–C8 (`docs/system-design/end-state.md`,
+//! The calibration statistics: what C1–C9 (`docs/system-design/end-state.md`,
 //! *The reference market is calibrated*), and P5 through C8's quantity, read
 //! off one run's `cycle` emission.
 //! Each function is one statistic per seed, computed from that seed's years
@@ -10,47 +10,107 @@ use crate::YearReport;
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct CalibrationYear {
     pub year: usize,
-    pub cat_events: usize,
     pub tiv: f64,
     pub written_premium: f64,
+    pub net_earned_premium: f64,
     pub cat_losses: f64,
     pub attritional_loss_ratio: f64,
     pub combined_ratio: f64,
     pub renewal_retention: f64,
+    pub insolvencies: usize,
+    pub solvent_count: usize,
 }
 
 impl From<&YearReport> for CalibrationYear {
     fn from(r: &YearReport) -> Self {
         CalibrationYear {
             year: r.year,
-            cat_events: r.cat_events,
             tiv: r.tiv,
             written_premium: r.written_premium,
+            net_earned_premium: r.net_earned_premium,
             cat_losses: r.cat_losses,
             attritional_loss_ratio: r.attritional_loss_ratio,
             combined_ratio: r.combined_ratio,
             renewal_retention: r.renewal_retention,
+            insolvencies: r.insolvencies,
+            solvent_count: r.solvent_count,
         }
     }
 }
 
-/// Which years a statistic is taken over: every year, the *cat years* (at
-/// least one catastrophe event, `cat_events > 0`) or the *benign years* (none).
+/// The years at the start of each run that are warm-up: they fill the first
+/// trailing mean and are neither major-cat nor benign years.
+pub const WARM_UP_YEARS: usize = 10;
+
+/// A year's kind on the end state's major-cat split.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Years {
-    All,
-    Cat,
+pub enum YearKind {
+    /// One of the first [`WARM_UP_YEARS`] of the run.
+    WarmUp,
+    /// A year that earned nothing, whose catastrophe ratio is undefined.
+    Unread,
+    /// The year's catastrophe loss over net earned premium is above its mean
+    /// over the ten years before.
+    MajorCat,
+    /// At or below that mean.
     Benign,
 }
 
-impl Years {
-    fn admits(self, y: &CalibrationYear) -> bool {
-        match self {
-            Years::All => true,
-            Years::Cat => y.cat_events > 0,
-            Years::Benign => y.cat_events == 0,
-        }
-    }
+/// The year's catastrophe loss over its net earned premium: the model's
+/// counterpart of Lloyd's major claims ratio. `None` in a year that earned
+/// nothing.
+fn cat_ratio(y: &CalibrationYear) -> Option<f64> {
+    (y.net_earned_premium > 0.0).then(|| y.cat_losses / y.net_earned_premium)
+}
+
+/// Each year's kind, the line §6 draws with Lloyd's major claims ratio: a
+/// *major-cat year* is one whose catastrophe ratio is above its trailing
+/// ten-year mean (the ten years before it, those that earned something), a
+/// *benign year* one at or below it. The first [`WARM_UP_YEARS`] are warm-up.
+pub fn major_cat_split(years: &[CalibrationYear]) -> Vec<YearKind> {
+    let ratios: Vec<Option<f64>> = years.iter().map(cat_ratio).collect();
+    (0..years.len())
+        .map(|t| {
+            if t < WARM_UP_YEARS {
+                return YearKind::WarmUp;
+            }
+            let Some(ratio) = ratios[t] else {
+                return YearKind::Unread;
+            };
+            let trailing = mean(ratios[t - WARM_UP_YEARS..t].iter().flatten().copied());
+            if trailing.is_nan() {
+                YearKind::Unread
+            } else if ratio > trailing {
+                YearKind::MajorCat
+            } else {
+                YearKind::Benign
+            }
+        })
+        .collect()
+}
+
+/// Which years a statistic is taken over: every year (the warm-up included),
+/// the *major-cat years* or the *benign years* of [`major_cat_split`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Years {
+    All,
+    MajorCat,
+    Benign,
+}
+
+/// The years of `years` that `which` admits, in order.
+fn select(years: &[CalibrationYear], which: Years) -> Vec<&CalibrationYear> {
+    let kind = match which {
+        Years::All => return years.iter().collect(),
+        Years::MajorCat => YearKind::MajorCat,
+        Years::Benign => YearKind::Benign,
+    };
+    years
+        .iter()
+        .zip(major_cat_split(years))
+        .filter(|(_, k)| *k == kind)
+        .map(|(y, _)| y)
+        .collect()
 }
 
 fn mean(xs: impl IntoIterator<Item = f64>) -> f64 {
@@ -73,9 +133,8 @@ pub fn cat_loss_to_tiv(years: &[CalibrationYear]) -> f64 {
 /// C2: the sample standard deviation of the year's `cat_losses` over its
 /// mean, taken over `which` years. NaN with fewer than two years or no loss.
 pub fn cat_loss_cv(years: &[CalibrationYear], which: Years) -> f64 {
-    let xs: Vec<f64> = years
-        .iter()
-        .filter(|y| which.admits(y))
+    let xs: Vec<f64> = select(years, which)
+        .into_iter()
         .map(|y| y.cat_losses)
         .collect();
     let m = mean(xs.iter().copied());
@@ -101,23 +160,34 @@ pub fn premium_to_tiv(years: &[CalibrationYear]) -> f64 {
 /// premium) over `which` years.
 pub fn attritional_loss_ratio(years: &[CalibrationYear], which: Years) -> f64 {
     mean(
-        years
-            .iter()
-            .filter(|y| which.admits(y))
+        select(years, which)
+            .into_iter()
             .map(|y| y.attritional_loss_ratio),
     )
 }
 
-/// C5 (every year), C6 (benign years) and C7 (cat years): the mean of the
+/// C5 (every year), C6 (benign years) and C7 (major-cat years): the mean of the
 /// emission's `combined_ratio` over `which` years, on §6's definition (loss
 /// ratio plus expense ratio, over net earned premium).
 pub fn combined_ratio(years: &[CalibrationYear], which: Years) -> f64 {
-    mean(
-        years
-            .iter()
-            .filter(|y| which.admits(y))
-            .map(|y| y.combined_ratio),
-    )
+    mean(select(years, which).into_iter().map(|y| y.combined_ratio))
+}
+
+/// C9: insolvencies per syndicate-year over `which` years, the year's
+/// insolvencies summed over the syndicates at risk in it summed. A syndicate
+/// is at risk in a year it opened solvent: the solvent count at the close
+/// plus those that reached the floor in it. NaN with none at risk.
+pub fn insolvency_frequency(years: &[CalibrationYear], which: Years) -> f64 {
+    let (failed, at_risk) = select(years, which)
+        .into_iter()
+        .fold((0usize, 0usize), |(f, n), y| {
+            (f + y.insolvencies, n + y.solvent_count + y.insolvencies)
+        });
+    if at_risk == 0 {
+        f64::NAN
+    } else {
+        failed as f64 / at_risk as f64
+    }
 }
 
 /// C8 (and P5): the mean `renewal_retention`, skipping year 0, which has nothing
@@ -167,7 +237,10 @@ mod tests {
         }
     }
 
-    /// Reads C1–C8 and P5 (`docs/system-design/end-state.md`).
+    /// The end state's major-cat split, as a note states it.
+    const MAJOR_CAT: &str = "a major-cat year is one whose cat_losses over net earned premium is above its mean over the ten years before, a benign year one at or below it; the first ten years are warm-up and neither";
+
+    /// Reads C1–C9 and P5 (`docs/system-design/end-state.md`).
     #[test]
     fn slow_the_reference_market_reads_against_the_calibration_targets() {
         // The reference market over the cycle panel: one statistic per seed for
@@ -206,16 +279,16 @@ mod tests {
 
         // C2: the year's cat loss, std/mean over every year, 0.63–1.26: Lloyd's
         // reports its major claims for every year, so every year counts. The
-        // note carries the same statistic over the cat years alone.
-        let cat_years = per_seed(&|ys| cat_loss_cv(ys, Years::Cat));
+        // note carries the same statistic over the major-cat years alone.
+        let major_cat_years = per_seed(&|ys| cat_loss_cv(ys, Years::MajorCat));
         let mut c2 = range_reader(
             "C2",
             "sample std / mean of cat_losses over every year, per seed",
             &per_seed(&|ys| cat_loss_cv(ys, Years::All)),
         )
         .note(&format!(
-            "Every year counts, as Lloyd's major claims are reported for every year. Over the cat years (cat_events > 0) alone: {}.",
-            summary(&cat_years)
+            "Every year counts, as Lloyd's major claims are reported for every year. Over the major-cat years ({MAJOR_CAT}) alone: {}.",
+            summary(&major_cat_years)
         ));
         c2.against("§6's 0.63–1.26", Some(0.63), Some(1.26));
         c2.record();
@@ -245,7 +318,7 @@ mod tests {
             &per_seed(&|ys| attritional_loss_ratio(ys, Years::All)),
         )
         .note(&format!(
-            "Base: net earned premium, the combined ratio's (gross_premium with the expenses added back); the reference market cedes nothing, so it is gross earned premium, the basis of §6's gross bounds. Over the benign years (cat_events == 0) alone: {}.",
+            "Base: net earned premium, the combined ratio's (gross_premium with the expenses added back); the reference market cedes nothing, so it is gross earned premium, the basis of §6's gross bounds. Over the benign years ({MAJOR_CAT}) alone: {}.",
             summary(&benign_years)
         ));
         c4.against(
@@ -258,6 +331,24 @@ mod tests {
         // C5–C7: combined ratio gross of reinsurance, the reference market's
         // basis: long-run 82.1–94.8% (ten-year means), benign 73.1–97.9%, cat
         // 85.2–135.3%. Read on §6's definition, the emission's combined_ratio.
+        // C6 and C7 split the years as §6 splits Lloyd's.
+        let kinds = |kind: YearKind| -> Vec<String> {
+            panel
+                .iter()
+                .map(|ys| {
+                    major_cat_split(ys)
+                        .iter()
+                        .filter(|k| **k == kind)
+                        .count()
+                        .to_string()
+                })
+                .collect()
+        };
+        let split_note = format!(
+            "The split: {MAJOR_CAT}. Major-cat years per seed [{}]; benign years per seed [{}].",
+            kinds(YearKind::MajorCat).join(", "),
+            kinds(YearKind::Benign).join(", ")
+        );
         let cr_base = "Base: the emission's combined_ratio on §6's definition, loss ratio + expense ratio over net earned premium (gross written premium plus reinstatements, less outward reinsurance ceded). The loss ratio is calendar-year incurred loss net of reinsurance, with development on earlier years and IBNR estimates in it; the expense ratio is the model's single expense ratio on what the insureds paid (15% of NEP in a year with no reinstatement or cession).";
         for (id, which, years, figure, low, high) in [
             (
@@ -271,15 +362,15 @@ mod tests {
             (
                 "C6",
                 Years::Benign,
-                "the benign years (cat_events == 0)",
+                "the benign years",
                 "§6's 73.1–97.9% (gross of reinsurance)",
                 0.731,
                 0.979,
             ),
             (
                 "C7",
-                Years::Cat,
-                "the cat years (cat_events > 0)",
+                Years::MajorCat,
+                "the major-cat years",
                 "§6's 85.2–135.3% (gross of reinsurance)",
                 0.852,
                 1.353,
@@ -290,10 +381,36 @@ mod tests {
                 &format!("mean of combined_ratio (loss ratio + expense ratio over net earned premium, §6's definition) over {years}, per seed"),
                 &per_seed(&|ys| combined_ratio(ys, which)),
             )
-            .note(cr_base);
+            .note(&match which {
+                Years::All => cr_base.to_string(),
+                _ => format!("{cr_base} {split_note}"),
+            });
             r.against(figure, Some(low), Some(high));
             r.record();
         }
+
+        // C9: insolvencies per syndicate-year, 0.2–1%: the exact 95% Poisson
+        // interval on the 7 corporate members Lloyd's first supported from the
+        // Central Fund over about 1,500 syndicate-years, 2006–2023 (§6
+        // *Insolvent corporate members by year first named*). A model syndicate
+        // stands for a syndicate and its dedicated member (#74). The note
+        // carries the same frequency over the major-cat and benign years.
+        let mut c9 = range_reader(
+            "C9",
+            "insolvencies over syndicate-years at risk (solvent_count + insolvencies, the syndicates that opened the year solvent), summed over every year, per seed",
+            &per_seed(&|ys| insolvency_frequency(ys, Years::All)),
+        )
+        .note(&format!(
+            "Over the major-cat years alone: {}. Over the benign years alone: {}. {split_note}",
+            summary(&per_seed(&|ys| insolvency_frequency(ys, Years::MajorCat))),
+            summary(&per_seed(&|ys| insolvency_frequency(ys, Years::Benign)))
+        ));
+        c9.against(
+            "§6's 0.2–1% per syndicate-year (Central Fund support to members first named, 2006–2023)",
+            Some(0.002),
+            Some(0.01),
+        );
+        c9.record();
 
         // C8: renewal retention, 82–89%: two US commercial insurers' own
         // retention, 2023–2025 (§6). P5 is read under R on the same quantity
@@ -310,22 +427,89 @@ mod tests {
         p5.record();
     }
 
-    fn year(year: usize, cat_events: usize) -> CalibrationYear {
+    fn year(year: usize) -> CalibrationYear {
         CalibrationYear {
             year,
-            cat_events,
             tiv: 100.0,
             written_premium: 0.0,
+            net_earned_premium: 100.0,
             cat_losses: 0.0,
             attritional_loss_ratio: 0.0,
             combined_ratio: 0.0,
             renewal_retention: 0.0,
+            insolvencies: 0,
+            solvent_count: 10,
         }
+    }
+
+    /// A run whose year `i` has a catastrophe loss of `cat_ratios[i]` of its
+    /// net earned premium (100).
+    fn run(cat_ratios: &[f64]) -> Vec<CalibrationYear> {
+        cat_ratios
+            .iter()
+            .enumerate()
+            .map(|(i, r)| CalibrationYear {
+                cat_losses: r * 100.0,
+                ..year(i)
+            })
+            .collect()
+    }
+
+    /// Ten warm-up years at a cat ratio of 0.1, then four read years: year 10
+    /// (0.2) above its trailing mean 0.1, year 11 (0.0) below, year 12 (0.3)
+    /// above its trailing mean of years 2–11, 0.1, and year 13 (0.0) below.
+    fn split_run() -> Vec<CalibrationYear> {
+        let mut ratios = vec![0.1; WARM_UP_YEARS];
+        ratios.extend([0.2, 0.0, 0.3, 0.0]);
+        run(&ratios)
+    }
+
+    #[test]
+    fn a_major_cat_year_has_a_cat_ratio_above_its_trailing_ten_year_mean_after_a_ten_year_warm_up()
+    {
+        // Year 10 (0.25) is exactly at years 0–9's mean, 0.25: not above it,
+        // so benign, as §6 counts a Lloyd's year at its average. Year 11 (0.5)
+        // is above years 1–10's mean, 0.25. Year 12 (0.27) is above the
+        // warm-up's mean but below years 2–11's, 0.275: the window trails.
+        let mut ratios = vec![0.25; WARM_UP_YEARS];
+        ratios.extend([0.25, 0.5, 0.27]);
+        let ys = run(&ratios);
+        let split = major_cat_split(&ys);
+        assert_eq!(split.len(), ys.len());
+        assert!(
+            split[..WARM_UP_YEARS]
+                .iter()
+                .all(|k| *k == YearKind::WarmUp)
+        );
+        assert_eq!(
+            split[WARM_UP_YEARS..],
+            [YearKind::Benign, YearKind::MajorCat, YearKind::Benign]
+        );
+        // A run no longer than its warm-up has no year to split.
+        assert!(
+            major_cat_split(&ys[..WARM_UP_YEARS])
+                .iter()
+                .all(|k| *k == YearKind::WarmUp)
+        );
+    }
+
+    #[test]
+    fn a_year_that_earned_nothing_has_no_cat_ratio_and_is_neither_kind() {
+        // With no net earned premium the ratio is undefined: the year is not
+        // read, and it drops out of the later years' trailing means.
+        let mut ratios = vec![0.1; WARM_UP_YEARS];
+        ratios.extend([0.2, 0.15]);
+        let mut ys = run(&ratios);
+        ys[WARM_UP_YEARS].net_earned_premium = 0.0;
+        let split = major_cat_split(&ys);
+        assert_eq!(split[WARM_UP_YEARS], YearKind::Unread);
+        // Year 11's trailing mean is years 1–9 alone (0.1), so 0.15 is above it.
+        assert_eq!(split[WARM_UP_YEARS + 1], YearKind::MajorCat);
     }
 
     #[test]
     fn c1_is_the_mean_over_years_of_cat_loss_per_unit_of_tiv() {
-        let mut ys = [year(0, 0), year(1, 1), year(2, 0), year(3, 2)];
+        let mut ys = [year(0), year(1), year(2), year(3)];
         ys[1].cat_losses = 4.0;
         ys[3].cat_losses = 2.0;
         ys[3].tiv = 200.0;
@@ -335,23 +519,24 @@ mod tests {
 
     #[test]
     fn c2_is_the_spread_of_the_years_cat_loss_over_its_mean_on_either_base() {
-        let mut ys = [year(0, 0), year(1, 1), year(2, 0), year(3, 1)];
-        ys[1].cat_losses = 1.0;
-        ys[3].cat_losses = 3.0;
-        // Cat years only: [1, 3], mean 2, sample sd sqrt(2).
-        let cat = cat_loss_cv(&ys, Years::Cat);
-        assert!((cat - 2f64.sqrt() / 2.0).abs() < 1e-12, "{cat}");
+        let ys = split_run();
+        // Major-cat years only: [20, 30], mean 25, sample sd sqrt(50).
+        let major = cat_loss_cv(&ys, Years::MajorCat);
+        assert!((major - 50f64.sqrt() / 25.0).abs() < 1e-12, "{major}");
         // Every year: [0, 1, 0, 3], mean 1, sample sd sqrt(2).
-        let all = cat_loss_cv(&ys, Years::All);
+        let mut every = [year(0), year(1), year(2), year(3)];
+        every[1].cat_losses = 1.0;
+        every[3].cat_losses = 3.0;
+        let all = cat_loss_cv(&every, Years::All);
         assert!((all - 2f64.sqrt()).abs() < 1e-12, "{all}");
         // Fewer than two years, or no loss at all, has no spread to read.
-        assert!(cat_loss_cv(&ys[..2], Years::Cat).is_nan());
-        assert!(cat_loss_cv(&[year(0, 0), year(1, 0)], Years::All).is_nan());
+        assert!(cat_loss_cv(&ys[..WARM_UP_YEARS + 2], Years::MajorCat).is_nan());
+        assert!(cat_loss_cv(&[year(0), year(1)], Years::All).is_nan());
     }
 
     #[test]
     fn c3_is_the_mean_over_years_of_written_premium_per_unit_of_tiv() {
-        let mut ys = [year(0, 0), year(1, 0)];
+        let mut ys = [year(0), year(1)];
         ys[0].written_premium = 3.0;
         ys[1].written_premium = 5.0;
         assert!((premium_to_tiv(&ys) - 0.04).abs() < 1e-12);
@@ -359,33 +544,61 @@ mod tests {
 
     #[test]
     fn c4_is_the_mean_attritional_loss_ratio_over_the_years_it_is_read_in() {
-        let mut ys = [year(0, 0), year(1, 1), year(2, 0)];
-        ys[0].attritional_loss_ratio = 0.2;
-        ys[1].attritional_loss_ratio = 0.9;
-        ys[2].attritional_loss_ratio = 0.3;
+        let mut ys = split_run();
+        for y in ys.iter_mut() {
+            y.attritional_loss_ratio = 0.5;
+        }
+        ys[11].attritional_loss_ratio = 0.2;
+        ys[13].attritional_loss_ratio = 0.3;
         assert!((attritional_loss_ratio(&ys, Years::Benign) - 0.25).abs() < 1e-12);
-        assert!((attritional_loss_ratio(&ys, Years::All) - 1.4 / 3.0).abs() < 1e-12);
+        assert!((attritional_loss_ratio(&ys, Years::All) - 6.5 / 14.0).abs() < 1e-12);
     }
 
     #[test]
-    fn c5_to_c7_are_the_mean_combined_ratio_over_every_benign_or_cat_year() {
-        let mut ys = [year(0, 0), year(1, 1), year(2, 0), year(3, 2)];
-        ys[0].combined_ratio = 0.4;
-        ys[1].combined_ratio = 1.5;
-        ys[2].combined_ratio = 0.6;
-        ys[3].combined_ratio = 1.1;
+    fn c5_to_c7_are_the_mean_combined_ratio_over_every_benign_or_major_cat_year() {
+        let mut ys = split_run();
+        for y in ys.iter_mut() {
+            y.combined_ratio = 0.9;
+        }
+        ys[10].combined_ratio = 1.5;
+        ys[11].combined_ratio = 0.4;
+        ys[12].combined_ratio = 1.1;
+        ys[13].combined_ratio = 0.6;
+        // Every year counts the warm-up: (9.0 + 1.5 + 0.4 + 1.1 + 0.6) / 14.
         assert!((combined_ratio(&ys, Years::All) - 0.9).abs() < 1e-12);
         assert!((combined_ratio(&ys, Years::Benign) - 0.5).abs() < 1e-12);
-        assert!((combined_ratio(&ys, Years::Cat) - 1.3).abs() < 1e-12);
-        // No year of the kind has no ratio to read.
-        assert!(combined_ratio(&ys[..1], Years::Cat).is_nan());
+        assert!((combined_ratio(&ys, Years::MajorCat) - 1.3).abs() < 1e-12);
+        // No year of the kind has no ratio to read: the warm-up is neither.
+        assert!(combined_ratio(&ys[..WARM_UP_YEARS], Years::MajorCat).is_nan());
+        assert!(combined_ratio(&ys[..WARM_UP_YEARS], Years::Benign).is_nan());
     }
 
     #[test]
     fn c8_is_the_mean_renewal_retention_skipping_the_first_year_which_has_nothing_to_renew() {
-        let mut ys = [year(0, 0), year(1, 0), year(2, 0)];
+        let mut ys = [year(0), year(1), year(2)];
         ys[1].renewal_retention = 0.5;
         ys[2].renewal_retention = 0.7;
         assert!((renewal_retention(&ys) - 0.6).abs() < 1e-12);
+    }
+
+    #[test]
+    fn c9_is_insolvencies_over_the_syndicate_years_at_risk() {
+        // A syndicate is at risk in a year it opened solvent: the solvent
+        // count at the close plus those that failed in it.
+        let mut ys = split_run();
+        ys[3].insolvencies = 1;
+        ys[3].solvent_count = 9;
+        ys[10].insolvencies = 2;
+        ys[10].solvent_count = 8;
+        // 3 failures against 14 years of 10 syndicates at risk.
+        assert!((insolvency_frequency(&ys, Years::All) - 3.0 / 140.0).abs() < 1e-12);
+        // The major-cat years 10 and 12: 2 against 20; the benign 11 and 13:
+        // none against 20.
+        assert!((insolvency_frequency(&ys, Years::MajorCat) - 0.1).abs() < 1e-12);
+        assert_eq!(insolvency_frequency(&ys, Years::Benign), 0.0);
+        // No syndicate at risk has no frequency to read.
+        let mut empty = [year(0)];
+        empty[0].solvent_count = 0;
+        assert!(insolvency_frequency(&empty, Years::All).is_nan());
     }
 }

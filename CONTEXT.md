@@ -159,7 +159,7 @@ The share of a layer a syndicate writes **as lead** — its own `target_line` sc
 _Avoid_: reading it as a separate genome trait — it is derived from `target_line`.
 
 **Panel granularity**:
-How finely a layer's limit is divided across its subscribers: many small follower lines against a larger lead line, rather than two large ones. It is the precondition for post-cat concentration (#7), which is *defined* on share redistributing across a panel, for price herding (#3), which needs a population of followers to cluster, and for counter-cyclical capacity supply (#6), which routes through how many syndicates can participate in a placement at all. Its cost is that granular books are diversified books: the market absorbs shocks a lumpy panel could not.
+How finely a layer's limit is divided across its subscribers: many small follower lines against a larger lead line, rather than two large ones. It is the precondition for share redistributing across a panel when a member goes into runoff, for price herding (#3), which needs a population of followers to cluster, and for counter-cyclical capacity supply (#6), which routes through how many syndicates can participate in a placement at all. Its cost is that granular books are diversified books: the market absorbs shocks a lumpy panel could not.
 
 **Placed portion**:
 How much of a layer's limit its panel actually subscribed. Below one is **partial placement** — the insured restructures or retains the gap. At Lloyd's-scale lines a layer fills only when enough followers subscribe, so a placed portion below one is a standing feature of the market, not an edge case.

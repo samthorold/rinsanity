@@ -181,6 +181,45 @@ pub fn directional_outcome(per_seed: &[f64], sign: Sign) -> Outcome {
     }
 }
 
+/// One clause of a line checked on every seed of a panel, given each seed's
+/// failures (counterexamples, for an invariant) in the order of `seeds`. It
+/// holds only if no seed has one; the returned line names each seed that has,
+/// with its count and the first.
+/// Pass it to [`Reader::check`] or [`Reader::check_exact`].
+pub fn on_each_seed(
+    clause: &str,
+    seeds: &[u64],
+    counterexamples: &[Vec<String>],
+) -> (String, bool) {
+    assert_eq!(
+        seeds.len(),
+        counterexamples.len(),
+        "one list of counterexamples per seed"
+    );
+    let failing: Vec<String> = seeds
+        .iter()
+        .zip(counterexamples)
+        .filter(|(_, c)| !c.is_empty())
+        .map(|(seed, c)| format!("seed {seed} ({}, first: {})", c.len(), c[0]))
+        .collect();
+    if failing.is_empty() {
+        (
+            format!("{clause}: holds on all {} seeds", seeds.len()),
+            true,
+        )
+    } else {
+        (
+            format!(
+                "{clause}: fails on {} of {} seeds: {}",
+                failing.len(),
+                seeds.len(),
+                failing.join("; ")
+            ),
+            false,
+        )
+    }
+}
+
 /// One hypothesis's reading, as stored.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Reading {
@@ -224,7 +263,12 @@ pub struct Reader {
     value: Option<f64>,
     interval: Option<(f64, f64)>,
     per_seed: Vec<f64>,
-    checks: Vec<(String, bool)>,
+    /// Each clause, whether it holds, and whether it is a precondition
+    /// ([`Reader::check_precondition`]) rather than a clause of the line.
+    checks: Vec<(String, bool, bool)>,
+    /// Whether an exact clause ([`Reader::check_exact`]) has failed: a
+    /// counterexample, which refutes the reading under any rule.
+    counterexample: bool,
     ranges: Vec<(String, Outcome)>,
     note: String,
 }
@@ -249,6 +293,7 @@ impl Reader {
             interval: None,
             per_seed: Vec::new(),
             checks: Vec::new(),
+            counterexample: false,
             ranges: Vec::new(),
             note: String::new(),
         }
@@ -279,8 +324,29 @@ impl Reader {
     /// One clause of the line, and whether it holds. Returns `holds`, so an
     /// exact clause can be asserted on after the reading is stored.
     pub fn check(&mut self, clause: impl Into<String>, holds: bool) -> bool {
-        self.checks.push((clause.into(), holds));
+        self.checks.push((clause.into(), holds, false));
         holds
+    }
+
+    /// A clause saying the case the rule reads arose at all (S10's path runs
+    /// only where a founder reaches the floor). Recorded as `(precondition)
+    /// <clause>`; if it fails the run checked no case, so the reading can't be
+    /// supported, and it is undecided unless a counterexample refutes it. Never
+    /// refutes by itself, under any rule. Returns `holds`.
+    pub fn check_precondition(&mut self, clause: impl Into<String>, holds: bool) -> bool {
+        self.checks
+            .push((format!("(precondition) {}", clause.into()), holds, true));
+        holds
+    }
+
+    /// An exact (`E`) clause inside a reading whose rule may be another, as S9
+    /// reads its settlement half under E and its pooling half under D. Recorded
+    /// as `(E) <clause>`; if it fails, it is a counterexample and the reading is
+    /// refuted whatever its rule. Returns `holds`, to be asserted on after the
+    /// reading is stored.
+    pub fn check_exact(&mut self, clause: impl Into<String>, holds: bool) -> bool {
+        self.counterexample |= !holds;
+        self.check(format!("(E) {}", clause.into()), holds)
     }
 
     /// Rule R: read the panel interval against one of the domain's figures
@@ -325,8 +391,15 @@ impl Reader {
     }
 
     pub fn reading(&self, commit: &str) -> Reading {
-        let holds: Vec<bool> = self.checks.iter().map(|(_, h)| *h).collect();
+        let holds: Vec<bool> = self
+            .checks
+            .iter()
+            .filter(|(_, _, precondition)| !precondition)
+            .map(|(_, h, _)| *h)
+            .collect();
+        let exercised = self.checks.iter().all(|(_, h, p)| *h || !p);
         let outcome = match self.rule {
+            _ if self.counterexample => Outcome::Refuted,
             Rule::Range => {
                 let first = self.ranges.first().map(|(_, o)| *o);
                 match first {
@@ -345,6 +418,10 @@ impl Reader {
             }
             rule => rule.outcome(&holds),
         };
+        let outcome = match outcome {
+            Outcome::Supported if !exercised => Outcome::Undecided,
+            o => o,
+        };
         Reading {
             hypothesis: self.hypothesis.clone(),
             test: self.test.clone(),
@@ -359,11 +436,9 @@ impl Reader {
                 .ranges
                 .iter()
                 .map(|(figure, o)| format!("{}: {figure}", o.as_str()))
-                .chain(
-                    self.checks.iter().map(|(clause, h)| {
-                        format!("{}: {clause}", if *h { "holds" } else { "fails" })
-                    }),
-                )
+                .chain(self.checks.iter().map(|(clause, h, _)| {
+                    format!("{}: {clause}", if *h { "holds" } else { "fails" })
+                }))
                 .collect(),
             outcome,
             note: self.note.clone(),
@@ -1012,6 +1087,96 @@ mod tests {
         // No direction read: undecided.
         let unread = Reader::new("P8", "slow_t", Rule::Directional, &[1], 80, "q");
         assert_eq!(unread.reading("abc").outcome, Outcome::Undecided);
+    }
+
+    #[test]
+    fn a_clause_checked_on_each_seed_holds_only_if_no_seed_has_a_counterexample() {
+        let (line, holds) = on_each_seed("GUL ≤ SI", &[1, 2, 3], &[vec![], vec![], vec![]]);
+        assert!(holds);
+        assert_eq!(line, "GUL ≤ SI: holds on all 3 seeds");
+
+        let (line, holds) = on_each_seed(
+            "GUL ≤ SI",
+            &[1, 2, 3],
+            &[
+                vec![],
+                vec!["GUL 2 > SI 1".to_string(), "GUL 3 > SI 1".to_string()],
+                vec!["GUL 5 > SI 4".to_string()],
+            ],
+        );
+        assert!(!holds);
+        assert_eq!(
+            line,
+            "GUL ≤ SI: fails on 2 of 3 seeds: seed 2 (2, first: GUL 2 > SI 1); seed 3 (1, first: GUL 5 > SI 4)"
+        );
+    }
+
+    #[test]
+    #[should_panic(expected = "one list of counterexamples per seed")]
+    fn a_clause_checked_on_each_seed_needs_one_list_per_seed() {
+        on_each_seed("c", &[1, 2], &[vec![]]);
+    }
+
+    #[test]
+    fn an_exact_clause_refutes_whatever_the_reading_s_rule() {
+        // S9 reads its pooling half under D and its settlement half under E: a
+        // settlement counterexample refutes it, as E does.
+        let directional = |exact_holds: bool| {
+            let mut r = Reader::new("S9", "slow_t", Rule::Directional, &[1, 2], 40, "q");
+            r.direction("CV change", &[-1.0, -1.1], Sign::Negative);
+            let returned = r.check_exact("capital never below zero", exact_holds);
+            assert_eq!(returned, exact_holds);
+            r.reading("abc")
+        };
+        assert_eq!(directional(true).outcome, Outcome::Supported);
+        let refuted = directional(false);
+        assert_eq!(refuted.outcome, Outcome::Refuted);
+        assert_eq!(
+            refuted.lines.last().map(String::as_str),
+            Some("fails: (E) capital never below zero")
+        );
+
+        // A plain clause that fails beside a holding exact one stays undecided.
+        let mut r = Reader::new("S9", "slow_t", Rule::Directional, &[1, 2], 40, "q");
+        r.direction("CV change", &[-1.0, -1.1], Sign::Negative);
+        r.check_exact("capital never below zero", true);
+        r.check("cover binds", false);
+        assert_eq!(r.reading("abc").outcome, Outcome::Undecided);
+
+        // Under a test line too.
+        let mut t = Reader::new("S9", "slow_t", Rule::TestLine, &[1], 40, "q");
+        t.check("a", true);
+        t.check_exact("b", false);
+        assert_eq!(t.reading("abc").outcome, Outcome::Refuted);
+    }
+
+    #[test]
+    fn a_case_that_never_arises_leaves_an_exact_reading_undecided_not_supported() {
+        // S10's path is read only where a founder reaches the floor: a run where
+        // none does checks no case, which supports nothing and refutes nothing.
+        let exact = |arises: bool, invariant_holds: bool| {
+            let mut r = Reader::new("S10", "slow_t", Rule::Exact, &[1, 2], 10, "q");
+            let returned = r.check_precondition("a founder reaches the floor", arises);
+            assert_eq!(returned, arises);
+            r.check("the floor is absorbing", invariant_holds);
+            r.reading("abc")
+        };
+        assert_eq!(exact(true, true).outcome, Outcome::Supported);
+        let unexercised = exact(false, true);
+        assert_eq!(unexercised.outcome, Outcome::Undecided);
+        assert_eq!(
+            unexercised.lines[0],
+            "fails: (precondition) a founder reaches the floor"
+        );
+        // A counterexample still refutes.
+        assert_eq!(exact(false, false).outcome, Outcome::Refuted);
+        assert_eq!(exact(true, false).outcome, Outcome::Refuted);
+
+        // Under another rule it only blocks supported, as a check does.
+        let mut d = Reader::new("S9", "slow_t", Rule::Directional, &[1, 2], 40, "q");
+        d.direction("a", &[-1.0, -1.1], Sign::Negative);
+        d.check_precondition("the cat process fires", false);
+        assert_eq!(d.reading("abc").outcome, Outcome::Undecided);
     }
 
     #[test]

@@ -47,9 +47,9 @@ One hypothesis per row of [§6 *Validation-target metrics*](../lloyds/README.md#
 - **C2.** Cat-loss-year std/mean lies in §6's range (heavy-tailed). *Rule* R (a one-sided range: refuted if the interval lies wholly at or below its bound). *Test* `slow_the_reference_market_reads_against_the_calibration_targets`.
 - **C3.** Premium / TIV (effective ROL) lies in §6's range for direct property. *Rule* R. *Test* `slow_the_reference_market_reads_against_the_calibration_targets`.
 - **C4.** The attritional loss ratio lies in §6's range. *Rule* R; which of §6's two figures (benign, or the richer base) the reference market's base is read against is not yet declared. *Test* `slow_the_reference_market_reads_against_the_calibration_targets`.
-- **C5.** The long-run average combined ratio lies in §6's range. *Rule* R. *Test* none.
-- **C6.** The benign-year combined ratio lies in §6's range. *Rule* R. *Test* none.
-- **C7.** The cat-year combined ratio lies in §6's range. *Rule* R. *Test* none.
+- **C5.** The long-run average combined ratio lies in §6's range. *Rule* R. *Test* `slow_the_reference_market_reads_against_the_calibration_targets`.
+- **C6.** The benign-year combined ratio lies in §6's range. *Rule* R. *Test* `slow_the_reference_market_reads_against_the_calibration_targets`.
+- **C7.** The cat-year combined ratio lies in §6's range. *Rule* R. *Test* `slow_the_reference_market_reads_against_the_calibration_targets`.
 - **C8.** The renewal retention rate lies in §6's range. *Rule* R. *Test* `slow_the_reference_market_reads_against_the_calibration_targets`.
 
 ## The phenomena
@@ -84,7 +84,7 @@ Coverage map **#4**. **P4.** The model reproduces specialist–generalist diverg
 
 ### P5: relationship stickiness
 
-Coverage map **#5**. **P5.** The model reproduces relationship-driven placement stickiness (§5 #5) from slow, experience-driven relationship scores: share adjusts slowly. *Read in* the reference market, `CYCLE_SEEDS`, 80 years. *Rule* R on renewal retention against §6's range (the quantity C8 reads). *Test* none.
+Coverage map **#5**. **P5.** The model reproduces relationship-driven placement stickiness (§5 #5) from slow, experience-driven relationship scores: share adjusts slowly. *Read in* the reference market, `CYCLE_SEEDS`, 80 years. *Rule* R on renewal retention against §6's range (the quantity C8 reads). *Test* `slow_the_reference_market_reads_against_the_calibration_targets`.
 
 ### P6: counter-cyclical capacity supply
 

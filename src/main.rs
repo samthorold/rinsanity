@@ -269,7 +269,7 @@ fn run_cycle(args: &[String]) -> Result<(), String> {
     // macro environment and nothing else — the underwriting world is untouched.
     let mut market = demonstration_market(seed);
     if bias != 0.0 || spread != 0.0 {
-        // The belief knobs (#14) reach the market only here, at construction: the
+        // The belief knobs (P14) reach the market only here, at construction: the
         // scenario centres the population on the true process and offsets it.
         market = market.with_cat_beliefs(CatBeliefPopulation {
             centre: demonstration_genome().cat_model,
@@ -280,7 +280,7 @@ fn run_cycle(args: &[String]) -> Result<(), String> {
     if let Some(h) = herding {
         market = market.with_herding_susceptibility(h);
     }
-    // Selection over the genome (#12). The reference market evolves by default;
+    // Selection over the genome (P12). The reference market evolves by default;
     // the knobs override its evolutionary parameters, and --no-inheritance puts
     // entry back on the fixed prior — the control the convergence read needs.
     if no_inheritance {
@@ -298,14 +298,14 @@ fn run_cycle(args: &[String]) -> Result<(), String> {
             selection_strength: selection.unwrap_or(base.selection_strength),
         }));
     }
-    // The insured population (#35): how widely the risks in the market differ.
+    // The insured population: how widely the risks in the market differ.
     // Zero puts the market back on a cohort of carbon copies — the control arm.
     if let Some(spread) = insured_spread {
         market = market.with_insured_population(
             reference_insured_population(seed).dispersed(spread, seed ^ 0x1D_5E_A5_ED),
         );
     }
-    // Experience rating's own control arm (#36): pinning k switches the credibility
+    // Experience rating's own control arm (P9, P4): pinning k switches the credibility
     // weight on both channels, so the reference run can be read against a market
     // that rates nothing.
     if let Some(k) = credibility_k {
@@ -332,7 +332,7 @@ fn run_cycle(args: &[String]) -> Result<(), String> {
     Ok(())
 }
 
-/// The homogeneity sweep's machine-readable surface (#14): parse the arm knobs,
+/// The homogeneity sweep's machine-readable surface (P14): parse the arm knobs,
 /// run every arm at every seed on the reference market, and emit one row apiece.
 ///
 /// The knobs reach the market through the belief population only — same seed, same
@@ -429,7 +429,7 @@ fn run_homogeneity(args: &[String]) -> Result<(), String> {
     Ok(())
 }
 
-/// The register (#60): the end state's hypotheses beside their stored readings,
+/// The register: the end state's hypotheses beside their stored readings,
 /// read from the files alone.
 fn run_register(args: &[String]) -> Result<(), String> {
     let mut design = String::from("docs/system-design/end-state.md");
@@ -476,7 +476,7 @@ impl std::str::FromStr for Format {
     }
 }
 
-/// The HITL deliverable for #7: a multi-decade run of the [`demonstration_market`]
+/// The human read of the underwriting cycle (P1): a multi-decade run of the [`demonstration_market`]
 /// whose emergent underwriting cycle a human reads for the right qualitative shape
 /// (soft → shock → hard → soft). Emits the per-year diagnostics as CSV plus a short
 /// qualitative read. Nothing here imposes a cycle — there is no market-phase

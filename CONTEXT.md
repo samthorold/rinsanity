@@ -96,7 +96,11 @@ The reinsurance premium a primary pays out — an explicit deduction in the gros
 
 **Net earned premium (NEP)**:
 Gross written premium, reinstatement premiums included, less **ceded premium**: the denominator of every ratio Lloyd's reports. Expenses are not deducted from it.
-_Avoid_: calling the premium a syndicate keeps after expenses (the emission's `gross_premium`) NEP.
+_Avoid_: calling the premium a syndicate keeps after expenses (**premium net of expenses**) NEP.
+
+**Premium net of expenses**:
+The premium a syndicate keeps once the expenses come off what the insureds paid. Neither gross written premium nor NEP, from which expenses are not deducted.
+_Avoid_: calling it gross premium.
 
 **Combined ratio**:
 The **loss ratio** (incurred losses net of reinsurance over **NEP**) plus the **expense ratio** (acquisition and management expenses over the same NEP). Below 1 is an underwriting profit.

@@ -114,7 +114,7 @@ Coverage map **#9**. **P9.** The model reproduces experience rating's self-selec
 
 ### P10: layer-position premium gradient
 
-Coverage map **#10**. **P10.** The model reproduces the layer-position premium gradient (§5 #10) from the cost of capital derived from each layer's marginal tail capital: rate-on-line falls with attachment. *Read in* the reference market, `CYCLE_SEEDS`. *Rule* R per layer position against §5 #10's and §6's layered ROL ranges. *Test* none.
+Coverage map **#10**. **P10.** The model reproduces the layer-position premium gradient (§5 #10) from the cost of capital derived from each layer's marginal tail capital: rate-on-line falls with attachment. *Read in* the reference market, `CYCLE_SEEDS`. *Rule* R per layer position against the layered ROL figures §6 lists under *Not sourced* (no source read gives a rate on line by layer for Lloyd's business, §5 #10). *Test* none.
 
 - **P10.1.** Post-catastrophe hardening is non-uniform: primary-layer rates rise more than upper-layer rates on the same risk. *Rule* D. *Test* none.
 

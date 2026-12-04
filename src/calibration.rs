@@ -109,8 +109,8 @@ pub fn attritional_loss_ratio(years: &[CalibrationYear], which: Years) -> f64 {
 }
 
 /// C5 (every year), C6 (benign years) and C7 (cat years): the mean of the
-/// emission's `combined_ratio` over `which` years, on the emission's base
-/// (calendar-year incurred loss, net of reinsurance, over net earned premium).
+/// emission's `combined_ratio` over `which` years, on §6's definition (loss
+/// ratio plus expense ratio, over net earned premium).
 pub fn combined_ratio(years: &[CalibrationYear], which: Years) -> f64 {
     mean(
         years
@@ -245,9 +245,8 @@ mod tests {
         c4.record();
 
         // C5–C7: combined ratio, long-run 90.1–99.2%, benign 83.1–102.1%, cat
-        // 91.3–114.0%. Read on the emission's base, which is not changed here
-        // (#65): it is an open question whether that base is §6's.
-        let cr_base = "Base: the emission's combined_ratio, calendar-year incurred loss net of reinsurance (with development on earlier years and IBNR estimates in it) over net earned premium (premium after the expense ratio, plus reinstatements); no expense ratio is added to it, where §6's combined ratio is loss ratio + expense ratio. Not changed here (#65).";
+        // 91.3–114.0%. Read on §6's definition, the emission's combined_ratio.
+        let cr_base = "Base: the emission's combined_ratio on §6's definition, loss ratio + expense ratio over net earned premium (gross written premium plus reinstatements, less outward reinsurance ceded). The loss ratio is calendar-year incurred loss net of reinsurance, with development on earlier years and IBNR estimates in it; the expense ratio is the model's single expense ratio on what the insureds paid (15% of NEP in a year with no reinstatement or cession).";
         for (id, which, years, figure, low, high) in [
             (
                 "C5",
@@ -276,7 +275,7 @@ mod tests {
         ] {
             let mut r = range_reader(
                 id,
-                &format!("mean of combined_ratio (incurred loss net of reinsurance over net earned premium, the emission's base) over {years}, per seed"),
+                &format!("mean of combined_ratio (loss ratio + expense ratio over net earned premium, §6's definition) over {years}, per seed"),
                 &per_seed(&|ys| combined_ratio(ys, which)),
             )
             .note(cr_base);

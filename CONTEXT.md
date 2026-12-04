@@ -72,6 +72,10 @@ The primary's attachment on its treaty — the aggregate loss it keeps before th
 Of the **lines** written last year (one syndicate's share of one insured's band), the share the same syndicate writes again this year on the same band. A syndicate's own retention rate, pooled across the market. A shed band, a lost insured and a syndicate replaced on the panel all count against it.
 _Avoid_: "retention" unqualified, which is the treaty attachment above; and reading it as the insured's renewal (whether the risk bought cover again, from anyone).
 
+**Band renewal**:
+Of the **lines** written last year, the share whose band (the same insured's same band) is bound again this year, by any syndicate: the demand side of **renewal retention**. Renewal retention over band renewal is the share of lines kept on renewed bands: the panel side.
+_Avoid_: reading it as a count of bands; it is weighted by the lines each band carried, so the two parts multiply back to renewal retention.
+
 **Gross / net**:
 **Gross** is the loss the substrate actually debited a primary; **net** is what remains after reinsurance recoveries *actually received*. The regulatory exposure limits and the portfolio tail measure bind on **net**; the gross figure is tracked alongside, because net is only as good as the reinsurers standing behind it.
 _Avoid_: a single blended figure — the distinction is what makes reinsurance contagion expressible.

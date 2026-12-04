@@ -3747,6 +3747,12 @@ pub struct YearReport {
     /// syndicate replaced on the panel all count against it. The quantity C8 and
     /// P5 read. Zero in the first year, which has nothing expiring.
     pub renewal_retention: f64,
+    /// **Band renewal**: of the lines written last year, the share whose band
+    /// (the same insured's same band) is bound again this year, by any
+    /// syndicate — the demand side of renewal retention. Counted per line, so
+    /// `renewal_retention / band_renewal` is exactly the retention on renewed
+    /// bands, the panel side. Zero in the first year, which has nothing expiring.
+    pub band_renewal: f64,
 }
 
 /// A bound tower for one insured, held through the loss phase: the asset it covers
@@ -4703,18 +4709,27 @@ impl Market {
         // Renewal retention (#5): of last year's lines, the share the same
         // syndicate writes again on the same insured's same band. A band shed, an
         // insured lost, or a syndicate replaced on the panel all count against it.
-        let (expiring, retained) = last_lines
+        // Band renewal (#79) splits it: of the same lines, the share whose band is
+        // bound again by anyone (demand churn), so that retention over band
+        // renewal is the share kept on renewed bands (panel churn).
+        let (expiring, retained, renewed) = last_lines
             .iter()
             .flatten()
             .zip(lines.iter().flatten())
             .flat_map(|(was, now)| was.iter().zip(now.iter()))
-            .flat_map(|(was, now)| was.iter().map(move |s| now.contains(s)))
-            .fold((0usize, 0usize), |(n, k), kept| (n + 1, k + kept as usize));
-        let renewal_retention = if expiring > 0 {
-            retained as f64 / expiring as f64
-        } else {
-            0.0
+            .flat_map(|(was, now)| was.iter().map(move |s| (now.contains(s), !now.is_empty())))
+            .fold((0usize, 0usize, 0usize), |(n, k, b), (kept, bound)| {
+                (n + 1, k + kept as usize, b + bound as usize)
+            });
+        let share = |part: usize| {
+            if expiring > 0 {
+                part as f64 / expiring as f64
+            } else {
+                0.0
+            }
         };
+        let renewal_retention = share(retained);
+        let band_renewal = share(renewed);
         *last_lines = lines;
 
         // --- Within-year losses -----------------------------------------------
@@ -5068,6 +5083,7 @@ impl Market {
                 0.0
             },
             renewal_retention,
+            band_renewal,
         };
 
         *year += 1;
@@ -5093,14 +5109,14 @@ impl YearReport {
     }
 
     /// The CSV header matching [`csv_row`](Self::csv_row), column for column.
-    pub const CSV_HEADER: &'static str = "year,mean_avt,avt_spread,rate_index,combined_ratio,solvent_count,entrants,insolvencies,mean_headroom,cat_events,placements,mean_panel_size,mean_placed_portion,concessive_subscriptions,insured_declines,limit_offered,limit_bound,offered_price_to_wtp,attritional_share,pool_burning_cost,gross_premium,incurred_losses,gross_incurred_losses,ceded_premium,reinsurance_recoveries,reinsurance_shortfall,cedents_short,solvent_reinsurers,yield_rate,investment_income,reserve_development,outstanding_reserves,distributions,mean_hurdle_rate,hurdle_rate_spread,mean_share_appetite,mean_reserving_bias,mean_herding_susceptibility,tiv,written_premium,cat_losses,attritional_losses,attritional_loss_ratio,renewal_retention";
+    pub const CSV_HEADER: &'static str = "year,mean_avt,avt_spread,rate_index,combined_ratio,solvent_count,entrants,insolvencies,mean_headroom,cat_events,placements,mean_panel_size,mean_placed_portion,concessive_subscriptions,insured_declines,limit_offered,limit_bound,offered_price_to_wtp,attritional_share,pool_burning_cost,gross_premium,incurred_losses,gross_incurred_losses,ceded_premium,reinsurance_recoveries,reinsurance_shortfall,cedents_short,solvent_reinsurers,yield_rate,investment_income,reserve_development,outstanding_reserves,distributions,mean_hurdle_rate,hurdle_rate_spread,mean_share_appetite,mean_reserving_bias,mean_herding_susceptibility,tiv,written_premium,cat_losses,attritional_losses,attritional_loss_ratio,renewal_retention,band_renewal";
 
     /// The year's diagnostics as ordered `(column, value)` pairs — the single
     /// source of truth for column order and per-field formatting that both
     /// [`csv_row`](Self::csv_row) and [`reports_to_json`] render from, so the CSV
     /// and JSON emissions can never drift out of sync. Every value is a bare JSON
     /// number (no quoting needed); the keys match [`CSV_HEADER`](Self::CSV_HEADER).
-    fn columns(&self) -> [(&'static str, String); 44] {
+    fn columns(&self) -> [(&'static str, String); 45] {
         [
             ("year", self.year.to_string()),
             ("mean_avt", format!("{:.6}", self.mean_avt)),
@@ -5200,6 +5216,7 @@ impl YearReport {
                 "renewal_retention",
                 format!("{:.6}", self.renewal_retention),
             ),
+            ("band_renewal", format!("{:.6}", self.band_renewal)),
         ]
     }
 
@@ -11735,6 +11752,72 @@ mod tests {
         }
 
         assert!(header_has("renewal_retention"));
+    }
+
+    #[test]
+    fn band_renewal_is_the_share_of_last_years_lines_whose_band_is_bound_again_by_anyone() {
+        // #79: renewal retention splits into demand churn (was the band bound
+        // again at all?) and panel churn (by the same syndicate?). Band renewal
+        // is the first part, counted per line so that renewal retention over
+        // band renewal is exactly the retention on renewed bands.
+        let reports = small_market(3).run(15);
+        assert_eq!(reports[0].band_renewal, 0.0, "nothing expires in year 0");
+        for r in &reports[1..] {
+            assert!(
+                (0.0..=1.0).contains(&r.band_renewal),
+                "year {}: band renewal {} is a share",
+                r.year,
+                r.band_renewal
+            );
+            assert!(
+                r.renewal_retention <= r.band_renewal,
+                "year {}: a line kept by its syndicate sits on a renewed band ({} > {})",
+                r.year,
+                r.renewal_retention,
+                r.band_renewal
+            );
+        }
+        assert!(
+            reports[1..]
+                .iter()
+                .any(|r| r.band_renewal > r.renewal_retention),
+            "some renewed bands change panel"
+        );
+
+        // One syndicate, a pool that buys everything: every band renews.
+        let territory = |t: u32| TerritoryMarket {
+            territory: Territory(t),
+            peril: CatastrophePeril {
+                annual_frequency: 0.4,
+                min_damage_fraction: 0.05,
+                tail_alpha: 1.5,
+            },
+            insureds: (0..6)
+                .map(|_| MarketInsured {
+                    asset: Asset::new(100.0, Territory(t)),
+                    risk_aversion: 20.0,
+                    broker: BrokerId(0),
+                    loss_record: LossRecord::UNRATED,
+                })
+                .collect(),
+        };
+        let mut sole = Market::new(
+            vec![SyndicateAgent::new(1_000_000.0, test_genome(0.5))],
+            vec![Broker::new(vec![1.0], 0.85)],
+            vec![territory(0), territory(1)],
+            AttritionalPeril {
+                occurrence_probability: 0.2,
+                mean_damage_fraction: 0.05,
+            },
+            0.15,
+            1,
+            Rng::seeded(5),
+        );
+        for r in &sole.run(6)[1..] {
+            assert_eq!(r.band_renewal, 1.0, "year {} renews every band", r.year);
+        }
+
+        assert!(header_has("band_renewal"));
     }
 
     #[test]

@@ -3803,8 +3803,10 @@ pub struct YearReport {
     /// claims.
     pub attritional_losses: f64,
     /// The **attritional loss ratio** on §6's base: `attritional_losses` over
-    /// net earned premium (`gross_premium`), the base Lloyd's states it on. The
-    /// quantity C4 reads. Zero in a year that earned nothing.
+    /// net earned premium, the combined ratio's base (`gross_premium` with the
+    /// expenses added back). With no outward reinsurance, as in the reference
+    /// market, that is gross earned premium, the basis C4's gross range is on.
+    /// The quantity C4 reads. Zero in a year that earned nothing.
     pub attritional_loss_ratio: f64,
     /// **Renewal retention**: of the lines written last year (one syndicate's
     /// share of one insured's band), the share the same syndicate writes again
@@ -5196,8 +5198,8 @@ impl Market {
             written_premium: sum_ap,
             cat_losses,
             attritional_losses,
-            attritional_loss_ratio: if total_premium > 0.0 {
-                attritional_losses / total_premium
+            attritional_loss_ratio: if net_earned_premium > 0.0 {
+                attritional_losses / net_earned_premium
             } else {
                 0.0
             },
@@ -11924,12 +11926,14 @@ mod tests {
     #[test]
     fn the_emission_reads_the_attritional_loss_ratio_on_net_earned_premium() {
         // C4's base is §6's: Lloyd's states its attritional loss ratio on net
-        // earned premium, which is the emission's `gross_premium`.
+        // earned premium, the combined ratio's base: `gross_premium` (premium
+        // after the 15% expense ratio) with the expenses added back.
         let reports = small_market(3).run(8);
         for r in &reports {
-            assert!(r.gross_premium > 0.0, "year {} earned premium", r.year);
+            let nep = r.gross_premium + 0.15 * r.written_premium;
+            assert!(nep > 0.0, "year {} earned premium", r.year);
             assert!(
-                (r.attritional_loss_ratio - r.attritional_losses / r.gross_premium).abs() < 1e-12,
+                (r.attritional_loss_ratio - r.attritional_losses / nep).abs() < 1e-12,
                 "year {}: attritional loss over net earned premium",
                 r.year
             );

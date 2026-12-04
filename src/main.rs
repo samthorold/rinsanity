@@ -47,24 +47,24 @@ cycle:
 
     --seed   <u64>      RNG seed for the demonstration market (default 2024)
     --years  <usize>    number of years to simulate (default 60)
-    --yield-mean <f64>  long-run mean of the exogenous market yield (#9). The macro
-                        environment is a scenario input: holding --seed fixed and
+    --yield-mean <f64>  long-run mean of the exogenous market yield (P1.3, P1.4). The
+                        macro environment is a scenario input: holding --seed fixed and
                         varying only this is the controlled high-yield vs low-yield
                         experiment (default 0.045, the calibrated baseline)
     --bias   <f64>      shared bias of the market's cat models from the true cat
-                        process (#14). Negative is optimistic (default 0.0)
+                        process (P14). Negative is optimistic (default 0.0)
     --spread <f64>      heterogeneity spread of those cat models (default 0.0 —
                         every syndicate holds the same model)
     --herding <f64>     pin every syndicate's herding susceptibility
-    --mutation <f64>    mutation rate applied to an inherited genome at entry (#12):
+    --mutation <f64>    mutation rate applied to an inherited genome at entry (P12):
                         the fractional dispersion a child differs from its parent by
     --insured-spread <f64>
-                        population spread of the insureds (#35): how widely the
+                        population spread of the insureds: how widely the
                         risks differ in size, in willingness-to-pay and in the
                         asset's own (unobservable) loss-proneness. 0 is a market of
                         carbon copies (default 0.3)
     --credibility-k <f64>
-                        pin every syndicate's credibility parameter k (#36). A very
+                        pin every syndicate's credibility parameter k (P4, P9). A very
                         large value drives every Z to zero, switching BOTH
                         experience-rating channels off — the control arm the rating
                         mechanism's own contribution is read against
@@ -76,7 +76,7 @@ cycle:
     --out    <path>     write to a file instead of stdout
 
 homogeneity:
-    The cat-model homogeneity sweep (#14). Runs the reference market once per arm
+    The cat-model homogeneity sweep (P14). Runs the reference market once per arm
     per seed and emits ONE row per arm-seed — the 2x2 of belief homogeneity against
     shared bias, everything else held equal. Schema: HomogeneityRow::CSV_HEADER.
 
@@ -487,7 +487,7 @@ fn cycle_demonstration() {
     let mut market = demonstration_market(2024);
     let reports = market.run(years);
 
-    println!("Underwriting cycle (#1) — emergent AvT over a {years}-year run");
+    println!("Underwriting cycle (P1) — emergent AvT over a {years}-year run");
     println!(
         "AP = TP · AvT; AvT is per-syndicate, driven only by local headroom + placement feedback."
     );
@@ -676,7 +676,7 @@ fn catastrophe_diagnostic() {
 
 fn placement_demonstration() {
     // The placement loop's two emergent behaviours, both fast and deterministic.
-    println!("Placement loop — herding (#3) and relationship stickiness (#5)");
+    println!("Placement loop — herding (P3) and relationship stickiness (P5)");
     println!();
 
     // Herding: followers with dispersed beliefs but poor own info cluster their

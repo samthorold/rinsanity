@@ -14204,7 +14204,7 @@ mod tests {
             .inheritance;
         assert!(
             evolutionary.is_some(),
-            "the reference market evolves its genome by default (#12)"
+            "the reference market evolves its genome by default (P12)"
         );
 
         // The traits are read together: selection acts on the WHOLE genome, so the
@@ -14363,7 +14363,7 @@ mod tests {
             .inheritance;
         assert!(
             evolutionary.is_some(),
-            "the reference market evolves its genome by default (#12)"
+            "the reference market evolves its genome by default (P12)"
         );
 
         // The population's mean reserving bias, averaged over the run's second
@@ -14395,8 +14395,9 @@ mod tests {
         let agreeing = gaps.iter().filter(|(_, gap)| *gap > 0.0).count();
         assert!(
             agreeing < DIRECTIONAL_SELECTION_AGREEING_SEEDS,
-            "the panel now AGREES on a direction ({agreeing} of {} seeds, the #44 bar being {DIRECTIONAL_SELECTION_AGREEING_SEEDS}): {gaps:?}. \
-             That would be a finding, not a failure — re-read this test and #44 rather than adjusting it.",
+            "the panel now AGREES on a direction ({agreeing} of {} seeds, the agreement bar being {DIRECTIONAL_SELECTION_AGREEING_SEEDS}): {gaps:?}. \
+             That would be a finding, not a failure — re-read this test and the system design's \
+             *Selection over the parameter genome* (P12 states no direction) rather than adjusting it.",
             DIRECTIONAL_SELECTION_SEEDS.len()
         );
         // And the panel mean is inside its own noise: not merely short of the

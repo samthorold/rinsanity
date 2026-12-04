@@ -41,7 +41,7 @@ The diagnostic invariants of [*Diagnostic invariants*](README.md#diagnostic-inva
 
 ## The reference market is calibrated
 
-One hypothesis per row of [§6 *Validation-target metrics*](../lloyds/README.md#validation-target-metrics-with-empirical-ranges). Each is read in the **reference market** over `CYCLE_SEEDS` (twelve seeds fixed in advance) for `CYCLE_YEARS` (80 years), one statistic per seed, under rule R against the row's range. A *benign year* is a year with no catastrophe event and a *cat year* one with at least one (`cat_events`); that split is provisional. There is no insolvency-frequency row: the domain has no source for one yet (#53).
+One hypothesis per row of [§6 *Validation-target metrics*](../lloyds/README.md#validation-target-metrics-with-empirical-ranges). Each is read in the **reference market** over `CYCLE_SEEDS` (twelve seeds fixed in advance) for `CYCLE_YEARS` (80 years), one statistic per seed, under rule R against the row's range. A *benign year* is a year with no catastrophe event and a *cat year* one with at least one (`cat_events`); that split is provisional. There is no insolvency-frequency row: the sources read give no syndicate insolvency rate that maps onto a model syndicate-year, since at Lloyd's the insolvent party is a member, not a syndicate ([§6 *Insolvency and capital calls*](../lloyds/README.md#insolvency-and-capital-calls) says what they leave open).
 
 - **C1.** Annual expected catastrophe loss / TIV lies in §6's range. *Rule* R. *Test* none.
 - **C2.** Cat-loss-year std/mean lies in §6's range (heavy-tailed). *Rule* R (a one-sided range: refuted if the interval lies wholly at or below its bound). *Test* none.

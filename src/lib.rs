@@ -3645,7 +3645,7 @@ pub struct YearReport {
     /// (benign vs cat years) is the cycle diagnostic. §6's NEP is gross written
     /// premium less outward reinsurance ceded, so the expenses (the expense
     /// ratio on what the insureds paid) are a cost read against it, not a
-    /// deduction from it: NEP is `gross_premium` with the expenses added back.
+    /// deduction from it: NEP is `premium_net_of_expenses` with the expenses added back.
     /// Zero in a year that earned nothing.
     pub combined_ratio: f64,
     /// The **loss ratio**: calendar-year incurred losses, net of reinsurance,
@@ -3729,9 +3729,11 @@ pub struct YearReport {
     /// layer. Zero in a year that took on no attritional exposure at all.
     pub pool_burning_cost: f64,
     /// Total premium the syndicates kept this year, after the expense ratio
-    /// came off what the insureds paid.
-    pub gross_premium: f64,
-    /// **Net earned premium** on §6's definition: `gross_premium` with the
+    /// came off what the insureds paid. Neither gross written premium
+    /// (`written_premium`) nor net earned premium (`net_earned_premium`): the
+    /// expenses are a cost read against NEP, not a deduction from it.
+    pub premium_net_of_expenses: f64,
+    /// **Net earned premium** on §6's definition: `premium_net_of_expenses` with the
     /// expenses added back (gross written premium less outward reinsurance).
     /// The base of `combined_ratio`, `loss_ratio` and `attritional_loss_ratio`,
     /// and of the catastrophe ratio the major-cat split reads (C6, C7, C9).
@@ -3793,7 +3795,7 @@ pub struct YearReport {
     pub tiv: f64,
     /// **Written premium**: what the insureds paid for the cover bound this year,
     /// the firm order on each bound layer times the portion placed, before the
-    /// expense ratio comes off. `gross_premium` is the net earned figure the
+    /// expense ratio comes off. `premium_net_of_expenses` is what the
     /// syndicates keep; this is the insured's side of the same placements, the
     /// numerator of the effective rate on line (C3).
     pub written_premium: f64,
@@ -3809,7 +3811,7 @@ pub struct YearReport {
     /// claims.
     pub attritional_losses: f64,
     /// The **attritional loss ratio** on §6's base: `attritional_losses` over
-    /// net earned premium, the combined ratio's base (`gross_premium` with the
+    /// net earned premium, the combined ratio's base (`premium_net_of_expenses` with the
     /// expenses added back). With no outward reinsurance, as in the reference
     /// market, that is gross earned premium, the basis C4's gross range is on.
     /// The quantity C4 reads. Zero in a year that earned nothing.
@@ -3832,7 +3834,7 @@ pub struct YearReport {
     pub central_fund_balance: f64,
     /// The **Central Fund levy** charged this year: [`CENTRAL_FUND_RATE`] on
     /// every primary's gross written premium (`written_premium`), debited from
-    /// capital. It is not in `gross_premium`, so the combined ratio excludes it.
+    /// capital. It is not in `premium_net_of_expenses`, so the combined ratio excludes it.
     pub central_fund_levy: f64,
     /// What the Central Fund **paid** this year on the claims of syndicates on
     /// the zero floor: their shares of in-force layers they could not meet.
@@ -5174,7 +5176,7 @@ impl Market {
                 0.0
             },
             pool_burning_cost,
-            gross_premium: total_premium,
+            premium_net_of_expenses: total_premium,
             net_earned_premium,
             incurred_losses: total_losses,
             // Gross calendar-year incurred is the net figure with the recoveries
@@ -5241,7 +5243,7 @@ impl YearReport {
     }
 
     /// The CSV header matching [`csv_row`](Self::csv_row), column for column.
-    pub const CSV_HEADER: &'static str = "year,mean_avt,avt_spread,rate_index,combined_ratio,loss_ratio,solvent_count,entrants,insolvencies,mean_headroom,cat_events,placements,mean_panel_size,mean_placed_portion,concessive_subscriptions,insured_declines,limit_offered,limit_bound,offered_price_to_wtp,attritional_share,pool_burning_cost,gross_premium,incurred_losses,gross_incurred_losses,ceded_premium,reinsurance_recoveries,reinsurance_shortfall,cedents_short,solvent_reinsurers,yield_rate,investment_income,reserve_development,outstanding_reserves,distributions,mean_hurdle_rate,hurdle_rate_spread,mean_share_appetite,mean_reserving_bias,mean_herding_susceptibility,tiv,written_premium,cat_losses,attritional_losses,attritional_loss_ratio,renewal_retention,band_renewal,central_fund_balance,central_fund_levy,central_fund_payments,central_fund_unpaid,net_earned_premium";
+    pub const CSV_HEADER: &'static str = "year,mean_avt,avt_spread,rate_index,combined_ratio,loss_ratio,solvent_count,entrants,insolvencies,mean_headroom,cat_events,placements,mean_panel_size,mean_placed_portion,concessive_subscriptions,insured_declines,limit_offered,limit_bound,offered_price_to_wtp,attritional_share,pool_burning_cost,premium_net_of_expenses,incurred_losses,gross_incurred_losses,ceded_premium,reinsurance_recoveries,reinsurance_shortfall,cedents_short,solvent_reinsurers,yield_rate,investment_income,reserve_development,outstanding_reserves,distributions,mean_hurdle_rate,hurdle_rate_spread,mean_share_appetite,mean_reserving_bias,mean_herding_susceptibility,tiv,written_premium,cat_losses,attritional_losses,attritional_loss_ratio,renewal_retention,band_renewal,central_fund_balance,central_fund_levy,central_fund_payments,central_fund_unpaid,net_earned_premium";
 
     /// The year's diagnostics as ordered `(column, value)` pairs — the single
     /// source of truth for column order and per-field formatting that both
@@ -5286,7 +5288,10 @@ impl YearReport {
                 "pool_burning_cost",
                 format!("{:.6}", self.pool_burning_cost),
             ),
-            ("gross_premium", format!("{:.6}", self.gross_premium)),
+            (
+                "premium_net_of_expenses",
+                format!("{:.6}", self.premium_net_of_expenses),
+            ),
             ("incurred_losses", format!("{:.6}", self.incurred_losses)),
             (
                 "gross_incurred_losses",
@@ -9834,7 +9839,7 @@ mod tests {
         assert_eq!(a.mean_panel_size, b.mean_panel_size);
         assert_eq!(a.mean_placed_portion, b.mean_placed_portion);
         assert_eq!(a.rate_index, b.rate_index);
-        assert_eq!(a.gross_premium, b.gross_premium);
+        assert_eq!(a.premium_net_of_expenses, b.premium_net_of_expenses);
 
         // But the hazard is genuinely live in the substrate: the SAME year's
         // losses differ, because the risks differ.
@@ -9919,7 +9924,9 @@ mod tests {
                 "year {} bound a layer with no panel",
                 report.year
             );
-            assert!(report.gross_premium.is_finite() && report.gross_premium > 0.0);
+            assert!(
+                report.premium_net_of_expenses.is_finite() && report.premium_net_of_expenses > 0.0
+            );
             assert!(report.mean_headroom >= 0.0 && report.mean_headroom.is_finite());
             assert!(
                 report.solvent_count > 0,
@@ -10765,7 +10772,10 @@ mod tests {
             report.placements > 0,
             "demand and supply meet, so cover binds"
         );
-        assert!(report.gross_premium > 0.0, "binding cover earns premium");
+        assert!(
+            report.premium_net_of_expenses > 0.0,
+            "binding cover earns premium"
+        );
         assert!(
             report.mean_avt > 0.0,
             "every syndicate carries a positive ask multiplier"
@@ -12952,7 +12962,7 @@ mod tests {
     fn the_emission_carries_the_premium_the_insureds_paid_before_expenses() {
         // C3 reads premium over TIV as the insured's effective rate on line, so it
         // needs what the insureds PAID (the firm orders on the bound portions), not
-        // the net earned premium the syndicates keep after expenses. In a year with
+        // the premium the syndicates keep after expenses. In a year with
         // no catastrophe there are no reinstatement premiums, and the two differ by
         // exactly the expense ratio.
         let reports = small_market(3).run(12);
@@ -12961,10 +12971,10 @@ mod tests {
         for r in benign {
             assert!(r.written_premium > 0.0, "year {} wrote premium", r.year);
             assert!(
-                (r.gross_premium - r.written_premium * (1.0 - 0.15)).abs() < 1e-9,
-                "year {}: net earned {} is written {} less the 15% expense ratio",
+                (r.premium_net_of_expenses - r.written_premium * (1.0 - 0.15)).abs() < 1e-9,
+                "year {}: premium net of expenses {} is written {} less the 15% expense ratio",
                 r.year,
-                r.gross_premium,
+                r.premium_net_of_expenses,
                 r.written_premium
             );
         }
@@ -13089,11 +13099,11 @@ mod tests {
     #[test]
     fn the_emission_reads_the_attritional_loss_ratio_on_net_earned_premium() {
         // C4's base is §6's: Lloyd's states its attritional loss ratio on net
-        // earned premium, the combined ratio's base: `gross_premium` (premium
+        // earned premium, the combined ratio's base: `premium_net_of_expenses` (premium
         // after the 15% expense ratio) with the expenses added back.
         let reports = small_market(3).run(8);
         for r in &reports {
-            let nep = r.gross_premium + 0.15 * r.written_premium;
+            let nep = r.premium_net_of_expenses + 0.15 * r.written_premium;
             assert!(nep > 0.0, "year {} earned premium", r.year);
             assert!(
                 (r.attritional_loss_ratio - r.attritional_losses / nep).abs() < 1e-12,
@@ -13107,16 +13117,29 @@ mod tests {
     #[test]
     fn the_emission_carries_net_earned_premium_the_base_of_every_ratio() {
         // The major-cat split reads cat_losses over net earned premium, so the
-        // emission carries NEP itself: `gross_premium` with the expenses (15%
-        // of what the insureds paid) added back, the base of every ratio.
+        // emission carries NEP itself: `premium_net_of_expenses` with the
+        // expenses (15% of what the insureds paid) added back, the base of every
+        // ratio, so each ratio can be checked by hand against the emitted NEP.
         let reports = small_market(3).run(8);
         for r in &reports {
-            let nep = r.gross_premium + 0.15 * r.written_premium;
+            let expenses = 0.15 * r.written_premium;
+            let nep = r.premium_net_of_expenses + expenses;
             assert!(
                 (r.net_earned_premium - nep).abs() < 1e-9,
                 "year {}: {} against {nep}",
                 r.year,
                 r.net_earned_premium
+            );
+            assert!(
+                (r.combined_ratio * r.net_earned_premium - (r.incurred_losses + expenses)).abs()
+                    < 1e-9,
+                "year {}: the combined ratio is on the emitted NEP",
+                r.year
+            );
+            assert!(
+                (r.loss_ratio * r.net_earned_premium - r.incurred_losses).abs() < 1e-9,
+                "year {}: the loss ratio is on the emitted NEP",
+                r.year
             );
             assert!(
                 (r.attritional_loss_ratio * r.net_earned_premium - r.attritional_losses).abs()
@@ -13126,6 +13149,11 @@ mod tests {
             );
         }
         assert!(header_has("net_earned_premium"));
+        assert!(header_has("premium_net_of_expenses"));
+        assert!(
+            !header_has("gross_premium"),
+            "no column called gross_premium holds premium after expenses"
+        );
     }
 
     #[test]
@@ -13134,11 +13162,11 @@ mod tests {
         // net earned premium, and NEP as gross written premium less outward
         // reinsurance: the expenses are a cost read against NEP, not a deduction
         // from it. The syndicates keep premium after the 15% expense ratio
-        // (`gross_premium`), so §6's NEP adds the expenses back.
+        // (`premium_net_of_expenses`), so §6's NEP adds the expenses back.
         let reports = small_market(3).run(12);
         for r in &reports {
             let expenses = 0.15 * r.written_premium;
-            let nep = r.gross_premium + expenses;
+            let nep = r.premium_net_of_expenses + expenses;
             assert!(nep > 0.0, "year {} earned premium", r.year);
             assert!(
                 (r.loss_ratio - r.incurred_losses / nep).abs() < 1e-12,

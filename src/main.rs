@@ -534,7 +534,7 @@ fn cycle_demonstration() {
     let investment: f64 = reports.iter().map(|r| r.investment_income).sum();
     let underwriting: f64 = reports
         .iter()
-        .map(|r| r.gross_premium - r.incurred_losses)
+        .map(|r| r.premium_net_of_expenses - r.incurred_losses)
         .sum();
     println!(
         "  exogenous yield averaged {mean_yield:.3}: {investment:.0} of investment income against {underwriting:.0} of underwriting result"

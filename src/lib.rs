@@ -1365,7 +1365,7 @@ pub fn net_portfolio_tail_loss(
 ///
 /// Reinsurers are **shared**: the same reinsurer id appears on many primaries'
 /// panels, which is what makes one reinsurer's failure a correlated shock across
-/// primaries rather than a private one (P11).
+/// primaries rather than a private one.
 #[derive(Debug, Clone, PartialEq)]
 pub struct ReinsuranceTreaty {
     /// The layer the treaty covers, sitting over the primary's aggregate loss:
@@ -3749,7 +3749,8 @@ pub struct YearReport {
     /// Reinsurance recoveries actually received by primaries this year.
     pub reinsurance_recoveries: f64,
     /// Recoveries that were **due but not paid** because a reinsurer ran out of
-    /// capital — the contagion channel (P11). The ceding primaries retain this.
+    /// capital: the channel by which a reinsurer's failure reaches its cedents.
+    /// The ceding primaries retain this.
     pub reinsurance_shortfall: f64,
     /// How many **distinct primaries** were left short by a reinsurer this year.
     /// A count above one is the correlated secondary shock itself: several cedents
@@ -3889,7 +3890,7 @@ pub struct Market {
     /// The exogenous market-yield regime, if this market has investment income
     /// wired, together with the current rate and the path's own generator.
     investment: Option<(YieldProcess, f64, Rng)>,
-    /// The **reinsurers** (P11). They are syndicate agents in every respect — the
+    /// The **reinsurers**. They are syndicate agents in every respect — the
     /// same finite capital with its hard zero floor, the same portfolio tail
     /// measure over a net book of zone lines, the same TP-style pricing, the same
     /// insolvency-into-runoff lifecycle — and are held in their own roster only
@@ -3983,7 +3984,7 @@ impl Market {
         self
     }
 
-    /// Wire **outward reinsurance** (P11) onto the market: a shared pool of
+    /// Wire **outward reinsurance** onto the market: a shared pool of
     /// finite-capital `reinsurers` and the `programme` every primary buys at
     /// renewal. From here on each primary cedes a layer of its own aggregate
     /// portfolio loss, its exposure limits bind on the resulting net figure, and a
@@ -4440,7 +4441,7 @@ impl Market {
         // sized off its CURRENT capital, from a panel drawn out of the shared
         // reinsurer pool. The panels deliberately OVERLAP: the pool is small and
         // every reinsurer sits on several primaries' treaties, which is the
-        // structure reinsurance contagion needs (P11) — with a private reinsurer
+        // structure a correlated counterparty shock needs — with a private reinsurer
         // per primary there is nothing to transmit.
         if let Some(programme) = programme.as_ref() {
             place_outward_programmes(
@@ -4929,7 +4930,7 @@ impl Market {
         // PRIMARY — a different path from primary insolvency, where the Central
         // Fund meets the shortfall: reinsurers are not Lloyd's members here, so
         // their failure is outside the fund. Because reinsurers are shared, one failure strips
-        // expected recoveries from several primaries in the same instant (P11).
+        // expected recoveries from several primaries in the same instant.
         let mut total_recoveries = 0.0;
         let mut total_shortfall = 0.0;
         let mut cedents_short = 0usize;
@@ -10035,7 +10036,8 @@ mod tests {
             &[7],
             years,
             "the most loss-prone third's mean relativity over the most benign third's",
-        );
+        )
+        .exploration();
         let full_records = insureds
             .iter()
             .filter(|i| i.loss_record.years() == years as f64)
@@ -10580,7 +10582,8 @@ mod tests {
             60,
             "selection gap, the unrated pool's burning cost less the rated pool's",
         )
-        .per_seed(&gaps);
+        .per_seed(&gaps)
+        .exploration();
         reader.check(
             format!("the mean gap's magnitude {:.4} < 0.05", gap.abs()),
             gap.abs() < 0.05,
@@ -10626,7 +10629,8 @@ mod tests {
             40,
             "selection gap in the attritional-only arm (the tight-budget arm's is in the lines)",
         )
-        .per_seed(&gaps);
+        .per_seed(&gaps)
+        .exploration();
         reader.check(
             format!(
                 "the attritional-only arm releases the cat component on every seed: {} of {}",
@@ -10691,7 +10695,8 @@ mod tests {
             60,
             "selection gap in the diagnostic arm, the unrated pool's burning cost less the rated pool's",
         )
-        .per_seed(&gaps);
+        .per_seed(&gaps)
+        .exploration();
 
         reader.check(format!("the mean gap {gap:.4} > 0.10"), gap > 0.10);
         reader.check(
@@ -14535,7 +14540,7 @@ mod tests {
 
     #[test]
     fn a_shared_reinsurers_insolvency_strips_recoveries_from_several_primaries_at_once() {
-        // Reinsurance contagion (P11), mechanism first. Two primaries cede to the
+        // A shared reinsurer's failure, at the treaty level. Two primaries cede to the
         // SAME reinsurer. A bad year exhausts it on the first primary's treaty, and
         // the second — whose GROSS book was well controlled, comfortably inside its
         // own capital once the recovery it had bought is counted — is left holding
@@ -14584,19 +14589,14 @@ mod tests {
             "the counterparty failure, not its own book, put B into runoff"
         );
     }
-    /// A market built to make reinsurance contagion (P11) legible: primaries close
-    /// enough to the edge that a lost recovery matters, a heavy-tailed cat process,
-    /// and a **small shared pool** of reinsurers whose cat model understates the
-    /// truth (thin tail, low frequency), so they underprice the treaties they write.
-    /// The only lever the arms differ on is the reinsurers' **capital**.
-    fn contagion_scenario(seed: u64, reinsurer_capital: f64) -> Market {
-        // The stress this scenario needs — a cat load heavy enough that a stripped
-        // recovery actually topples a cedent — is frequency 0.5, tail 1.0.
-        // Followers subscribe to firm orders below their own price, so the
-        // primaries carry more premium into the shock, and a lighter peril
-        // (frequency 0.4, tail 1.15) floors none of them. Only the peril's frequency
-        // and tail are set here, and both arms see exactly the same peril, so the
-        // controlled comparison — capital, and nothing else — is untouched.
+
+    /// A market whose shared reinsurers fail in the running engine: primaries
+    /// close enough to the edge that a lost recovery matters, a heavy-tailed cat
+    /// process (frequency 0.5, tail 1.0), and a **small shared pool** of
+    /// reinsurers whose cat model understates the truth (thin tail, low
+    /// frequency), so they underprice the treaties they write. The reinsurers'
+    /// capital is the lever.
+    fn shared_reinsurer_market(seed: u64, reinsurer_capital: f64) -> Market {
         let (primary_capital, alpha, freq) = (100.0, 1.0, 0.5);
         let n = 8usize;
         let primaries: Vec<SyndicateAgent> = (0..n)
@@ -14676,163 +14676,46 @@ mod tests {
         )
     }
 
-    /// Reads P11 (`docs/system-design/end-state.md`).
     #[test]
-    fn slow_a_shared_reinsurers_failure_topples_primaries_whose_gross_book_was_controlled() {
-        // Reinsurance contagion through the market engine, as a controlled
-        // experiment: the SAME market, the same seed, the same reinsurers in every
-        // respect except how much capital they hold.
-        //
-        // Whether a stripped primary lands exactly ON the zero floor or a hair
-        // above it is knife-edge — a year's premium either side of nothing — so
-        // the claim is read across SEVERAL independent histories rather than one,
-        // and every one of them has to show it.
+    fn a_failed_reinsurers_unpaid_recoveries_stay_with_its_cedents_in_the_running_market() {
+        // P11 is retired (§5 #11: the contagion shown at Lloyd's is the LMX
+        // spiral), but the shared-reinsurer substrate stays, and this is its
+        // check in the running engine: what a failed reinsurer can't pay is
+        // reported as the year's shortfall, lands on its cedents and nowhere
+        // else, and the reinsurer itself never goes below zero or comes back.
+        // The treaty-level tests above check one settlement; this checks the
+        // engine's wiring of many. The reinsurers hold almost no capital, so the
+        // path is exercised on any seed where a treaty pays at all.
         const PRIMARIES: usize = 8;
-        const FOUNDING: f64 = 100.0;
-        const SEEDS: [u64; 3] = [1, 5, 9];
-        // Each clause of the line, with whether it held on each seed.
-        let mut clauses: Vec<(&str, Vec<String>, bool)> = Vec::new();
-        let mut clause = |name: &'static str, seed: u64, holds: bool, value: String| {
-            let entry = match clauses.iter().position(|c| c.0 == name) {
-                Some(i) => &mut clauses[i],
-                None => {
-                    clauses.push((name, Vec::new(), true));
-                    clauses.last_mut().unwrap()
-                }
-            };
-            entry.1.push(format!("seed {seed} {value}"));
-            entry.2 &= holds;
-        };
-        let mut impairments: Vec<f64> = Vec::new();
-        for seed in SEEDS {
-            let mut thin = contagion_scenario(seed, 50.0);
-            let thin_reports = thin.run(25);
-            let mut deep = contagion_scenario(seed, 200_000.0);
-            let deep_reports = deep.run(25);
+        let mut market = shared_reinsurer_market(1, 1.0);
+        let reports = market.run(10);
 
-            // 1. The shared reinsurers fail, and their failure is felt by SEVERAL
-            //    primaries in the same year — one balance sheet, many cedents.
-            let solvent_reinsurers = thin_reports.last().unwrap().solvent_reinsurers;
-            clause(
-                "the thin reinsurers all fail",
-                seed,
-                solvent_reinsurers == 0,
-                format!("{solvent_reinsurers} solvent"),
-            );
-            let simultaneous = thin_reports.iter().map(|r| r.cedents_short).max().unwrap();
-            clause(
-                "more than one cedent is short in some year",
-                seed,
-                simultaneous > 1,
-                format!("{simultaneous}"),
-            );
-            let never_received = thin_reports
-                .iter()
-                .map(|r| r.reinsurance_shortfall)
-                .sum::<f64>();
-            clause(
-                "the recoveries never received are positive",
-                seed,
-                never_received > 0.0,
-                format!("{never_received:.1}"),
-            );
-
-            // 2. The thin arm's primaries end FAR poorer than the deep arm's —
-            //    although the deep arm, with its cover intact, wrote a far LARGER
-            //    gross book. More gross exposure and no impairment; less gross
-            //    exposure and a third of the capital gone. The difference is the
-            //    counterparty, not the underwriting.
-            //
-            //    The line is impairment, not runoff. The portfolio tail measure
-            //    resolves the 1-in-200 it binds on (structural commitment #1), so
-            //    losing the treaty collapses a cedent's headroom and the stripped
-            //    cedents STOP WRITING instead of trading into the ground. The
-            //    contagion arrives in full — the shortfall above — and the limits
-            //    arrest it short of insolvency.
-            let failed = |m: &Market| {
-                (0..PRIMARIES)
-                    .filter(|&i| m.capital(SyndicateId(i)) <= 0.0)
-                    .count()
-            };
-            let gross = |rs: &[YearReport]| rs.iter().map(|r| r.gross_incurred_losses).sum::<f64>();
-            let capital_of = |m: &Market| {
-                (0..PRIMARIES)
-                    .map(|i| m.capital(SyndicateId(i)))
-                    .sum::<f64>()
-            };
-            let impairment = capital_of(&thin) / capital_of(&deep);
-            impairments.push(impairment);
-            clause(
-                "the thin arm's primaries end with below 0.9 of the deep arm's capital",
-                seed,
-                impairment < 0.9,
-                format!("{impairment:.4}"),
-            );
-            clause(
-                "no deep-arm primary fails",
-                seed,
-                failed(&deep) == 0,
-                format!("{} failed", failed(&deep)),
-            );
-            clause(
-                "the deep arm carried more gross loss",
-                seed,
-                gross(&deep_reports) > gross(&thin_reports),
-                format!("{:.0} vs {:.0}", gross(&deep_reports), gross(&thin_reports)),
-            );
-
-            // 3. Attribution: every primary that failed had been stripped of recoveries
-            //    worth more than its entire founding capital. Its gross book was inside
-            //    what it had arranged to retain; what killed it was the recovery that
-            //    never arrived.
-            // A failed primary was denied cover worth at least the entire
-            // treaty limit it had bought against its founding capital (the
-            // programme's 0.9 limit fraction) — a whole balance sheet's worth
-            // of recovery, from the counterparty alone. The fatal strip lands
-            // early in the run, while retentions are still sized off founding
-            // capital, so it is the whole limit exactly rather than the larger
-            // limit a grown book buys.
-            let under_stripped: Vec<usize> = (0..PRIMARIES)
-                .filter(|&i| {
-                    thin.capital(SyndicateId(i)) <= 0.0
-                        && thin.retained_shortfall(SyndicateId(i)) < 0.9 * FOUNDING - 1e-9
-                })
-                .collect();
-            clause(
-                "every failed thin-arm primary was denied at least 0.9 of its founding capital",
-                seed,
-                under_stripped.is_empty(),
-                format!("exceptions {under_stripped:?}"),
-            );
-            // And the shock is genuinely shared: more than one cedent carries a stripped
-            // recovery by the end of the run.
-            let stripped_cedents = (0..PRIMARIES)
-                .filter(|&i| thin.retained_shortfall(SyndicateId(i)) > 0.0)
-                .count();
-            clause(
-                "more than one cedent ends stripped",
-                seed,
-                stripped_cedents > 1,
-                format!("{stripped_cedents}"),
+        let reported: f64 = reports.iter().map(|r| r.reinsurance_shortfall).sum();
+        assert!(reported > 0.0, "the fixture strips some recovery");
+        let retained: f64 = (0..PRIMARIES)
+            .map(|i| market.retained_shortfall(SyndicateId(i)))
+            .sum();
+        assert!(
+            (reported - retained).abs() <= 1e-9 * reported,
+            "every unpaid recovery stays with a cedent: reported {reported}, retained {retained}"
+        );
+        for r in &reports {
+            assert!(r.reinsurance_shortfall >= 0.0);
+            assert!(r.cedents_short <= PRIMARIES);
+            assert_eq!(
+                r.cedents_short > 0,
+                r.reinsurance_shortfall > 0.0,
+                "a year's shortfall is some cedent's: {r:?}"
             );
         }
-
-        let mut reader = Reader::new(
-            "P11",
-            "slow_a_shared_reinsurers_failure_topples_primaries_whose_gross_book_was_controlled",
-            Rule::TestLine,
-            &SEEDS,
-            25,
-            "the thin arm's primaries' final capital over the deep arm's, per seed",
-        )
-        .per_seed(&impairments);
-        for (name, per_seed, holds) in clauses {
-            reader.check(
-                format!("on every seed, {name}: {}", per_seed.join(", ")),
-                holds,
-            );
+        for i in 0..market.reinsurer_count() {
+            assert!(market.reinsurer_capital(SyndicateId(i)) >= 0.0);
         }
-        reader.record();
+        let solvent: Vec<usize> = reports.iter().map(|r| r.solvent_reinsurers).collect();
+        assert!(
+            solvent.windows(2).all(|w| w[1] <= w[0]),
+            "a failed reinsurer stays failed: {solvent:?}"
+        );
     }
 
     // --- Cat-model homogeneity as systemic risk (P14) ------------------------
@@ -15864,7 +15747,8 @@ mod tests {
             years,
             "mean over six traits of the evolved spread over the prior-fed control's, years 155-205 (one seed: no interval)",
         )
-        .value(pooled);
+        .value(pooled)
+        .exploration();
         reader.check(
             format!(
                 "every trait's mean moves less than 0.15 of its spread between the windows: {}",

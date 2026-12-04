@@ -59,6 +59,11 @@ pub enum Rule {
     /// compute its interval: the checks are a necessary condition, which can
     /// block *supported* but never give it. Undecided whatever they say.
     NecessaryCondition,
+    /// `R`: the panel's interval read against the domain's range
+    /// ([`range_outcome`], through [`Reader::against`]). Read against more than
+    /// one figure (where the design hasn't declared which), the outcome is the
+    /// one every figure gives, else undecided. Pass/fail checks don't decide it.
+    Range,
 }
 
 impl Rule {
@@ -68,7 +73,7 @@ impl Rule {
             Rule::Exact if all_hold => Outcome::Supported,
             Rule::Exact => Outcome::Refuted,
             Rule::TestLine if all_hold => Outcome::Supported,
-            Rule::TestLine | Rule::NecessaryCondition => Outcome::Undecided,
+            Rule::TestLine | Rule::NecessaryCondition | Rule::Range => Outcome::Undecided,
         }
     }
 
@@ -78,6 +83,7 @@ impl Rule {
             Rule::Exact => "E",
             Rule::TestLine => "T",
             Rule::NecessaryCondition => "D",
+            Rule::Range => "R",
         }
     }
 
@@ -86,8 +92,29 @@ impl Rule {
             "E" => Ok(Rule::Exact),
             "T" => Ok(Rule::TestLine),
             "D" => Ok(Rule::NecessaryCondition),
+            "R" => Ok(Rule::Range),
             other => Err(format!("unknown rule '{other}'")),
         }
+    }
+}
+
+/// Rule R: the panel's interval read against the domain's range, either end of
+/// which may be open (C2's "> 1"). *Supported* if the interval lies inside the
+/// range, *refuted* if it lies wholly outside (touching a bound from outside
+/// counts as outside: "at or below"), *undecided* if it straddles a bound or
+/// there is no interval to read.
+pub fn range_outcome(interval: Option<(f64, f64)>, low: Option<f64>, high: Option<f64>) -> Outcome {
+    let Some((lo, hi)) = interval else {
+        return Outcome::Undecided;
+    };
+    let inside = low.is_none_or(|l| lo >= l) && high.is_none_or(|h| hi <= h);
+    let outside = low.is_some_and(|l| hi <= l) || high.is_some_and(|h| lo >= h);
+    if inside && !outside {
+        Outcome::Supported
+    } else if outside {
+        Outcome::Refuted
+    } else {
+        Outcome::Undecided
     }
 }
 
@@ -108,7 +135,12 @@ pub struct Reading {
     /// The panel mean ± 2 standard errors over seeds (the seed is the
     /// independent unit); `None` on one seed or where the test can't compute it.
     pub interval: Option<(f64, f64)>,
-    /// Each clause of the line, prefixed `holds:` or `fails:`.
+    /// The statistic on each seed, in the order of `seeds`, where the test
+    /// gave them ([`Reader::per_seed`]); empty otherwise. A value that isn't
+    /// finite is stored as `null` and reads back as NaN.
+    pub per_seed: Vec<f64>,
+    /// Each clause of the line, prefixed `holds:` or `fails:`; under rule R,
+    /// each figure it was read against, prefixed with that figure's outcome.
     pub lines: Vec<String>,
     pub outcome: Outcome,
     pub note: String,
@@ -127,7 +159,9 @@ pub struct Reader {
     quantity: String,
     value: Option<f64>,
     interval: Option<(f64, f64)>,
+    per_seed: Vec<f64>,
     checks: Vec<(String, bool)>,
+    ranges: Vec<(String, Outcome)>,
     note: String,
 }
 
@@ -149,7 +183,9 @@ impl Reader {
             quantity: quantity.to_string(),
             value: None,
             interval: None,
+            per_seed: Vec::new(),
             checks: Vec::new(),
+            ranges: Vec::new(),
             note: String::new(),
         }
     }
@@ -164,6 +200,7 @@ impl Reader {
     /// interval the mean ± 2 standard errors of it (none on fewer than two).
     pub fn per_seed(mut self, values: &[f64]) -> Self {
         let n = values.len() as f64;
+        self.per_seed = values.to_vec();
         if values.is_empty() {
             return self;
         }
@@ -191,8 +228,31 @@ impl Reader {
         holds
     }
 
+    /// Rule R: read the panel interval against one of the domain's figures
+    /// (`low`/`high`, either open), record it as a line and return its outcome.
+    pub fn against(&mut self, figure: &str, low: Option<f64>, high: Option<f64>) -> Outcome {
+        let outcome = range_outcome(self.interval, low, high);
+        let interval = match self.interval {
+            Some((lo, hi)) => format!("interval [{lo:.4}, {hi:.4}]"),
+            None => "no interval".to_string(),
+        };
+        self.ranges
+            .push((format!("{interval} against {figure}"), outcome));
+        outcome
+    }
+
     pub fn reading(&self, commit: &str) -> Reading {
         let holds: Vec<bool> = self.checks.iter().map(|(_, h)| *h).collect();
+        let outcome = match self.rule {
+            Rule::Range => {
+                let first = self.ranges.first().map(|(_, o)| *o);
+                match first {
+                    Some(o) if self.ranges.iter().all(|(_, x)| *x == o) => o,
+                    _ => Outcome::Undecided,
+                }
+            }
+            rule => rule.outcome(&holds),
+        };
         Reading {
             hypothesis: self.hypothesis.clone(),
             test: self.test.clone(),
@@ -202,12 +262,18 @@ impl Reader {
             quantity: self.quantity.clone(),
             value: self.value,
             interval: self.interval,
+            per_seed: self.per_seed.clone(),
             lines: self
-                .checks
+                .ranges
                 .iter()
-                .map(|(clause, h)| format!("{}: {clause}", if *h { "holds" } else { "fails" }))
+                .map(|(figure, o)| format!("{}: {figure}", o.as_str()))
+                .chain(
+                    self.checks.iter().map(|(clause, h)| {
+                        format!("{}: {clause}", if *h { "holds" } else { "fails" })
+                    }),
+                )
                 .collect(),
-            outcome: self.rule.outcome(&holds),
+            outcome,
             note: self.note.clone(),
             commit: commit.to_string(),
         }
@@ -323,7 +389,13 @@ impl Reading {
             .map(|l| json_string(l))
             .collect::<Vec<_>>()
             .join(", ");
-        let fields: [(&str, String); 13] = [
+        let per_seed = self
+            .per_seed
+            .iter()
+            .map(|&v| json_number(Some(v)))
+            .collect::<Vec<_>>()
+            .join(", ");
+        let fields: [(&str, String); 14] = [
             ("commit", json_string(&self.commit)),
             ("horizon_years", self.horizon_years.to_string()),
             ("hypothesis", json_string(&self.hypothesis)),
@@ -332,6 +404,7 @@ impl Reading {
             ("lines", format!("[{lines}]")),
             ("note", json_string(&self.note)),
             ("outcome", json_string(self.outcome.as_str())),
+            ("per_seed", format!("[{per_seed}]")),
             ("quantity", json_string(&self.quantity)),
             ("rule", json_string(self.rule.code())),
             ("seeds", format!("[{seeds}]")),
@@ -391,6 +464,13 @@ impl Reading {
         };
         let note = string("note", take("note")?)?;
         let outcome = Outcome::parse(&string("outcome", take("outcome")?)?)?;
+        let per_seed = match take("per_seed")? {
+            Value::Array(items) => items
+                .into_iter()
+                .map(|v| number("per_seed", v).map(|x| x.unwrap_or(f64::NAN)))
+                .collect::<Result<Vec<_>, _>>()?,
+            other => return Err(format!("'per_seed' must be an array, got {other:?}")),
+        };
         let quantity = string("quantity", take("quantity")?)?;
         let rule = Rule::parse(&string("rule", take("rule")?)?)?;
         let seeds = match take("seeds")? {
@@ -419,6 +499,7 @@ impl Reading {
             quantity,
             value,
             interval,
+            per_seed,
             lines,
             outcome,
             note,
@@ -757,6 +838,87 @@ mod tests {
         );
     }
 
+    #[test]
+    fn a_range_reads_the_panel_interval_against_the_domains_range() {
+        let r = |lo, hi| Some((lo, hi));
+        // Two-sided: inside, wholly outside on either side, straddling.
+        assert_eq!(
+            range_outcome(r(0.012, 0.018), Some(0.01), Some(0.02)),
+            Outcome::Supported
+        );
+        assert_eq!(
+            range_outcome(r(0.03, 0.04), Some(0.01), Some(0.02)),
+            Outcome::Refuted
+        );
+        assert_eq!(
+            range_outcome(r(0.001, 0.005), Some(0.01), Some(0.02)),
+            Outcome::Refuted
+        );
+        assert_eq!(
+            range_outcome(r(0.015, 0.025), Some(0.01), Some(0.02)),
+            Outcome::Undecided
+        );
+        // One-sided (C2's "> 1"): refuted only wholly at or below the bound.
+        assert_eq!(
+            range_outcome(r(1.2, 3.0), Some(1.0), None),
+            Outcome::Supported
+        );
+        assert_eq!(
+            range_outcome(r(0.4, 1.0), Some(1.0), None),
+            Outcome::Refuted
+        );
+        assert_eq!(
+            range_outcome(r(0.8, 1.3), Some(1.0), None),
+            Outcome::Undecided
+        );
+        // No interval (one seed) reads nothing.
+        assert_eq!(
+            range_outcome(None, Some(0.0), Some(1.0)),
+            Outcome::Undecided
+        );
+    }
+
+    #[test]
+    fn a_range_reading_stores_its_per_seed_values_and_each_figure_it_was_read_against() {
+        let mut one = Reader::new("C1", "slow_c", Rule::Range, &[1, 2, 3], 80, "q")
+            .per_seed(&[0.012, 0.014, 0.016]);
+        assert_eq!(
+            one.against("1–2% (§6)", Some(0.01), Some(0.02)),
+            Outcome::Supported
+        );
+        let r = one.reading("abc");
+        assert_eq!(r.rule.code(), "R");
+        assert_eq!(r.outcome, Outcome::Supported);
+        assert_eq!(r.per_seed, vec![0.012, 0.014, 0.016]);
+        assert!(
+            r.lines[0].starts_with("supported: interval [")
+                && r.lines[0].ends_with("] against 1–2% (§6)"),
+            "{:?}",
+            r.lines
+        );
+        assert_eq!(Reading::from_json(&r.to_json()), Ok(r));
+
+        // Read against two figures whose choice is not declared: the outcome is
+        // the one both give, else undecided; each figure keeps its own line.
+        let mut both =
+            Reader::new("C4", "slow_c", Rule::Range, &[1, 2], 80, "q").per_seed(&[0.25, 0.27]);
+        both.against("20–30% (benign)", Some(0.20), Some(0.30));
+        both.against("45–50% (richer base)", Some(0.45), Some(0.50));
+        let r = both.reading("abc");
+        assert_eq!(r.outcome, Outcome::Undecided);
+        assert!(r.lines[0].starts_with("supported: "));
+        assert!(r.lines[1].starts_with("refuted: "));
+
+        let mut neither =
+            Reader::new("C4", "slow_c", Rule::Range, &[1, 2], 80, "q").per_seed(&[0.05, 0.06]);
+        neither.against("20–30% (benign)", Some(0.20), Some(0.30));
+        neither.against("45–50% (richer base)", Some(0.45), Some(0.50));
+        assert_eq!(neither.reading("abc").outcome, Outcome::Refuted);
+
+        let unread = Reader::new("C8", "slow_c", Rule::Range, &[1], 80, "q");
+        assert_eq!(unread.reading("abc").outcome, Outcome::Undecided);
+    }
+
     fn panel_reader() -> Reader {
         let mut reader = Reader::new(
             "P1.1",
@@ -811,7 +973,7 @@ mod tests {
         let mut r = r;
         r.lines = vec!["holds: ratio 1.5 > 1.2".to_string()];
         r.outcome = Outcome::Supported;
-        let expected = "{\n  \"commit\": \"deadbeef\",\n  \"horizon_years\": 80,\n  \"hypothesis\": \"P9.3\",\n  \"interval_high\": null,\n  \"interval_low\": null,\n  \"lines\": [\"holds: ratio 1.5 > 1.2\"],\n  \"note\": \"one seed\",\n  \"outcome\": \"supported\",\n  \"quantity\": \"ratio\",\n  \"rule\": \"T\",\n  \"seeds\": [7],\n  \"test\": \"slow_t\",\n  \"value\": 1.5\n}\n";
+        let expected = "{\n  \"commit\": \"deadbeef\",\n  \"horizon_years\": 80,\n  \"hypothesis\": \"P9.3\",\n  \"interval_high\": null,\n  \"interval_low\": null,\n  \"lines\": [\"holds: ratio 1.5 > 1.2\"],\n  \"note\": \"one seed\",\n  \"outcome\": \"supported\",\n  \"per_seed\": [],\n  \"quantity\": \"ratio\",\n  \"rule\": \"T\",\n  \"seeds\": [7],\n  \"test\": \"slow_t\",\n  \"value\": 1.5\n}\n";
         assert_eq!(r.to_json(), expected);
         assert!(
             r.to_json().lines().all(|l| l == l.trim_end()),

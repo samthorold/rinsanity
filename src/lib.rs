@@ -5947,27 +5947,8 @@ pub fn run_homogeneity_arm(
     years: usize,
     capital_scale: f64,
 ) -> HomogeneityRow {
-    // The scenario centres belief on the true process and then offsets it by the
-    // arm's bias. Reading the truth here is the *scenario author* calibrating an
-    // experiment; no agent ever gets this number.
     let truth = demonstration_genome().cat_model;
-    let beliefs = CatBeliefPopulation {
-        centre: truth,
-        heterogeneity_spread: arm.heterogeneity_spread,
-        shared_bias: arm.shared_bias,
-    };
-    // Inheritance is switched OFF for the sweep, deliberately: P14 is a controlled
-    // experiment in the belief knobs, and it needs the cat-belief population to
-    // govern founders and entrants alike. With success-weighted inheritance live an
-    // entrant's belief would come from whichever incumbent happened to prosper, so
-    // the arm's spread and bias would no longer be the only things that differ.
-    let mut market = demonstration_market(seed)
-        .with_capital_scale(capital_scale)
-        .with_inheritance(None)
-        .with_cat_beliefs(beliefs);
-    if let Some(h) = arm.herding {
-        market = market.with_herding_susceptibility(h);
-    }
+    let mut market = homogeneity_market(arm, seed, capital_scale);
 
     let true_load = truth.believed_annual_load();
     let founders = market.roster_size();
@@ -6016,6 +5997,35 @@ pub fn run_homogeneity_arm(
         final_capital,
         final_solvent: reports.last().map(|r| r.solvent_count).unwrap_or(0),
     }
+}
+
+/// The market one arm of the sweep runs in at one seed, before it steps: the
+/// reference market at `capital_scale`, with the arm's belief population and
+/// optional herding pin applied. Shared with S10's slow re-read, which reads
+/// the insolvency path in the biased arm's market because it reaches the floor.
+pub fn homogeneity_market(arm: &HomogeneityArm, seed: u64, capital_scale: f64) -> Market {
+    // The scenario centres belief on the true process and then offsets it by the
+    // arm's bias. Reading the truth here is the *scenario author* calibrating an
+    // experiment; no agent ever gets this number.
+    let truth = demonstration_genome().cat_model;
+    let beliefs = CatBeliefPopulation {
+        centre: truth,
+        heterogeneity_spread: arm.heterogeneity_spread,
+        shared_bias: arm.shared_bias,
+    };
+    // Inheritance is switched OFF for the sweep, deliberately: P14 is a controlled
+    // experiment in the belief knobs, and it needs the cat-belief population to
+    // govern founders and entrants alike. With success-weighted inheritance live an
+    // entrant's belief would come from whichever incumbent happened to prosper, so
+    // the arm's spread and bias would no longer be the only things that differ.
+    let mut market = demonstration_market(seed)
+        .with_capital_scale(capital_scale)
+        .with_inheritance(None)
+        .with_cat_beliefs(beliefs);
+    if let Some(h) = arm.herding {
+        market = market.with_herding_susceptibility(h);
+    }
+    market
 }
 
 /// Run the whole sweep: every arm at every seed, in arm-major order. The multi-seed
@@ -11251,6 +11261,54 @@ mod tests {
         invariants_hold
     }
 
+    /// A precondition that the case arose, read across the panel rather than on
+    /// each seed: where only some seeds give rise to the case (S10's path runs
+    /// only where a founder reaches the floor), a seed without it checked no
+    /// case but leaves the reading's other seeds standing. Takes the clause
+    /// `name` off every seed's line (`per_seed`, in `CYCLE_SEEDS` order) and
+    /// returns the seeds on which it held, for one panel-level precondition.
+    fn seeds_where_the_case_arose(per_seed: &mut [Vec<Clause>], name: &str) -> Vec<u64> {
+        let mut arose = Vec::new();
+        for (&seed, clauses) in CYCLE_SEEDS.iter().zip(per_seed.iter_mut()) {
+            if clauses.iter().any(|c| c.name == name && c.holds) {
+                arose.push(seed);
+            }
+            clauses.retain(|c| c.name != name);
+        }
+        arose
+    }
+
+    #[test]
+    fn a_case_precondition_is_taken_off_each_seed_and_names_the_seeds_it_arose_on() {
+        let seed_line = |arose: bool| {
+            vec![
+                precondition("the case arises", arose, String::new()),
+                invariant("an invariant", true, String::new()),
+            ]
+        };
+        let mut per_seed: Vec<Vec<Clause>> = CYCLE_SEEDS
+            .iter()
+            .enumerate()
+            .map(|(k, _)| seed_line(k % 3 == 0))
+            .collect();
+        let arose = seeds_where_the_case_arose(&mut per_seed, "the case arises");
+        assert_eq!(
+            arose,
+            vec![
+                CYCLE_SEEDS[0],
+                CYCLE_SEEDS[3],
+                CYCLE_SEEDS[6],
+                CYCLE_SEEDS[9]
+            ]
+        );
+        assert!(
+            per_seed
+                .iter()
+                .all(|l| l.len() == 1 && l[0].name == "an invariant"),
+            "the case clause is taken off every seed's line, the rest left"
+        );
+    }
+
     /// The natural log of a CV ratio, `ln(later / earlier)`: negative where the
     /// CV falls. The signed quantity rule D reads for a pooling direction.
     fn log_cv_change(earlier: f64, later: f64) -> f64 {
@@ -12118,28 +12176,45 @@ mod tests {
     /// Reads S10 (`docs/system-design/end-state.md`).
     #[test]
     fn slow_s10_the_insolvency_path_over_the_panel() {
+        // Read in P14's market, the homogeneous, biased arm: the one variant
+        // known to reach the floor on part of a panel. A seed whose market
+        // never reaches it checks only the invariants; the path is read on the
+        // seeds that do, and the reading names them.
+        let biased = belief_arm("homogeneous_biased", 0.02, -0.6, None);
         let mut failed = Vec::new();
         let mut lines = Vec::new();
         for &seed in &CYCLE_SEEDS {
             let mut founders_down = 0;
             lines.push(completed(seed, |s| {
-                let (down, clauses) = s10_path(s);
+                let market = homogeneity_market(&biased, s, FAILURE_CAPITAL_SCALE);
+                let (down, clauses) = s10_path(market, SWEEP_YEARS);
                 founders_down = down;
                 clauses
             }));
             failed.push(founders_down as f64);
         }
+        let exercised = seeds_where_the_case_arose(&mut lines, S10_FLOOR);
         let mut reader = Reader::new(
             "S10",
             "slow_s10_the_insolvency_path_over_the_panel",
             Rule::Exact,
             &CYCLE_SEEDS,
-            10,
+            SWEEP_YEARS,
             "founders the first shock puts on the floor, per seed",
         )
         .per_seed(&failed)
-        .note(
-            "the stressed market on each seed: the small market at a quarter of its capital, shared optimistic cat belief (spread 0.02, bias -0.6), entry wired, 10 years. Where no founder reaches the floor the path is not exercised: no case, so not supported",
+        .note(&format!(
+            "P14's market on each seed: the reference market at capital scale {FAILURE_CAPITAL_SCALE}, homogeneous optimistic cat belief (spread 0.02, bias -0.6), inheritance off, entry live, {SWEEP_YEARS} years. The path is exercised on the {} of {} seeds where a founder reaches the floor; the invariants are checked on all",
+            exercised.len(),
+            CYCLE_SEEDS.len()
+        ));
+        reader.check_precondition(
+            format!(
+                "{S10_FLOOR}, exercising the path, on {} of {} seeds: {exercised:?}",
+                exercised.len(),
+                CYCLE_SEEDS.len()
+            ),
+            !exercised.is_empty(),
         );
         let invariants_hold = check_on_each_seed(&mut reader, &lines);
         let reading = reader.record();
@@ -12458,21 +12533,14 @@ mod tests {
         // they still join up in a running market. Every settlement on the way
         // is checked against the substrate invariants as it happens. The line
         // is shared with S10's slow re-read.
-        assert_line(&s10_path(1).1);
+        assert_line(&s10_path(s10_stressed_market(1), 10).1);
     }
 
-    /// S10's path in the stressed market on `seed`, over 10 years: the small
-    /// market at a quarter of its capital, with a shared optimistic cat belief
-    /// (P14's condition) and entry wired after the scale, so entrants arrive
-    /// with full capital. Exact clauses are what must hold on any run (the
-    /// floor is absorbing, runoff writes nothing, the roster is founders plus
-    /// entrants, the year counts each founder that hits the floor); the rest
-    /// are the test's line that the run exercised the path (a founder reaches
-    /// the floor, some capacity survives, entry follows and writes). Returns
-    /// with them how many founders the first shock put on the floor (zero if
-    /// none reached it).
-    fn s10_path(seed: u64) -> (usize, Vec<Clause>) {
-        const YEARS: usize = 10;
+    /// The fast S10 check's stressed market on `seed`: the small market at a
+    /// quarter of its capital, with a shared optimistic cat belief (P14's
+    /// condition) and entry wired after the scale, so entrants arrive with
+    /// full capital.
+    fn s10_stressed_market(seed: u64) -> Market {
         let supply = CapitalSupply {
             hurdle_return: 0.002,
             marginal_return_slope: 0.00001,
@@ -12486,15 +12554,29 @@ mod tests {
             heterogeneity_spread: 0.02,
             shared_bias: -0.6,
         };
-        let mut market = small_market(seed)
+        small_market(seed)
             .with_capital_scale(0.25)
             .with_capital_supply(supply)
-            .with_cat_beliefs(beliefs);
+            .with_cat_beliefs(beliefs)
+    }
+
+    /// S10's precondition that the path's case arose: on a panel it is read
+    /// across the seeds ([`seeds_where_the_case_arose`]), not on each.
+    const S10_FLOOR: &str = "a founder reaches the floor";
+
+    /// S10's path in `market` over `years`. Exact clauses are what must hold
+    /// on any run (the floor is absorbing, runoff writes nothing, the roster is
+    /// founders plus entrants, the year counts each founder that hits the
+    /// floor); the rest are preconditions that the run exercised the path (a
+    /// founder reaches the floor, some capacity survives, entry follows and
+    /// writes). Returns with them how many founders the first shock put on the
+    /// floor (zero if none reached it).
+    fn s10_path(mut market: Market, years: usize) -> (usize, Vec<Clause>) {
         let founders = market.roster_size();
         let mut reports: Vec<YearReport> = Vec::new();
         let mut capital: Vec<Vec<f64>> = Vec::new();
         let mut share: Vec<Vec<f64>> = Vec::new();
-        for _ in 0..YEARS {
+        for _ in 0..years {
             reports.push(market.step_year());
             let n = market.roster_size();
             capital.push((0..n).map(|i| market.capital(SyndicateId(i))).collect());
@@ -12510,11 +12592,11 @@ mod tests {
         let mut left_floor = Vec::new();
         let mut wrote = Vec::new();
         for i in 0..n {
-            let Some(down) = (0..YEARS).find(|&y| capital[y].get(i).is_some_and(|&c| c <= 0.0))
+            let Some(down) = (0..years).find(|&y| capital[y].get(i).is_some_and(|&c| c <= 0.0))
             else {
                 continue;
             };
-            for y in down + 1..YEARS {
+            for y in down + 1..years {
                 if capital[y][i] != 0.0 {
                     left_floor.push(format!("syndicate {i} in year {y}, down since {down}"));
                 }
@@ -12541,11 +12623,11 @@ mod tests {
         ));
 
         // Founders are driven to the floor, and the year's report counts them.
-        let shock = (0..YEARS).find(|&y| (0..founders).any(|i| capital[y][i] <= 0.0));
+        let shock = (0..years).find(|&y| (0..founders).any(|i| capital[y][i] <= 0.0));
         clauses.push(precondition(
-            "the stressed market drives a founder to the floor",
+            S10_FLOOR,
             shock.is_some(),
-            format!("no founder reached the floor in {YEARS} years"),
+            format!("no founder reached the floor in {years} years"),
         ));
         let Some(shock) = shock else {
             return (0, clauses);
@@ -12567,7 +12649,7 @@ mod tests {
 
         // Capacity re-enters through entry: entrants come online after the
         // shock, lift the solvent count above what the shock left, and write.
-        let entry = (shock + 1..YEARS).find(|&y| reports[y].entrants > 0);
+        let entry = (shock + 1..years).find(|&y| reports[y].entrants > 0);
         clauses.push(precondition(
             "capacity re-enters through entry after the shock",
             entry.is_some(),
@@ -12586,7 +12668,7 @@ mod tests {
         ));
         clauses.push(precondition(
             "an entrant writes business",
-            (entry..YEARS).any(|y| share[y].iter().skip(founders).sum::<f64>() > 0.0),
+            (entry..years).any(|y| share[y].iter().skip(founders).sum::<f64>() > 0.0),
             format!("no entrant that came online in year {entry} writes"),
         ));
         (failed, clauses)

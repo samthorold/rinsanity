@@ -698,6 +698,15 @@ pub struct EventSettlement {
     pub uncovered: f64,
 }
 
+impl EventSettlement {
+    /// What the panel **owed** on the event: every member's share of the claim,
+    /// paid or left as a shortfall. The insured loss the layer took, whether or
+    /// not its subscribers could meet it.
+    pub fn owed(&self) -> f64 {
+        self.claim.iter().map(|s| s.settled + s.shortfall).sum()
+    }
+}
+
 /// A placed catastrophe excess-of-loss layer with **reinstatement cover**, tracking
 /// its within-year erosion state. The band sits on a `panel` for a term bounded by
 /// `inception`/`expiry`; `terms` carry the reinstatement count and factor; and
@@ -3705,6 +3714,39 @@ pub struct YearReport {
     pub mean_reserving_bias: f64,
     /// Mean herding susceptibility across the solvent population.
     pub mean_herding_susceptibility: f64,
+    /// **Total insured value**: the sum insured across every insured in the
+    /// market's cohort, whether or not it bought cover this year (the domain's
+    /// definition, `docs/lloyds/README.md` §1). The exposure base the calibration
+    /// hypotheses C1 and C3 are read per unit of.
+    pub tiv: f64,
+    /// **Written premium**: what the insureds paid for the cover bound this year,
+    /// the firm order on each bound layer times the portion placed, before the
+    /// expense ratio comes off. `gross_premium` is the net earned figure the
+    /// syndicates keep; this is the insured's side of the same placements, the
+    /// numerator of the effective rate on line (C3).
+    pub written_premium: f64,
+    /// The year's **catastrophe insured loss**: what the bound layers owed on this
+    /// year's catastrophe events, across their panels (paid plus any shortfall an
+    /// insolvent member left with the insured). Gross of outward reinsurance and
+    /// before reserving: the loss as it occurred, not as it was booked, so it is
+    /// not a component of `incurred_losses`. The numerator of C1 and the quantity
+    /// C2 reads the spread of.
+    pub cat_losses: f64,
+    /// The year's **attritional insured loss**, on the same basis as
+    /// `cat_losses`: what the bound layers owed on this year's attritional
+    /// claims.
+    pub attritional_losses: f64,
+    /// The **attritional loss ratio** on §6's base: `attritional_losses` over
+    /// net earned premium (`gross_premium`), the base Lloyd's states it on. The
+    /// quantity C4 reads. Zero in a year that earned nothing.
+    pub attritional_loss_ratio: f64,
+    /// **Renewal retention**: of the lines written last year (one syndicate's
+    /// share of one insured's band), the share the same syndicate writes again
+    /// this year on the same band — a syndicate's own retention rate, pooled
+    /// across the market and counted per line. A shed band, a lost insured and a
+    /// syndicate replaced on the panel all count against it. The quantity C8 and
+    /// P5 read. Zero in the first year, which has nothing expiring.
+    pub renewal_retention: f64,
 }
 
 /// A bound tower for one insured, held through the loss phase: the asset it covers
@@ -3720,6 +3762,10 @@ struct InsuredPlacement {
 
 /// Monte-Carlo trials an insured uses to value its own expected loss (for WTP).
 const DEMAND_TRIALS: usize = 80;
+
+/// The syndicates writing each band of each insured's tower in one year, indexed
+/// `[territory][insured][band]`: the lines renewal retention compares year on year.
+type Lines = Vec<Vec<[Vec<SyndicateId>; 2]>>;
 
 /// The **annual market engine**. Holds the syndicate agents, their persistent
 /// capital roster, the brokers, the territory markets, and the shared attritional
@@ -3756,6 +3802,10 @@ pub struct Market {
     reinsurer_capitals: Vec<Syndicate>,
     /// How primaries structure and place their outward programme, if wired.
     programme: Option<ReinsuranceProgramme>,
+    /// Last year's lines: the subscribers on every band bound, indexed
+    /// `[territory][insured][band]`. What this year's renewals are compared with
+    /// for `renewal_retention`. Empty before the first year.
+    last_lines: Lines,
 }
 
 impl Market {
@@ -3791,6 +3841,7 @@ impl Market {
             reinsurers: Vec::new(),
             reinsurer_capitals: Vec::new(),
             programme: None,
+            last_lines: Vec::new(),
         }
     }
 
@@ -4168,6 +4219,7 @@ impl Market {
             reinsurers,
             reinsurer_capitals,
             programme,
+            last_lines,
         } = self;
         let expense_ratio = *expense_ratio;
         let panel_size = *panel_size;
@@ -4322,8 +4374,14 @@ impl Market {
         let mut offered_loss_cost = 0.0f64;
         let mut sum_ap = 0.0; // premium-weighted actual premium (rate index numerator)
         let mut sum_tp = 0.0; // premium-weighted technical premium (denominator)
+        // The renewal readout (#5): who writes each band bound this year, compared
+        // with last year's lines once the year is placed.
+        let mut lines: Lines = territories
+            .iter()
+            .map(|tm| vec![[Vec::new(), Vec::new()]; tm.insureds.len()])
+            .collect();
 
-        for tm in territories.iter() {
+        for (ti, tm) in territories.iter().enumerate() {
             let truth = CatModel {
                 annual_frequency: tm.peril.annual_frequency,
                 min_damage_fraction: tm.peril.min_damage_fraction,
@@ -4353,6 +4411,8 @@ impl Market {
 
                 // Form a panel for each band, collecting the insured's offers.
                 struct BandPanel {
+                    /// The band's position in the tower (0 primary, 1 excess).
+                    band_index: usize,
                     band: Layer,
                     panel: Panel,
                     firm_order: f64,
@@ -4371,7 +4431,7 @@ impl Market {
                 let mut offers: Vec<TowerLayerOffer> = Vec::new();
                 let mut expected_total = 0.0;
 
-                for band in bands {
+                for (band_index, band) in bands.into_iter().enumerate() {
                     let capable: Vec<SyndicateId> = capitals
                         .iter()
                         .enumerate()
@@ -4527,6 +4587,7 @@ impl Market {
                         price: firm_order * placed_portion,
                     });
                     band_panels.push(BandPanel {
+                        band_index,
                         band,
                         panel,
                         firm_order,
@@ -4557,6 +4618,8 @@ impl Market {
                 let mut insured_layers: Vec<ReinstatementLayer> = Vec::new();
                 for bp in band_panels.into_iter().filter(|bp| kept.contains(&bp.band)) {
                     bound_layers += 1;
+                    lines[ti][insured_index][bp.band_index] =
+                        bp.panel.entries.iter().map(|e| e.syndicate).collect();
                     panel_members += bp.panel.entries.len();
                     placed_portions += bp.panel.placed_portion();
                     limit_bound += bp.band.limit * bp.panel.placed_portion();
@@ -4637,9 +4700,29 @@ impl Market {
         } else {
             0.0
         };
+        // Renewal retention (#5): of last year's lines, the share the same
+        // syndicate writes again on the same insured's same band. A band shed, an
+        // insured lost, or a syndicate replaced on the panel all count against it.
+        let (expiring, retained) = last_lines
+            .iter()
+            .flatten()
+            .zip(lines.iter().flatten())
+            .flat_map(|(was, now)| was.iter().zip(now.iter()))
+            .flat_map(|(was, now)| was.iter().map(move |s| now.contains(s)))
+            .fold((0usize, 0usize), |(n, k), kept| (n + 1, k + kept as usize));
+        let renewal_retention = if expiring > 0 {
+            retained as f64 / expiring as f64
+        } else {
+            0.0
+        };
+        *last_lines = lines;
 
         // --- Within-year losses -----------------------------------------------
         let mut cat_event_count = 0usize;
+        // The year's insured loss by peril, as the layers owed it: the split the
+        // calibration hypotheses read (C1, C2, C4).
+        let mut cat_losses = 0.0f64;
+        let mut attritional_losses = 0.0f64;
         for (ti, tm) in territories.iter_mut().enumerate() {
             let cat_events = tm.peril.annual_events(rng); // the true process
             cat_event_count += cat_events.len();
@@ -4652,6 +4735,7 @@ impl Market {
                 let si = placement.asset.sum_insured;
                 for layer in placement.layers.iter_mut() {
                     let settlements = layer.absorb_year(&cat_events, si, capitals);
+                    cat_losses += settlements.iter().map(EventSettlement::owed).sum::<f64>();
                     attribute(&settlements, &layer.panel, agents);
                 }
             }
@@ -4686,6 +4770,7 @@ impl Market {
                 };
                 for layer in placements[ti][pi].layers.iter_mut() {
                     let settlement = layer.absorb_event(gul, date, capitals);
+                    attritional_losses += settlement.owed();
                     // The ATTRITIONAL half of what the book burnt, kept on each
                     // subscriber's own experience. Only this path feeds it: the cat
                     // settlements above never do, because a cat loss cost is
@@ -4968,6 +5053,21 @@ impl Market {
             mean_share_appetite: genome.mean_share_appetite,
             mean_reserving_bias: genome.mean_reserving_bias,
             mean_herding_susceptibility: genome.mean_herding_susceptibility,
+            tiv: territories
+                .iter()
+                .flat_map(|tm| tm.insureds.iter())
+                .map(|i| i.asset.sum_insured)
+                .sum(),
+            // The rate index's numerator is exactly what the insureds paid.
+            written_premium: sum_ap,
+            cat_losses,
+            attritional_losses,
+            attritional_loss_ratio: if total_premium > 0.0 {
+                attritional_losses / total_premium
+            } else {
+                0.0
+            },
+            renewal_retention,
         };
 
         *year += 1;
@@ -4993,14 +5093,14 @@ impl YearReport {
     }
 
     /// The CSV header matching [`csv_row`](Self::csv_row), column for column.
-    pub const CSV_HEADER: &'static str = "year,mean_avt,avt_spread,rate_index,combined_ratio,solvent_count,entrants,insolvencies,mean_headroom,cat_events,placements,mean_panel_size,mean_placed_portion,concessive_subscriptions,insured_declines,limit_offered,limit_bound,offered_price_to_wtp,attritional_share,pool_burning_cost,gross_premium,incurred_losses,gross_incurred_losses,ceded_premium,reinsurance_recoveries,reinsurance_shortfall,cedents_short,solvent_reinsurers,yield_rate,investment_income,reserve_development,outstanding_reserves,distributions,mean_hurdle_rate,hurdle_rate_spread,mean_share_appetite,mean_reserving_bias,mean_herding_susceptibility";
+    pub const CSV_HEADER: &'static str = "year,mean_avt,avt_spread,rate_index,combined_ratio,solvent_count,entrants,insolvencies,mean_headroom,cat_events,placements,mean_panel_size,mean_placed_portion,concessive_subscriptions,insured_declines,limit_offered,limit_bound,offered_price_to_wtp,attritional_share,pool_burning_cost,gross_premium,incurred_losses,gross_incurred_losses,ceded_premium,reinsurance_recoveries,reinsurance_shortfall,cedents_short,solvent_reinsurers,yield_rate,investment_income,reserve_development,outstanding_reserves,distributions,mean_hurdle_rate,hurdle_rate_spread,mean_share_appetite,mean_reserving_bias,mean_herding_susceptibility,tiv,written_premium,cat_losses,attritional_losses,attritional_loss_ratio,renewal_retention";
 
     /// The year's diagnostics as ordered `(column, value)` pairs — the single
     /// source of truth for column order and per-field formatting that both
     /// [`csv_row`](Self::csv_row) and [`reports_to_json`] render from, so the CSV
     /// and JSON emissions can never drift out of sync. Every value is a bare JSON
     /// number (no quoting needed); the keys match [`CSV_HEADER`](Self::CSV_HEADER).
-    fn columns(&self) -> [(&'static str, String); 38] {
+    fn columns(&self) -> [(&'static str, String); 44] {
         [
             ("year", self.year.to_string()),
             ("mean_avt", format!("{:.6}", self.mean_avt)),
@@ -5084,6 +5184,21 @@ impl YearReport {
             (
                 "mean_herding_susceptibility",
                 format!("{:.6}", self.mean_herding_susceptibility),
+            ),
+            ("tiv", format!("{:.6}", self.tiv)),
+            ("written_premium", format!("{:.6}", self.written_premium)),
+            ("cat_losses", format!("{:.6}", self.cat_losses)),
+            (
+                "attritional_losses",
+                format!("{:.6}", self.attritional_losses),
+            ),
+            (
+                "attritional_loss_ratio",
+                format!("{:.6}", self.attritional_loss_ratio),
+            ),
+            (
+                "renewal_retention",
+                format!("{:.6}", self.renewal_retention),
             ),
         ]
     }
@@ -11450,6 +11565,175 @@ mod tests {
             let pair = format!("\"{key}\":{cell}");
             assert!(json.contains(&pair), "expected {pair} in JSON");
         }
+    }
+
+    /// Whether the documented `cycle` header carries `column`.
+    fn header_has(column: &str) -> bool {
+        YearReport::CSV_HEADER.split(',').any(|c| c == column)
+    }
+
+    #[test]
+    fn the_emission_carries_the_markets_total_insured_value() {
+        // C1 and C3 are read per unit of TIV: the sum insured across every insured
+        // in the market's cohort, whether or not it bought cover this year.
+        let market = demonstration_market(7);
+        let tiv: f64 = market.insureds().map(|i| i.asset.sum_insured).sum();
+        let reports = demonstration_market(7).run(3);
+        for r in &reports {
+            assert!(
+                (r.tiv - tiv).abs() < 1e-9 * tiv,
+                "year {} carries the cohort's TIV {tiv}, got {}",
+                r.year,
+                r.tiv
+            );
+        }
+        assert!(header_has("tiv"), "tiv is emitted in the documented header");
+    }
+
+    #[test]
+    fn the_emission_carries_the_premium_the_insureds_paid_before_expenses() {
+        // C3 reads premium over TIV as the insured's effective rate on line, so it
+        // needs what the insureds PAID (the firm orders on the bound portions), not
+        // the net earned premium the syndicates keep after expenses. In a year with
+        // no catastrophe there are no reinstatement premiums, and the two differ by
+        // exactly the expense ratio.
+        let reports = small_market(3).run(12);
+        let benign: Vec<&YearReport> = reports.iter().filter(|r| r.cat_events == 0).collect();
+        assert!(!benign.is_empty(), "the run has a benign year to read");
+        for r in benign {
+            assert!(r.written_premium > 0.0, "year {} wrote premium", r.year);
+            assert!(
+                (r.gross_premium - r.written_premium * (1.0 - 0.15)).abs() < 1e-9,
+                "year {}: net earned {} is written {} less the 15% expense ratio",
+                r.year,
+                r.gross_premium,
+                r.written_premium
+            );
+        }
+        assert!(header_has("written_premium"));
+    }
+
+    #[test]
+    fn the_emission_splits_the_years_insured_loss_into_catastrophe_and_attritional() {
+        // C1, C2 and C4 read the loss by peril. A catastrophe loss arises only in a
+        // year with an event; with the cat process switched off every loss is
+        // attritional; and neither can exceed the aggregate cover bound (each
+        // layer carries one reinstatement, so twice its placed limit).
+        let reports = small_market(3).run(15);
+        assert!(
+            reports
+                .iter()
+                .any(|r| r.cat_events > 0 && r.cat_losses > 0.0),
+            "some cat year carries a catastrophe loss"
+        );
+        assert!(
+            reports.iter().any(|r| r.attritional_losses > 0.0),
+            "attritional losses arise"
+        );
+        for r in &reports {
+            if r.cat_events == 0 {
+                assert_eq!(r.cat_losses, 0.0, "year {} has no event", r.year);
+            }
+            assert!(r.cat_losses >= 0.0 && r.attritional_losses >= 0.0);
+            assert!(
+                r.cat_losses + r.attritional_losses <= 2.0 * r.limit_bound + 1e-9,
+                "year {}: the insured loss stays within the aggregate cover",
+                r.year
+            );
+        }
+
+        let cat_free = small_market(3).with_cat_frequency_scale(0.0).run(10);
+        assert!(cat_free.iter().all(|r| r.cat_losses == 0.0));
+        assert!(cat_free.iter().any(|r| r.attritional_losses > 0.0));
+
+        assert!(header_has("cat_losses") && header_has("attritional_losses"));
+    }
+
+    #[test]
+    fn the_emission_reads_the_attritional_loss_ratio_on_net_earned_premium() {
+        // C4's base is §6's: Lloyd's states its attritional loss ratio on net
+        // earned premium, which is the emission's `gross_premium`.
+        let reports = small_market(3).run(8);
+        for r in &reports {
+            assert!(r.gross_premium > 0.0, "year {} earned premium", r.year);
+            assert!(
+                (r.attritional_loss_ratio - r.attritional_losses / r.gross_premium).abs() < 1e-12,
+                "year {}: attritional loss over net earned premium",
+                r.year
+            );
+        }
+        assert!(header_has("attritional_loss_ratio"));
+    }
+
+    #[test]
+    fn renewal_retention_is_the_share_of_last_years_lines_the_same_syndicate_writes_again() {
+        // C8 and P5 read renewal retention: of the lines written last year (a
+        // syndicate's share of an insured's band), the share the same syndicate
+        // writes again this year on the same band. The first year has nothing
+        // expiring and reads zero.
+        let reports = small_market(3).run(15);
+        assert_eq!(
+            reports[0].renewal_retention, 0.0,
+            "nothing expires in year 0"
+        );
+        for r in &reports[1..] {
+            assert!(
+                (0.0..=1.0).contains(&r.renewal_retention),
+                "year {}: retention {} is a share",
+                r.year,
+                r.renewal_retention
+            );
+        }
+        assert!(
+            reports[1..].iter().any(|r| r.renewal_retention > 0.0),
+            "some lines renew with the syndicate that wrote them"
+        );
+        assert!(
+            reports[1..].iter().any(|r| r.renewal_retention < 1.0),
+            "and some are lost: a band shed or a syndicate replaced"
+        );
+
+        // With one syndicate and a pool that buys everything it is shown, every
+        // line renews with the only syndicate there is.
+        let territory = |t: u32| TerritoryMarket {
+            territory: Territory(t),
+            peril: CatastrophePeril {
+                annual_frequency: 0.4,
+                min_damage_fraction: 0.05,
+                tail_alpha: 1.5,
+            },
+            insureds: (0..6)
+                .map(|_| MarketInsured {
+                    asset: Asset::new(100.0, Territory(t)),
+                    risk_aversion: 20.0,
+                    broker: BrokerId(0),
+                    loss_record: LossRecord::UNRATED,
+                })
+                .collect(),
+        };
+        let mut sole = Market::new(
+            vec![SyndicateAgent::new(1_000_000.0, test_genome(0.5))],
+            vec![Broker::new(vec![1.0], 0.85)],
+            vec![territory(0), territory(1)],
+            AttritionalPeril {
+                occurrence_probability: 0.2,
+                mean_damage_fraction: 0.05,
+            },
+            0.15,
+            1,
+            Rng::seeded(5),
+        );
+        let sole_reports = sole.run(6);
+        assert!(sole_reports[0].placements > 0, "the sole syndicate writes");
+        for r in &sole_reports[1..] {
+            assert_eq!(
+                r.renewal_retention, 1.0,
+                "year {} renews everything",
+                r.year
+            );
+        }
+
+        assert!(header_has("renewal_retention"));
     }
 
     #[test]

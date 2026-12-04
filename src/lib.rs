@@ -9728,6 +9728,7 @@ mod tests {
         }
     }
 
+    /// Reads P9.3 (`docs/system-design/end-state.md`).
     #[test]
     fn slow_the_broker_presented_loss_record_accumulates_with_the_risk_across_the_years() {
         // The loss record is a property of the RISK and travels with it: every
@@ -10261,10 +10262,11 @@ mod tests {
         rows.iter().map(|r| r.selection_gap).sum::<f64>() / rows.len() as f64
     }
 
+    /// Reads P9.1 (`docs/system-design/end-state.md`).
     #[test]
     fn slow_the_reference_market_does_not_self_select_and_the_two_structural_reasons_are_readable()
     {
-        // The honest null, pinned. Experience rating is live and correctly signed
+        // A null, with its reasons. Experience rating is live and correctly signed
         // in the reference market, but the pool it takes on is not measurably
         // better than the population it was offered — and the emission says why:
         // the loss cost is cat-dominated, so the modifier scopes to a small
@@ -10307,6 +10309,7 @@ mod tests {
         reader.record();
     }
 
+    /// Reads P9.2 (`docs/system-design/end-state.md`).
     #[test]
     fn slow_releasing_either_structural_cause_alone_still_produces_no_self_selection() {
         // The ranking. Each cause is released on its own, on the same seed panel
@@ -10367,16 +10370,15 @@ mod tests {
         reader.record();
     }
 
+    /// Reads P9 (`docs/system-design/end-state.md`).
     #[test]
     fn slow_where_the_loss_cost_is_rateable_and_price_meets_the_budget_the_pool_self_selects_and_declines_never_see_it()
      {
-        // The diagnostic arm: both structural causes released together. The
-        // mechanism is confirmed — the rated market carries a pool burning
-        // materially less than the population it was offered, on every seed in the
-        // panel — and it does it entirely through BAND-SHEDDING. Nobody declines,
-        // in either arm, in any year: `insured_declines` reads zero throughout
-        // while the pool moves by a sixth. That is the instrument failure the
-        // diagnosis was looking for.
+        // The diagnostic arm: both structural causes released together. The rated
+        // market carries a pool burning materially less than the population it
+        // was offered, on every seed in the panel, and it does it entirely through
+        // BAND-SHEDDING. Nobody declines, in either arm, in any year, so
+        // `insured_declines` cannot see the selection.
         let arm = SelfSelectionArm {
             name: "diagnostic".to_string(),
             cat_frequency_scale: 0.0,
@@ -10674,9 +10676,9 @@ mod tests {
     }
 
     /// The seed panel the cycle experiment is read over. Twelve contiguous seeds
-    /// fixed in advance — the reference seed the experiment has always used plus
-    /// the eleven after it — so the panel is the market's own distribution and not
-    /// a set chosen for the answer it gives.
+    /// fixed in advance — the reference seed plus the eleven after it — so the
+    /// panel is the market's own distribution and not a set chosen for the answer
+    /// it gives.
     const CYCLE_SEEDS: [u64; 12] = [
         2024, 2025, 2026, 2027, 2028, 2029, 2030, 2031, 2032, 2033, 2034, 2035,
     ];
@@ -10694,23 +10696,20 @@ mod tests {
             .count()
     }
 
+    /// Reads P1.1 and P1.2 (`docs/system-design/end-state.md`).
     #[test]
     fn slow_a_multi_decade_run_oscillates_in_rate_and_is_combined_ratio_bimodal() {
-        // Criterion 4: over decades the market rate oscillates on a multi-year cycle
-        // and the combined ratio is bimodal — benign years cluster low, cat years
-        // spike high. Both emerge purely from the population of local AvT rules
-        // colliding with the true loss process; nothing here is hardcoded.
-        // Read over eighty years rather than sixty: the claim is about a
-        // multi-year oscillation, and a longer window is more of the evidence for
-        // it, not less.
+        // Over decades the market rate oscillates on a multi-year cycle and the
+        // combined ratio is bimodal — benign years cluster low, cat years spike
+        // high. Both emerge purely from the population of local AvT rules
+        // colliding with the true loss process; nothing here is hardcoded. Eighty
+        // years gives a multi-year oscillation room to repeat several times.
         //
         // The OSCILLATION half of the claim is read over a twelve-seed panel, not
-        // one trajectory. Crossing counts swing hard from seed to seed (#35's
-        // sweep), so a single-seed threshold asserts a seed rather than a margin:
-        // on this panel the reference seed happens to be the most oscillatory run
-        // in it, and the quietest crosses its mean once. The claim that survives
-        // that spread is distributional — the typical run oscillates, and almost
-        // every run does.
+        // one trajectory. Crossing counts swing hard from seed to seed, so a
+        // single-seed threshold asserts a seed rather than a margin. The claim
+        // that survives that spread is distributional — the typical run
+        // oscillates, and almost every run does.
         let panel: Vec<Vec<YearReport>> = CYCLE_SEEDS
             .iter()
             .map(|&seed| demonstration_market(seed).run(CYCLE_YEARS))
@@ -10770,8 +10769,8 @@ mod tests {
         );
         p1_1.record();
 
-        // The single-trajectory reads — the shape of one run — stay on the
-        // reference seed, where they have always been taken.
+        // The single-trajectory reads — the shape of one run — are taken on the
+        // reference seed.
         let reference = CYCLE_SEEDS
             .iter()
             .position(|&s| s == CYCLE_REFERENCE_SEED)
@@ -10791,9 +10790,8 @@ mod tests {
         // competed below it) both appear — the market is not stuck on one side.
         let hard = rate.iter().cloned().fold(f64::MIN, f64::max);
         let soft = rate.iter().cloned().fold(f64::MAX, f64::min);
-        // Above the technical floor with a margin. (The margin was 1.05 while the
-        // price-herding channel was inert; with followers conceding on price the
-        // run's hard peak sits a shade lower — the phase is still there.)
+        // Above the technical floor with a margin; followers conceding on price
+        // keep the hard peak a shade below a market without price herding.
         p1_2.check(
             format!("the rate index peaks at {hard:.4} > 1.04"),
             hard > 1.04,
@@ -11002,12 +11000,14 @@ mod tests {
         }
     }
 
+    /// Reads P6.1 and P6.2 (`docs/system-design/end-state.md`).
     #[test]
     fn slow_a_multi_decade_run_grows_capacity_only_through_lagged_entry_and_re_softens() {
-        // #6/#8 over decades in the reference market. Capacity is supplied by
-        // endogenous entry alone: the roster grows ONLY in years lagged capital
-        // comes online, never by fiat, and no syndicate ever withdraws (there is no
-        // exit mechanism — a departure could only be the zero floor). As entrants
+        // Counter-cyclical capacity over decades in the reference market.
+        // Capacity is supplied by endogenous entry alone: the roster grows ONLY in
+        // years lagged capital comes online, never by fiat, and no syndicate ever
+        // withdraws (there is no exit mechanism — a departure could only be the
+        // zero floor). As entrants
         // build capacity the market re-softens: headroom is abundant and the mean
         // ask sits further below the technical floor late in the run than early.
         const TEST: &str =
@@ -11177,20 +11177,21 @@ mod tests {
         );
     }
 
+    /// Reads P7 (`docs/system-design/end-state.md`).
     #[test]
     fn slow_share_concentrates_on_the_survivors_of_a_capital_shock_and_erodes_as_entrants_build_relationships()
      {
-        // #7 and #8 together, and the pair that a two-member panel could not
-        // express: when a shared shock puts syndicates into runoff, the placement
-        // share they were carrying does not vanish — it redistributes across the
-        // panel onto the survivors, whose share jumps and then STAYS high for
-        // years, because a fresh entrant has no broker relationships and is
-        // shortlisted rarely. Only as those relationships build does the survivors'
-        // grip erode again.
+        // Post-catastrophe concentration, eroded by entry's relational ramp:
+        // when a shared shock puts syndicates into runoff, the placement share
+        // they were carrying does not vanish — it redistributes across the panel
+        // onto the survivors, whose share jumps and then STAYS high for years,
+        // because a fresh entrant has no broker relationships and is shortlisted
+        // rarely. Only as those relationships build does the survivors' grip
+        // erode again.
         //
         // The reference market itself never reaches the zero floor, so the shock is
         // supplied the documented way: a homogeneous, optimistic cat belief in a
-        // thinly capitalised market (#14's systemic-risk condition). Nothing about
+        // thinly capitalised market (P14's systemic-risk condition). Nothing about
         // the placement machinery differs.
         let beliefs = CatBeliefPopulation {
             centre: demonstration_genome().cat_model,
@@ -11677,9 +11678,10 @@ mod tests {
         );
     }
 
+    /// Reads P1.3 (`docs/system-design/end-state.md`).
     #[test]
     fn slow_a_high_yield_regime_leaves_syndicates_softer_than_a_zero_yield_one() {
-        // #9's mechanism, at the agent's own local state: investment income credits
+        // The yield channel, at the agent's own local state: investment income credits
         // capital, capital is what capacity headroom is measured against, and AvT
         // is re-set off post-distribution headroom. So a richer macro environment
         // reaches the ask the ONLY legitimate way — through each syndicate's own
@@ -11779,9 +11781,10 @@ mod tests {
         (amplitude, period)
     }
 
+    /// Reads P1.4 (`docs/system-design/end-state.md`).
     #[test]
     fn slow_a_high_yield_regime_lengthens_and_damps_the_cycle_against_a_low_yield_one() {
-        // #9's headline claim, as a CONTROLLED experiment: the reference market,
+        // The yield regime's effect on the cycle, CONTROLLED: the reference market,
         // the same seeds, every parameter identical — the ONLY difference is the
         // long-run mean of the exogenous yield. Because the yield path runs off its
         // own generator, the low- and high-yield worlds share their underwriting
@@ -12182,9 +12185,10 @@ mod tests {
         );
     }
 
+    /// Reads P13 (`docs/system-design/end-state.md`).
     #[test]
     fn slow_optimistic_reserving_masks_the_bad_year_then_steps_the_combined_ratio_up() {
-        // #13, other things equal: same seeds, same population, same everything —
+        // Reserve development, other things equal: same seeds, same population, same everything —
         // only the reserving bias moves. Around each run's worst catastrophe year:
         //   * the optimist's headline combined ratio is FLATTERED in the loss year
         //     (apparent profit released by under-booking the IBNR), and
@@ -12229,7 +12233,7 @@ mod tests {
         );
         // The step-up is a majority effect rather than a near-universal one: the
         // true-up competes with whatever else the following year brings, and with
-        // the price-herding channel live (#31) the following year's book is itself
+        // the price-herding channel live the following year's book is itself
         // moved by which followers subscribed. Measured over a wide seed set so the
         // claim is about the population of runs, not one trajectory.
         reader.check(
@@ -12732,16 +12736,17 @@ mod tests {
         )
     }
 
+    /// Reads P11 (`docs/system-design/end-state.md`).
     #[test]
     fn slow_a_shared_reinsurers_failure_topples_primaries_whose_gross_book_was_controlled() {
-        // Reinsurance contagion (#11) through the market engine, as a controlled
+        // Reinsurance contagion through the market engine, as a controlled
         // experiment: the SAME market, the same seed, the same reinsurers in every
         // respect except how much capital they hold.
         //
         // Whether a stripped primary lands exactly ON the zero floor or a hair
         // above it is knife-edge — a year's premium either side of nothing — so
         // the claim is read across SEVERAL independent histories rather than one,
-        // and every one of them has to show it. Nothing about the claim moves.
+        // and every one of them has to show it.
         const PRIMARIES: usize = 8;
         const FOUNDING: f64 = 100.0;
         const SEEDS: [u64; 3] = [1, 5, 9];
@@ -12798,17 +12803,12 @@ mod tests {
             //    exposure and a third of the capital gone. The difference is the
             //    counterparty, not the underwriting.
             //
-            //    This half used to be read as runoff, and before #45 the thin arm's
-            //    primaries were indeed written down to nothing (final capitals of
-            //    0, 11, 13 against the deep arm's hundreds). They no longer are, and
-            //    the reason is structural commitment #1 finally working on a
-            //    measured quantity: with the portfolio tail measure resolving the
-            //    1-in-200 it binds on rather than reading the worst of 48 believed
-            //    years, losing the treaty collapses headroom for real and the
-            //    stripped cedents STOP WRITING instead of trading into the ground.
-            //    The contagion is undiminished — the shortfall above is the same
-            //    size as it ever was — but the limits now arrest it short of
-            //    insolvency. That the arrest is visible at all is the point.
+            //    The line is impairment, not runoff. The portfolio tail measure
+            //    resolves the 1-in-200 it binds on (structural commitment #1), so
+            //    losing the treaty collapses a cedent's headroom and the stripped
+            //    cedents STOP WRITING instead of trading into the ground. The
+            //    contagion arrives in full — the shortfall above — and the limits
+            //    arrest it short of insolvency.
             let failed = |m: &Market| {
                 (0..PRIMARIES)
                     .filter(|&i| m.capital(SyndicateId(i)) <= 0.0)
@@ -12848,10 +12848,10 @@ mod tests {
             // A failed primary was denied cover worth at least the entire
             // treaty limit it had bought against its founding capital (the
             // programme's 0.9 limit fraction) — a whole balance sheet's worth
-            // of recovery, from the counterparty alone. With granular panels
-            // the fatal strip lands earlier in the run, while retentions are
-            // still sized off founding capital, so it is the whole limit
-            // exactly rather than the larger limit a grown book buys.
+            // of recovery, from the counterparty alone. The fatal strip lands
+            // early in the run, while retentions are still sized off founding
+            // capital, so it is the whole limit exactly rather than the larger
+            // limit a grown book buys.
             let under_stripped: Vec<usize> = (0..PRIMARIES)
                 .filter(|&i| {
                     thin.capital(SyndicateId(i)) <= 0.0
@@ -13175,9 +13175,8 @@ mod tests {
     /// part of the experiment — it is applied identically to every arm, so the
     /// contrast between them is untouched — but it sets whether a shared shock is
     /// survivable at all. Granular panels spread each syndicate's book across many
-    /// layers and both zones, which diversifies it: the market absorbs a shared
-    /// mispricing that a lumpy two-member-panel book could not, so the stress has
-    /// to be re-cut to the same place on the capital scale.
+    /// layers and both zones, which diversifies it, so the market absorbs a good
+    /// deal of shared mispricing before thin capital puts it on the floor.
     const FAILURE_CAPITAL_SCALE: f64 = 0.65;
     fn seeds_with_failure_over(seeds: &[u64], arm: &HomogeneityArm) -> usize {
         seeds
@@ -13237,6 +13236,7 @@ mod tests {
         );
     }
 
+    /// Reads P14 (`docs/system-design/end-state.md`).
     #[test]
     fn slow_a_homogeneous_and_biased_market_fails_where_a_correctly_calibrated_one_never_does() {
         // The systemic-risk condition. Same seeds, same true cat process, same
@@ -13289,9 +13289,10 @@ mod tests {
         reader.record();
     }
 
+    /// Reads P14.1 (`docs/system-design/end-state.md`).
     #[test]
     fn slow_the_belief_effect_survives_with_the_price_herding_channel_switched_off() {
-        // #3 is convergence on a shared PRICE; #14 is convergence on a shared MODEL.
+        // P3 is convergence on a shared PRICE; P14 is convergence on a shared MODEL.
         // With herding susceptibility pinned at zero every follower quotes its own
         // blind price and anchors toward nobody — and the belief effect is untouched.
         //
@@ -13331,14 +13332,13 @@ mod tests {
         reader.record();
     }
 
+    /// Reads P3.1 (`docs/system-design/end-state.md`).
     #[test]
     fn slow_varying_price_herding_at_fixed_belief_moves_outcomes_without_reproducing_the_belief_effect()
      {
-        // The other direction of the orthogonality claim. It used to read as
-        // "herding changes nothing", which passed only because the channel was
-        // inert: the herding weight moved a quote that panel formation discarded
-        // (#31). With the weight on the follower's ACCEPTANCE THRESHOLD the sweep
-        // moves the market — while still not reproducing the BELIEF effect.
+        // The other direction of the orthogonality claim. The herding weight sits
+        // on the follower's ACCEPTANCE THRESHOLD, so the sweep moves the market —
+        // while still not reproducing the BELIEF effect.
         let mut quiet_failures = 0;
         let mut herded_failures = 0;
         let mut moves: Vec<f64> = Vec::new();
@@ -13362,14 +13362,11 @@ mod tests {
 
             moves.push((herded.final_capital - quiet.final_capital).abs() / quiet.final_capital);
         }
-        // Read distributionally over the panel, not seed by seed. #45 removed the
-        // Monte-Carlo noise that used to re-randomise a whole trajectory whenever a
-        // parameter changed — every quote drew its own tail sample, so the two arms
-        // consumed different numbers of draws and diverged for reasons that had
-        // nothing to do with herding. With the arms now sharing a stream, what is
-        // left is the channel itself, and the channel is emphatic on most seeds and
-        // near-neutral on the odd one. A per-seed threshold on that is a claim
-        // about a seed; the panel is the claim.
+        // Read distributionally over the panel, not seed by seed. The two arms
+        // share their random stream, so what separates them is the channel
+        // itself, and the channel is emphatic on most seeds and near-neutral on
+        // the odd one. A per-seed threshold on that is a claim about a seed; the
+        // panel is the claim.
         let mut sorted = moves.clone();
         sorted.sort_by(|a, b| a.partial_cmp(b).unwrap());
         let median = sorted[sorted.len() / 2];
@@ -13819,29 +13816,19 @@ mod tests {
         assert!(inheritance.is_some());
     }
 
+    /// Reads P12 (`docs/system-design/end-state.md`).
     #[test]
     fn slow_over_two_centuries_the_genome_distribution_settles_on_an_attractor_rather_than_diffusing()
      {
-        // #12, the whole point. Over a 200+ year horizon, insolvency culling and
-        // success-weighted inheritance together hold the genome distribution
-        // somewhere the market found for itself: the population mean is stationary
-        // between the last two half-centuries, and its dispersion is bounded rather
-        // than diffusing. The control is the SAME market replenishing entrants from
-        // the fixed prior — a distribution refilled from a source no market outcome
-        // can move, which is why culling alone only prunes.
-        //
-        // PROVENANCE (#44). The three claims below — stationarity, bounded
-        // dispersion, and tighter-than-the-prior-fed-control — have not been
-        // touched since they were written. They stood unchanged through #31
-        // (herding made causally live in the follower's price), #32 (Lloyd's-scale
-        // lines, so layers place across many followers), #35 (the seed-panel
-        // discipline) and #36 (experience rating giving a syndicate's own burning
-        // cost a say in its price): four consecutive PRs that each demonstrably
-        // moved market trajectories. Surviving all four untouched is the strongest
-        // evidence this test carries, and it is recorded here because it is
-        // otherwise invisible — a passing assertion looks the same whether it has
-        // held for four years or four rewrites. If one of them breaks, something
-        // real has changed; that is a finding, not a test to relax.
+        // Pricing-rule evolution under selection. Over a 200+ year horizon,
+        // insolvency culling and success-weighted inheritance together hold the
+        // genome distribution somewhere the market found for itself: the
+        // population mean is stationary between the last two half-centuries, and
+        // its dispersion is bounded rather than diffusing. The control is the SAME
+        // market replenishing entrants from the fixed prior — a distribution
+        // refilled from a source no market outcome can move, which is why culling
+        // alone only prunes. A reading outside the line is a finding, not a test
+        // to relax.
         let years = 205;
         let evolutionary = demonstration_market(7)
             .capital_supply()
@@ -13918,20 +13905,15 @@ mod tests {
             tightening.push((*name, late_spread / control_spread));
         }
 
-        // And it is genuinely SELECTED: a population that inherits from what worked
-        // is tighter than one refilled from the prior, because selection keeps
-        // removing the tails mutation keeps producing. The claim is about the GENOME
-        // — selection acts on the whole vector — so it is read across the traits
-        // together, and it is emphatic: most of them come in at a third to a half of
-        // the control's width.
+        // The tightness claim is about the GENOME — selection acts on the whole
+        // vector — so it is read across the traits together.
         //
-        // ONE trait is the exception, and it is worth naming: the **hurdle rate**
-        // comes in slightly WIDER than the control (~1.2x). With placement across a
-        // panel of many followers, a follower's own price no longer decides whether
-        // it writes — its acceptance threshold does (#31) — so the price-forming
-        // traits of followers sit under weaker selection than the capacity and
-        // payout traits do. That is a real consequence of panel granularity (#32),
-        // not noise: it reproduces across the window.
+        // The line allows one trait of six to end no tighter than the control,
+        // because the **hurdle rate** sits under weaker selection than the rest:
+        // with placement across a panel of many followers, a follower's own price
+        // doesn't decide whether it writes — its acceptance threshold does — so
+        // the price-forming traits of followers are selected less hard than the
+        // capacity and payout traits.
         let tighter = tightening.iter().filter(|(_, ratio)| *ratio < 1.0).count();
         let pooled: f64 = tightening.iter().map(|(_, r)| r).sum::<f64>() / tightening.len() as f64;
         let mut reader = Reader::new(
@@ -13973,19 +13955,16 @@ mod tests {
         reader.record();
 
         // What this test does NOT claim is a DIRECTION — which trait selection
-        // favours, and which way. That claim moved three times (#12 to #31 to #36)
-        // and ended up asserted on a 0.005 margin on one seed; it now lives on its
-        // own, over a fixed seed panel, in
-        // `slow_selection_shows_no_consistent_direction_in_the_reserving_bias_across_the_seed_panel`
-        // (#44). Splitting it out costs the three claims above nothing: they are
-        // about where the distribution sits and how wide it is, not about which way
-        // it was pushed.
+        // favours, and which way. P12 states none; direction is explored over a
+        // fixed seed panel in
+        // `slow_selection_shows_no_consistent_direction_in_the_reserving_bias_across_the_seed_panel`.
+        // The claims above are about where the distribution sits and how wide it
+        // is, not about which way it was pushed.
     }
 
-    /// The seed panel the directional-selection claim (#44) is read over, fixed
-    /// in writing before the run and every seat in it counted. Eight contiguous
-    /// seeds: seed 7 — the one seed the claim used to be asserted on — sits
-    /// *inside* the panel rather than being it.
+    /// The seed panel the directional-selection exploration is read over, fixed
+    /// in advance and every seed in it counted. Eight contiguous seeds, with the
+    /// attractor test's seed 7 *inside* the panel rather than being it.
     const DIRECTIONAL_SELECTION_SEEDS: [u64; 8] = [1, 2, 3, 4, 5, 6, 7, 8];
     /// The horizon each arm of the panel is run over. Shorter than the attractor
     /// test's 205 years, on eight times as many trajectories: the question here
@@ -13995,38 +13974,21 @@ mod tests {
     /// How many of the eight seeds must show the evolved population reserving
     /// more conservatively than the prior-fed control for the direction to count
     /// as consistent. Seven of eight is a ~3.5% outcome under a coin-flip null;
-    /// six of eight is ~14%, which is a lean, not a direction. Declared before
-    /// the numbers were seen, and not renegotiable after them.
+    /// six of eight is ~14%, which is a lean, not a direction. Fixed in advance of
+    /// any reading, and not renegotiable after one.
     const DIRECTIONAL_SELECTION_AGREEING_SEEDS: usize = 7;
 
     #[test]
     fn slow_selection_shows_no_consistent_direction_in_the_reserving_bias_across_the_seed_panel() {
-        // #44. The DIRECTION of selection, split out of the attractor test above
-        // and read the only way a direction can honestly be read: over a panel of
-        // seeds fixed in advance, counting how many agree on the sign.
+        // The DIRECTION of selection, read the only way a direction can honestly
+        // be read: over a panel of seeds fixed in advance, counting how many agree
+        // on the sign. It reads no hypothesis (P12 states no direction); it is an
+        // exploration that informs the design.
         //
-        // THE ANSWER IS A NULL, and #45 is what turned it into one. The panel, the
-        // horizon and the seven-of-eight bar below are exactly as #44 declared them
-        // — they are not renegotiable and have not been renegotiated. What changed
-        // is the market underneath: until #45 the reference market read its
-        // "1-in-200" off 48 believed years, which is arithmetically the worst of 48
-        // and biased low, and every quote drew its own. On that market the panel
-        // agreed 7-of-8. On a market whose tail measure actually resolves its
-        // return period, and whose competing quotes are compared on the same
-        // believed years, the panel splits 4-of-8 with a mean gap inside its own
-        // standard error. The direction was reading the estimator, not the
-        // selection. The three claims the attractor test makes — where the
-        // distribution sits and how wide it is — are untouched by this.
-        //
-        // This claim has moved three times. It began on the hurdle rate (#12);
-        // making the price-herding channel causally live (#31) flipped it, because
-        // a follower writing at the lead's terms buys less business by shaving its
-        // own hurdle rate, so cheapness stopped paying, and the claim moved onto
-        // the reserving bias. Panel granularity (#32) and experience rating (#36)
-        // each diluted it further, the latter pushing the required margin down to
-        // 0.005 on a single seed — a number that happens to be positive, not a
-        // claim about selection. Sign consistency across a panel is the instrument
-        // that can actually answer the question, and a null is a valid answer.
+        // The answer is a null: the panel doesn't agree on the sign of the
+        // reserving-bias gap, and the panel mean sits inside its own standard
+        // error. Sign consistency across a panel is the instrument
+        // that can answer the question, and a null is a valid answer.
         let evolutionary = demonstration_market(DIRECTIONAL_SELECTION_SEEDS[0])
             .capital_supply()
             .expect("the reference market has entry wired")

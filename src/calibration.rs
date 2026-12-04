@@ -339,7 +339,7 @@ mod tests {
             &per_seed(&|ys| attritional_loss_ratio(ys, Years::All)),
         )
         .note(&format!(
-            "Base: net earned premium, the combined ratio's (gross_premium with the expenses added back); the reference market cedes nothing, so it is gross earned premium, the basis of §6's gross bounds. Over the benign years ({MAJOR_CAT}) alone: {}.",
+            "Base: net earned premium, the combined ratio's (premium_net_of_expenses with the expenses added back); the reference market cedes nothing, so it is gross earned premium, the basis of §6's gross bounds. Over the benign years ({MAJOR_CAT}) alone: {}.",
             summary(&benign_years)
         ));
         c4.against(

@@ -1,4 +1,4 @@
-//! The calibration statistics: what C1–C9 (`docs/system-design/end-state.md`,
+//! The calibration statistics: what C1–C10 (`docs/system-design/end-state.md`,
 //! *The reference market is calibrated*), and P5 through C8's quantity, read
 //! off one run's `cycle` emission.
 //! Each function is one statistic per seed, computed from that seed's years
@@ -190,6 +190,27 @@ pub fn insolvency_frequency(years: &[CalibrationYear], which: Years) -> f64 {
     }
 }
 
+/// C10: the mean proportional change in market capacity from each of `which`
+/// years to the next, capacity read as `written_premium` (the model's gross
+/// written premium, §6 *By major-cat year*'s first column). A year with no next
+/// year in the run, or that wrote nothing, is skipped. NaN with none to read.
+pub fn capacity_change(years: &[CalibrationYear], which: Years) -> f64 {
+    let kind = match which {
+        Years::All => None,
+        Years::MajorCat => Some(YearKind::MajorCat),
+        Years::Benign => Some(YearKind::Benign),
+    };
+    let split = major_cat_split(years);
+    mean(
+        years
+            .iter()
+            .zip(years.iter().skip(1))
+            .zip(split)
+            .filter(|((y, _), k)| kind.is_none_or(|kind| *k == kind) && y.written_premium > 0.0)
+            .map(|((y, next), _)| next.written_premium / y.written_premium - 1.0),
+    )
+}
+
 /// C8 (and P5): the mean `renewal_retention`, skipping year 0, which has nothing
 /// expiring and reads 0.
 pub fn renewal_retention(years: &[CalibrationYear]) -> f64 {
@@ -240,7 +261,7 @@ mod tests {
     /// The end state's major-cat split, as a note states it.
     const MAJOR_CAT: &str = "a major-cat year is one whose cat_losses over net earned premium is above its mean over the ten years before, a benign year one at or below it; the first ten years are warm-up and neither";
 
-    /// Reads C1–C9 and P5 (`docs/system-design/end-state.md`).
+    /// Reads C1–C10 and P5 (`docs/system-design/end-state.md`).
     #[test]
     fn slow_the_reference_market_reads_against_the_calibration_targets() {
         // The reference market over the cycle panel: one statistic per seed for
@@ -318,7 +339,7 @@ mod tests {
             &per_seed(&|ys| attritional_loss_ratio(ys, Years::All)),
         )
         .note(&format!(
-            "Base: net earned premium, the combined ratio's (gross_premium with the expenses added back); the reference market cedes nothing, so it is gross earned premium, the basis of §6's gross bounds. Over the benign years ({MAJOR_CAT}) alone: {}.",
+            "Base: net earned premium, the combined ratio's (premium_net_of_expenses with the expenses added back); the reference market cedes nothing, so it is gross earned premium, the basis of §6's gross bounds. Over the benign years ({MAJOR_CAT}) alone: {}.",
             summary(&benign_years)
         ));
         c4.against(
@@ -411,6 +432,27 @@ mod tests {
             Some(0.01),
         );
         c9.record();
+
+        // C10: capacity doesn't fall from a major-cat year to the next, one-sided
+        // R: refuted if the interval lies wholly below zero. Capacity is read as
+        // written premium, the model's gross written premium, the column §6 *By
+        // major-cat year* shows rising after every Lloyd's major-cat year. The
+        // note carries the same change after the benign years.
+        let mut c10 = range_reader(
+            "C10",
+            "mean over major-cat years t (with a year t+1 in the run) of written_premium(t+1) / written_premium(t) - 1, per seed",
+            &per_seed(&|ys| capacity_change(ys, Years::MajorCat)),
+        )
+        .note(&format!(
+            "Capacity measure: written_premium (what the insureds paid for the cover bound, before expenses), the model's counterpart of §6's gross written premium; the emission carries no total-capital column, so §6's capital and reserves has no counterpart to read. The change is proportional, so each year weighs alike whatever the market's size. After the benign years alone: {}. {split_note}",
+            summary(&per_seed(&|ys| capacity_change(ys, Years::Benign)))
+        ));
+        c10.against(
+            "§6 By major-cat year: not below 0 (Lloyd's gross written premium rose after each of its ten major-cat years, 2005–2022)",
+            Some(0.0),
+            None,
+        );
+        c10.record();
 
         // C8: renewal retention, 82–89%: two US commercial insurers' own
         // retention, 2023–2025 (§6). P5 is read under R on the same quantity
@@ -600,5 +642,27 @@ mod tests {
         let mut empty = [year(0)];
         empty[0].solvent_count = 0;
         assert!(insolvency_frequency(&empty, Years::All).is_nan());
+    }
+
+    #[test]
+    fn c10_is_the_mean_proportional_change_in_written_premium_from_a_year_to_the_next() {
+        // The major-cat years 10 and 12, the benign 11 and 13.
+        let mut ys = split_run();
+        for y in ys.iter_mut() {
+            y.written_premium = 100.0;
+        }
+        ys[11].written_premium = 120.0; // year 10 -> 11: +20%
+        ys[12].written_premium = 60.0; // year 11 -> 12: -50%
+        ys[13].written_premium = 30.0; // year 12 -> 13: -50%
+        // After the major-cat years: (0.2 + -0.5) / 2.
+        assert!((capacity_change(&ys, Years::MajorCat) - -0.15).abs() < 1e-12);
+        // After the benign years: year 11 -> 12 alone; year 13 is the run's
+        // last and has no next year to change into.
+        assert!((capacity_change(&ys, Years::Benign) - -0.5).abs() < 1e-12);
+        // A year that wrote nothing has no proportional change to read.
+        ys[10].written_premium = 0.0;
+        assert!((capacity_change(&ys, Years::MajorCat) - -0.5).abs() < 1e-12);
+        // No year of the kind with a next year has nothing to read.
+        assert!(capacity_change(&ys[..WARM_UP_YEARS], Years::MajorCat).is_nan());
     }
 }

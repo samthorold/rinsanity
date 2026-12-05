@@ -25,12 +25,12 @@ A syndicate's *belief* about the cat process, used to compute its catastrophe EL
 _Avoid_: treating as ground truth.
 
 **Tail sample**:
-One draw of a syndicate's believed catastrophe years from its own **cat model** — the occurrences striking each zone in each believed year — held and reread rather than redrawn. Every model-anchored Monte-Carlo read consumes the same draws, and the draws are exposure-free, so one sample serves the syndicate's whole year: every band, every candidate line, and the book as it grows. It is what makes the **portfolio tail measure**'s trial count clear its own return period affordably, and it is what puts the syndicates competing for a band on the same simulated futures.
+One draw of a syndicate's believed years — the catastrophe occurrences striking each zone under its own **cat model**, and the attritional strikes on each of the market's assets under its own view of them — held and reread rather than redrawn. Every model-anchored Monte-Carlo read consumes the same draws, and the draws are exposure-free, so one sample serves the syndicate's whole year: every band, every candidate line, and the book as it grows. It is what makes the **portfolio tail measure**'s trial count clear its own return period affordably, and it is what puts the syndicates competing for a band on the same simulated futures.
 _Avoid_: reading it as a cache of *results* — the measure still responds to the book, the candidate and the treaty; what is reused is the believed world they are read against.
 
 **Capital requirement**:
-The capital a syndicate's book requires: Lloyd's uplift (1.35) × the syndicate's **buffer** × the book's 1-in-200 net loss under its own cat model. A syndicate writes only while its capital covers it, and distributes nothing that would take capital below it.
-_Avoid_: reading it as Lloyd's ECA alone; the ECA is the requirement at a buffer of 1.
+The capital a syndicate's book requires: Lloyd's uplift (1.35) × the syndicate's **buffer** × the book's 1-in-200 **net underwriting loss** under its own beliefs: catastrophe and attritional losses together, less the net premium the book carries. It is a **premium-risk** requirement: it carries no reserve, credit, market or operational risk. A syndicate writes only while its capital covers it, and distributes nothing that would take capital below it.
+_Avoid_: reading it as Lloyd's ECA alone, which is the requirement at a buffer of 1 *and* over every risk, not premium risk alone; calling it a cat requirement.
 
 **Buffer**:
 A syndicate's own multiple (≥ 1) on Lloyd's rule: how far above the regulatory line it insists on holding capital. A genome trait; the 1.35 under it is not.

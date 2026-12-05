@@ -244,6 +244,37 @@ pub fn on_each_seed(
     }
 }
 
+/// One clause of a line counted across a panel rather than checked on each
+/// seed, as S10's entry preconditions are: it held on the seeds in `held`, and
+/// holds as a whole if they number at least `at_least`. The returned line names
+/// the count, the line and the seeds of `panel` it missed on.
+/// Pass it to [`Reader::check_precondition`] or [`Reader::check`].
+pub fn on_enough_seeds(
+    clause: &str,
+    panel: &[u64],
+    held: &[u64],
+    at_least: usize,
+) -> (String, bool) {
+    let count = panel.iter().filter(|s| held.contains(s)).count();
+    let missed: Vec<u64> = panel
+        .iter()
+        .copied()
+        .filter(|s| !held.contains(s))
+        .collect();
+    let missed = if missed.is_empty() {
+        "none".to_string()
+    } else {
+        format!("{missed:?}")
+    };
+    (
+        format!(
+            "{clause}: on {count} of {} seeds (line: at least {at_least}); missed on {missed}",
+            panel.len()
+        ),
+        count >= at_least,
+    )
+}
+
 /// One hypothesis's reading, as stored.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Reading {
@@ -1177,6 +1208,33 @@ mod tests {
     }
 
     #[test]
+    fn a_clause_counted_across_the_panel_holds_on_enough_seeds_and_names_those_that_missed() {
+        // S10's entry preconditions: entry lifted solvent capacity on N of 12
+        // seeds, read against a line of at least 9.
+        let panel = [1, 2, 3, 4];
+        let (line, holds) = on_enough_seeds("entry writes", &panel, &[1, 2, 4], 3);
+        assert!(holds);
+        assert_eq!(
+            line,
+            "entry writes: on 3 of 4 seeds (line: at least 3); missed on [3]"
+        );
+
+        let (line, holds) = on_enough_seeds("entry writes", &panel, &[2, 4], 3);
+        assert!(!holds);
+        assert_eq!(
+            line,
+            "entry writes: on 2 of 4 seeds (line: at least 3); missed on [1, 3]"
+        );
+
+        let (line, holds) = on_enough_seeds("entry writes", &panel, &panel, 3);
+        assert!(holds);
+        assert_eq!(
+            line,
+            "entry writes: on 4 of 4 seeds (line: at least 3); missed on none"
+        );
+    }
+
+    #[test]
     #[should_panic(expected = "one list of counterexamples per seed")]
     fn a_clause_checked_on_each_seed_needs_one_list_per_seed() {
         on_each_seed("c", &[1, 2], &[vec![]]);
@@ -1665,9 +1723,14 @@ Coverage map **#10**. **P10.** Rate on line falls with attachment.
             .collect();
         assert_eq!(
             explorations,
-            vec!["P9", "P9.1", "P9.2", "P9.3", "P12", "P12.1"],
-            "P9 and P12 are explorations, with every finer hypothesis under them"
+            vec!["P1.4", "P9", "P9.1", "P9.2", "P9.3", "P12", "P12.1"],
+            "P1.4 is an exploration under a phenomenon that isn't one; P9 and P12 \
+             are explorations, with every finer hypothesis under them"
         );
+        for id in ["P1", "P1.1", "P1.2", "P1.3"] {
+            let h = hs.iter().find(|h| h.id == id).unwrap();
+            assert!(!h.exploration, "{id} stays a hypothesis");
+        }
     }
 
     fn fixture_dir(name: &str) -> PathBuf {

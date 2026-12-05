@@ -15820,9 +15820,11 @@ mod tests {
         // too young to meet every shortfall. What the fund receives after it ran
         // dry (a rescued cedent's repayment, a failed one's release) meets the
         // year's unpaid claims before it refills the balance, so no year closes
-        // with a balance beside unpaid claims. Seed 5's year 2 once did.
+        // with a balance beside unpaid claims. Seeds 6 to 8 each have such a
+        // year (6's year 1, 8's year 0) with treaties priced from year 0 (#177);
+        // seed 5's year 2 was the case before that.
         let mut dry_years_with_recoveries = 0;
-        for seed in 1..=5 {
+        for seed in 6..=8 {
             let reports = shared_reinsurer_market(seed, 1.0).run(10);
             for r in &reports {
                 if r.central_fund_unpaid > 0.0 {
@@ -15833,7 +15835,7 @@ mod tests {
                         r.central_fund_unpaid,
                         r.central_fund_balance
                     );
-                    if r.reinsurance_recoveries > 0.0 {
+                    if r.reinsurance_recoveries > 0.0 && r.central_fund_releases > 0.0 {
                         dry_years_with_recoveries += 1;
                     }
                 }
@@ -15841,7 +15843,7 @@ mod tests {
         }
         assert!(
             dry_years_with_recoveries > 0,
-            "the fund runs dry in a year some cedent recovers"
+            "the fund runs dry in a year some cedent recovers and the fund receives a release"
         );
     }
 

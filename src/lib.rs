@@ -2799,6 +2799,12 @@ pub struct SyndicateAgent {
     /// The capital the agent is seeded with — consumed by [`Market::new`] to build
     /// the persistent capital roster.
     pub initial_capital: f64,
+    /// The [capital requirement on its opening book](Market::opening_requirement)
+    /// under its own genome: set for an entrant when it forms, and for a founder
+    /// when its capital is sized by the opening rule
+    /// ([`Market::with_capital_at_opening_requirement`]); zero otherwise. A
+    /// reading only (`solvent_opening_requirement`): no rule reads it.
+    pub opening_requirement: f64,
     /// The slow-moving AvT multiplier, re-set once a year at renewal.
     pub avt: f64,
     /// The net retained book, rebuilt each year as the annual cohort places.
@@ -2880,6 +2886,7 @@ impl SyndicateAgent {
         SyndicateAgent {
             genome,
             initial_capital,
+            opening_requirement: 0.0,
             avt: 1.0,
             book: NetBook { lines: Vec::new() },
             shortlisted: 0,
@@ -3920,6 +3927,25 @@ pub struct YearReport {
     /// over its year-end book, net of its outward treaty: the model's
     /// counterpart of a syndicate's one-year 99.5% SCR. The denominator of C11.
     pub solvent_tail_loss: f64,
+    /// Their **capital requirement** on their year-end books, summed: each
+    /// solvent syndicate's [`LLOYDS_UPLIFT`] × buffer × its 1-in-200, the one
+    /// figure its writing limit, headroom and distribution floor read. Over
+    /// `solvent_capital`, how much of the capital the books actually require.
+    pub solvent_requirement: f64,
+    /// The **capital they opened with**, summed: a founder's opening capital, an
+    /// entrant's entrant capital. Over it, `solvent_capital` reads how far
+    /// capital has grown since each syndicate formed.
+    pub solvent_opening_capital: f64,
+    /// The **requirement on their opening books**, summed: each one's target
+    /// line on every risk in the market, under its own genome (zero for a
+    /// founder whose capital was not sized by the opening rule). Over it,
+    /// `solvent_opening_capital` reads what the opening rule's line term adds,
+    /// and it over `solvent_requirement` how much thinner the books written
+    /// are than the books capital was sized for.
+    pub solvent_opening_requirement: f64,
+    /// The **capital this year's entrants opened with**, summed: what entry
+    /// added to the market's capital, beside what the market's result kept.
+    pub entrant_capital: f64,
 }
 
 /// The return period of the tail loss the market's solvency ratio is read over
@@ -4261,18 +4287,7 @@ impl Market {
     ///
     /// [`opening_requirement`]: Self::opening_requirement
     pub fn opening_book(&self, genome: &SyndicateGenome) -> NetBook {
-        NetBook {
-            lines: self
-                .territories
-                .iter()
-                .flat_map(|tm| {
-                    tm.insureds.iter().map(|insured| NetLine {
-                        territory: tm.territory,
-                        net_limit: genome.target_line * insured.asset.sum_insured,
-                    })
-                })
-                .collect(),
-        }
+        opening_book_on(&self.territories, genome)
     }
 
     /// The **capital requirement on a syndicate's opening book**: Lloyd's 1.35 ×
@@ -4282,17 +4297,7 @@ impl Market {
     /// so it consumes nothing from the market stream and the same genome on the
     /// same market always opens at the same figure.
     pub fn opening_requirement(&self, genome: &SyndicateGenome) -> f64 {
-        let book = self.opening_book(genome);
-        let mut rng = Rng::seeded(OPENING_BOOK_SEED);
-        let sample = TailSample::draw(
-            &genome.cat_model,
-            &book.zones(),
-            genome.exposure.tail_trials,
-            &mut rng,
-        );
-        genome
-            .exposure
-            .capital_requirement_from(&book, &sample, None)
+        opening_requirement_on(&self.territories, genome)
     }
 
     /// The **capital a syndicate opens with**: what its
@@ -4326,6 +4331,7 @@ impl Market {
             .map(|a| self.opening_capital(&a.genome))
             .collect();
         for (i, capital) in founding.into_iter().enumerate() {
+            self.agents[i].opening_requirement = self.opening_requirement(&self.agents[i].genome);
             self.agents[i].initial_capital = capital;
             self.capitals[i] = Syndicate::with_capital(capital);
         }
@@ -4507,6 +4513,7 @@ impl Market {
         // unknown syndicate zero, so an entrant is shortlisted rarely at first and
         // has to build its book over years (the relational half of the lag, P6).
         let mut entrants = 0usize;
+        let mut entrant_capital = 0.0;
         if let Some(supply) = capital_supply.as_ref() {
             let ready: f64 = forming
                 .iter()
@@ -4535,9 +4542,14 @@ impl Market {
                         Some(inheritance) => inheritance.draw(&pool, &supply.population, rng),
                         None => supply.population.sample(rng),
                     };
-                    agents.push(SyndicateAgent::new(supply.entrant_capital, genome));
+                    let mut entrant = SyndicateAgent::new(supply.entrant_capital, genome);
+                    // A reading of what its own opening book requires (#172):
+                    // drawn on its own generator, so it moves nothing.
+                    entrant.opening_requirement = opening_requirement_on(territories, &genome);
+                    agents.push(entrant);
                     capitals.push(Syndicate::with_capital(supply.entrant_capital));
                     entrants += 1;
+                    entrant_capital += supply.entrant_capital;
                 }
             }
         }
@@ -5161,6 +5173,9 @@ impl Market {
         let mut solvent_count = 0usize;
         let mut solvent_capital = 0.0;
         let mut solvent_tail_loss = 0.0;
+        let mut solvent_requirement = 0.0;
+        let mut solvent_opening_capital = 0.0;
+        let mut solvent_opening_requirement = 0.0;
         let mut insolvencies = 0usize;
         let mut avt_values: Vec<f64> = Vec::new();
         let mut total_premium = 0.0;
@@ -5273,6 +5288,9 @@ impl Market {
                     agent.treaty.as_ref().map(|t| &t.layer),
                     SOLVENCY_RETURN_PERIOD,
                 );
+                solvent_requirement += requirement;
+                solvent_opening_capital += agent.initial_capital;
+                solvent_opening_requirement += agent.opening_requirement;
             }
         }
 
@@ -5443,6 +5461,10 @@ impl Market {
             central_fund_releases: fund_released,
             solvent_capital,
             solvent_tail_loss,
+            solvent_requirement,
+            solvent_opening_capital,
+            solvent_opening_requirement,
+            entrant_capital,
         };
 
         *year += 1;
@@ -5468,14 +5490,14 @@ impl YearReport {
     }
 
     /// The CSV header matching [`csv_row`](Self::csv_row), column for column.
-    pub const CSV_HEADER: &'static str = "year,mean_avt,avt_spread,rate_index,combined_ratio,loss_ratio,solvent_count,entrants,insolvencies,mean_headroom,cat_events,placements,mean_panel_size,mean_placed_portion,concessive_subscriptions,insured_declines,limit_offered,limit_bound,offered_price_to_wtp,attritional_share,pool_burning_cost,premium_net_of_expenses,incurred_losses,gross_incurred_losses,ceded_premium,reinsurance_recoveries,reinsurance_shortfall,cedents_short,solvent_reinsurers,yield_rate,investment_income,reserve_development,outstanding_reserves,distributions,mean_hurdle_rate,hurdle_rate_spread,mean_share_appetite,mean_reserving_bias,mean_herding_susceptibility,tiv,written_premium,cat_losses,attritional_losses,attritional_loss_ratio,renewal_retention,band_renewal,central_fund_balance,central_fund_levy,central_fund_payments,central_fund_unpaid,central_fund_releases,net_earned_premium,solvent_capital,solvent_tail_loss";
+    pub const CSV_HEADER: &'static str = "year,mean_avt,avt_spread,rate_index,combined_ratio,loss_ratio,solvent_count,entrants,insolvencies,mean_headroom,cat_events,placements,mean_panel_size,mean_placed_portion,concessive_subscriptions,insured_declines,limit_offered,limit_bound,offered_price_to_wtp,attritional_share,pool_burning_cost,premium_net_of_expenses,incurred_losses,gross_incurred_losses,ceded_premium,reinsurance_recoveries,reinsurance_shortfall,cedents_short,solvent_reinsurers,yield_rate,investment_income,reserve_development,outstanding_reserves,distributions,mean_hurdle_rate,hurdle_rate_spread,mean_share_appetite,mean_reserving_bias,mean_herding_susceptibility,tiv,written_premium,cat_losses,attritional_losses,attritional_loss_ratio,renewal_retention,band_renewal,central_fund_balance,central_fund_levy,central_fund_payments,central_fund_unpaid,central_fund_releases,net_earned_premium,solvent_capital,solvent_tail_loss,solvent_requirement,solvent_opening_capital,solvent_opening_requirement,entrant_capital";
 
     /// The year's diagnostics as ordered `(column, value)` pairs — the single
     /// source of truth for column order and per-field formatting that both
     /// [`csv_row`](Self::csv_row) and [`reports_to_json`] render from, so the CSV
     /// and JSON emissions can never drift out of sync. Every value is a bare JSON
     /// number (no quoting needed); the keys match [`CSV_HEADER`](Self::CSV_HEADER).
-    fn columns(&self) -> [(&'static str, String); 54] {
+    fn columns(&self) -> [(&'static str, String); 58] {
         [
             ("year", self.year.to_string()),
             ("mean_avt", format!("{:.6}", self.mean_avt)),
@@ -5609,6 +5631,19 @@ impl YearReport {
                 "solvent_tail_loss",
                 format!("{:.6}", self.solvent_tail_loss),
             ),
+            (
+                "solvent_requirement",
+                format!("{:.6}", self.solvent_requirement),
+            ),
+            (
+                "solvent_opening_capital",
+                format!("{:.6}", self.solvent_opening_capital),
+            ),
+            (
+                "solvent_opening_requirement",
+                format!("{:.6}", self.solvent_opening_requirement),
+            ),
+            ("entrant_capital", format!("{:.6}", self.entrant_capital)),
         ]
     }
 
@@ -5892,6 +5927,36 @@ pub const BASELINE_YIELD: YieldProcess = YieldProcess {
 /// is read off: fixed, so founding capital is a function of the genome and the
 /// market alone.
 const OPENING_BOOK_SEED: u64 = 0x0B_E2_B0_0C;
+
+/// [`Market::opening_book`] on the market's `territories`.
+fn opening_book_on(territories: &[TerritoryMarket], genome: &SyndicateGenome) -> NetBook {
+    NetBook {
+        lines: territories
+            .iter()
+            .flat_map(|tm| {
+                tm.insureds.iter().map(|insured| NetLine {
+                    territory: tm.territory,
+                    net_limit: genome.target_line * insured.asset.sum_insured,
+                })
+            })
+            .collect(),
+    }
+}
+
+/// [`Market::opening_requirement`] on the market's `territories`.
+fn opening_requirement_on(territories: &[TerritoryMarket], genome: &SyndicateGenome) -> f64 {
+    let book = opening_book_on(territories, genome);
+    let mut rng = Rng::seeded(OPENING_BOOK_SEED);
+    let sample = TailSample::draw(
+        &genome.cat_model,
+        &book.zones(),
+        genome.exposure.tail_trials,
+        &mut rng,
+    );
+    genome
+        .exposure
+        .capital_requirement_from(&book, &sample, None)
+}
 
 // ============================================================================
 // The self-selection experiment (P9)
@@ -14231,6 +14296,112 @@ mod tests {
         }
         assert!(header_has("solvent_capital"));
         assert!(header_has("solvent_tail_loss"));
+    }
+
+    #[test]
+    fn the_emission_carries_the_solvent_syndicates_capital_requirement_on_their_books() {
+        // #172 reads how much of its capital a syndicate's book requires: the
+        // requirement its writing limit and distribution floor read, 1.35 ×
+        // buffer × the 1-in-200 on its year-end book. The fixture's syndicates
+        // share one buffer, so the summed requirement is that multiple of the
+        // summed tail loss.
+        let mut market = small_market(3);
+        let reports = market.run(8);
+        let multiple = LLOYDS_UPLIFT * test_genome(0.5).exposure.buffer;
+        for r in &reports {
+            assert!(
+                (r.solvent_requirement - multiple * r.solvent_tail_loss).abs()
+                    <= 1e-9 * r.solvent_requirement.max(1.0),
+                "year {}: {} against {multiple} × {}",
+                r.year,
+                r.solvent_requirement,
+                r.solvent_tail_loss
+            );
+        }
+        assert!(reports.iter().any(|r| r.solvent_requirement > 0.0));
+        assert!(header_has("solvent_requirement"));
+    }
+
+    #[test]
+    fn the_emission_carries_what_the_solvent_syndicates_opened_with_and_their_opening_books_require()
+     {
+        // #172 splits capital over requirement into what each syndicate opened
+        // with, what its opening book required, and what its actual book
+        // requires. Founders and entrants alike count at their own opening
+        // book under their own genome; entrants open on the entrant capital.
+        let mut market = demonstration_market(11);
+        let entrant_capital = market.capital_supply().unwrap().entrant_capital;
+        let reports = market.run(8);
+        assert!(
+            reports.iter().any(|r| r.entrants > 0),
+            "the run admits entrants"
+        );
+        assert!(reports.iter().all(|r| r.insolvencies == 0));
+        let roster = reports.last().unwrap().solvent_count;
+        let ids = (0..roster).map(SyndicateId);
+        let opening_capital: f64 = ids
+            .clone()
+            .map(|id| market.opening_capital(&market.genome(id)))
+            .sum();
+        let opening_requirement: f64 = ids
+            .clone()
+            .map(|id| market.opening_requirement(&market.genome(id)))
+            .sum();
+        let founders = 10;
+        let founders_capital: f64 = (0..founders)
+            .map(|i| market.opening_capital(&market.genome(SyndicateId(i))))
+            .sum();
+        let entrants: usize = reports.iter().map(|r| r.entrants).sum();
+        let last = reports.last().unwrap();
+        let close = |a: f64, b: f64| (a - b).abs() <= 1e-9 * a.abs().max(1.0);
+        assert!(
+            close(
+                last.solvent_opening_capital,
+                founders_capital + entrants as f64 * entrant_capital
+            ),
+            "{} against founders {founders_capital} and {entrants} entrants at {entrant_capital}",
+            last.solvent_opening_capital
+        );
+        assert!(
+            !close(last.solvent_opening_capital, opening_capital),
+            "entrants open on the entrant capital, not their own rule"
+        );
+        assert!(
+            close(last.solvent_opening_requirement, opening_requirement),
+            "{} against {opening_requirement}",
+            last.solvent_opening_requirement
+        );
+        assert!(header_has("solvent_opening_capital"));
+        assert!(header_has("solvent_opening_requirement"));
+    }
+
+    #[test]
+    fn solvent_capital_grows_by_entry_and_the_years_retained_result_while_nobody_fails() {
+        // #172 splits capital growth between the capital entrants bring and the
+        // result the market keeps: underwriting (premium net of expenses less
+        // incurred, which carries development and the booking) less the Central
+        // Fund levy, plus investment income, less distributions. With no
+        // insolvency and no reinsurance the emission reconciles exactly.
+        let reports = demonstration_market(11).run(8);
+        assert!(reports.iter().all(|r| r.insolvencies == 0));
+        assert!(reports.iter().all(|r| r.ceded_premium == 0.0));
+        assert!(reports.iter().any(|r| r.entrant_capital > 0.0));
+        let mut before = reports[0].solvent_opening_capital - reports[0].entrant_capital;
+        for r in &reports {
+            let growth = r.entrant_capital + r.premium_net_of_expenses
+                - r.incurred_losses
+                - r.central_fund_levy
+                + r.investment_income
+                - r.distributions;
+            assert!(
+                (r.solvent_capital - before - growth).abs() <= 1e-6 * r.solvent_capital,
+                "year {}: capital moved {} against flows of {growth}",
+                r.year,
+                r.solvent_capital - before
+            );
+            before = r.solvent_capital;
+        }
+        assert!(header_has("entrant_capital"));
     }
 
     #[test]

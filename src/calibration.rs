@@ -22,6 +22,15 @@ pub struct CalibrationYear {
     pub solvent_count: usize,
     pub solvent_capital: f64,
     pub solvent_tail_loss: f64,
+    pub solvent_requirement: f64,
+    pub solvent_opening_capital: f64,
+    pub solvent_opening_requirement: f64,
+    pub entrant_capital: f64,
+    pub premium_net_of_expenses: f64,
+    pub incurred_losses: f64,
+    pub central_fund_levy: f64,
+    pub investment_income: f64,
+    pub distributions: f64,
 }
 
 impl From<&YearReport> for CalibrationYear {
@@ -40,6 +49,15 @@ impl From<&YearReport> for CalibrationYear {
             solvent_count: r.solvent_count,
             solvent_capital: r.solvent_capital,
             solvent_tail_loss: r.solvent_tail_loss,
+            solvent_requirement: r.solvent_requirement,
+            solvent_opening_capital: r.solvent_opening_capital,
+            solvent_opening_requirement: r.solvent_opening_requirement,
+            entrant_capital: r.entrant_capital,
+            premium_net_of_expenses: r.premium_net_of_expenses,
+            incurred_losses: r.incurred_losses,
+            central_fund_levy: r.central_fund_levy,
+            investment_income: r.investment_income,
+            distributions: r.distributions,
         }
     }
 }
@@ -261,6 +279,126 @@ pub fn cat_loss_ratio(years: &[CalibrationYear]) -> f64 {
     mean(after_warm_up(years).filter_map(cat_ratio))
 }
 
+/// Requirement use (#172): the mean over the years after warm-up of the solvent
+/// syndicates' capital requirement on their year-end books over their capital,
+/// each summed across them, so each syndicate's ratio counts by its capital. At
+/// 1 the requirement binds; the further below, the more capital sits idle. A
+/// year with no solvent capital is skipped. NaN with no year to read.
+pub fn requirement_use(years: &[CalibrationYear]) -> f64 {
+    mean(
+        after_warm_up(years)
+            .filter(|y| y.solvent_capital > 0.0)
+            .map(|y| y.solvent_requirement / y.solvent_capital),
+    )
+}
+
+/// How capital over requirement splits (#172), each factor the geometric mean
+/// over the years after warm-up of the solvent syndicates' sums. Per year,
+/// capital / requirement is exactly the product of the three, so the logs of
+/// the factors split the log of the whole.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct RequirementGap {
+    /// Capital over the capital the syndicates opened with: what retained
+    /// results have added since each formed.
+    pub growth: f64,
+    /// Opening capital over the requirement on the opening book: what the
+    /// opening rule's per-risk line term adds above the requirement.
+    pub opening_rule: f64,
+    /// The requirement on the opening book over the requirement on the book
+    /// written: how much thinner the books are than the ones capital was
+    /// sized for.
+    pub thin_books: f64,
+}
+
+impl RequirementGap {
+    /// Capital over requirement, the three factors multiplied.
+    pub fn whole(&self) -> f64 {
+        self.growth * self.opening_rule * self.thin_books
+    }
+
+    /// Each factor's share of the gap, in logs: (growth, opening rule, thin
+    /// books), summing to 1.
+    pub fn shares(&self) -> (f64, f64, f64) {
+        let whole = self.whole().ln();
+        (
+            self.growth.ln() / whole,
+            self.opening_rule.ln() / whole,
+            self.thin_books.ln() / whole,
+        )
+    }
+}
+
+/// The [`RequirementGap`] over the years after warm-up whose four sums are all
+/// positive. NaN factors with no year to read.
+pub fn requirement_gap(years: &[CalibrationYear]) -> RequirementGap {
+    let read: Vec<&CalibrationYear> = after_warm_up(years)
+        .filter(|y| {
+            y.solvent_capital > 0.0
+                && y.solvent_opening_capital > 0.0
+                && y.solvent_opening_requirement > 0.0
+                && y.solvent_requirement > 0.0
+        })
+        .collect();
+    let geometric =
+        |f: &dyn Fn(&CalibrationYear) -> f64| mean(read.iter().map(|y| f(y).ln())).exp();
+    RequirementGap {
+        growth: geometric(&|y| y.solvent_capital / y.solvent_opening_capital),
+        opening_rule: geometric(&|y| y.solvent_opening_capital / y.solvent_opening_requirement),
+        thin_books: geometric(&|y| y.solvent_opening_requirement / y.solvent_requirement),
+    }
+}
+
+/// Where the solvent syndicates' capital growth came from (#172), from the
+/// close of the warm-up's last year to the run's close, the flows summed over
+/// the years between. With no insolvency and no reinsurance, `growth` is
+/// exactly `entry + retained()`; the gap is what failures and recoveries moved.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct CapitalGrowth {
+    /// The change in solvent capital.
+    pub growth: f64,
+    /// The capital entrants opened with.
+    pub entry: f64,
+    /// Premium net of expenses less incurred losses (development and booking
+    /// in it) less the Central Fund levy.
+    pub underwriting: f64,
+    /// Investment income on capital and float.
+    pub investment: f64,
+    /// What was paid out to capital providers.
+    pub distributions: f64,
+}
+
+impl CapitalGrowth {
+    /// The result the market kept: underwriting and investment income less
+    /// distributions.
+    pub fn retained(&self) -> f64 {
+        self.underwriting + self.investment - self.distributions
+    }
+
+    /// Distributions over the result they were paid from (underwriting plus
+    /// investment income).
+    pub fn payout(&self) -> f64 {
+        self.distributions / (self.underwriting + self.investment)
+    }
+}
+
+/// The [`CapitalGrowth`] after warm-up. NaN growth with no year after it.
+pub fn capital_growth(years: &[CalibrationYear]) -> CapitalGrowth {
+    let sum = |f: &dyn Fn(&CalibrationYear) -> f64| after_warm_up(years).map(f).sum::<f64>();
+    let growth = match (years.len().checked_sub(1), WARM_UP_YEARS.checked_sub(1)) {
+        (Some(last), Some(start)) if last > start => {
+            years[last].solvent_capital - years[start].solvent_capital
+        }
+        _ => f64::NAN,
+    };
+    CapitalGrowth {
+        growth,
+        entry: sum(&|y| y.entrant_capital),
+        underwriting: sum(&|y| y.premium_net_of_expenses - y.incurred_losses - y.central_fund_levy),
+        investment: sum(&|y| y.investment_income),
+        distributions: sum(&|y| y.distributions),
+    }
+}
+
 /// P5: the mean `renewal_retention`, whether the same syndicate wrote its line
 /// again: relationship stickiness, counted per line.
 pub fn renewal_retention(years: &[CalibrationYear]) -> f64 {
@@ -301,6 +439,34 @@ mod tests {
             ),
             None => format!("per seed [{}]", values.join(", ")),
         }
+    }
+
+    /// Why capital sits so far above the requirement (#172), as C11's note
+    /// carries it: how much of its capital the books require, how capital over
+    /// requirement splits between growth since formation, the opening rule and
+    /// thin books, and where the growth after warm-up came from.
+    fn accumulation_note(panel: &[Vec<CalibrationYear>]) -> String {
+        let per_seed = |f: &dyn Fn(&[CalibrationYear]) -> f64| -> Vec<f64> {
+            panel.iter().map(|ys| f(ys)).collect()
+        };
+        let gap = |f: &dyn Fn(RequirementGap) -> f64| per_seed(&|ys| f(requirement_gap(ys)));
+        let growth = |f: &dyn Fn(CapitalGrowth) -> f64| per_seed(&|ys| f(capital_growth(ys)));
+        format!(
+            "Why capital sits above the requirement (#172), over the years after warm-up. Requirement use, the solvent syndicates' requirement on their year-end books (1.35 × buffer × 1-in-200) over their capital, each summed: {}. Capital over requirement, as the geometric mean of the yearly ratio: {}; it is exactly growth since formation (capital over opening capital) {} × the opening rule (opening capital over the requirement on the opening book) {} × thin books (that requirement over the requirement on the book written) {}. Their shares of the gap in logs: growth {}; opening rule {}; thin books {}. Capital growth from the warm-up's close to the run's: entry's share {}; the retained result's share {} (underwriting less the levy {} and investment income {}, of growth; distributions paid {} of the result they were paid from).",
+            summary(&per_seed(&requirement_use)),
+            summary(&gap(&|g| g.whole())),
+            summary(&gap(&|g| g.growth)),
+            summary(&gap(&|g| g.opening_rule)),
+            summary(&gap(&|g| g.thin_books)),
+            summary(&gap(&|g| g.shares().0)),
+            summary(&gap(&|g| g.shares().1)),
+            summary(&gap(&|g| g.shares().2)),
+            summary(&growth(&|g| g.entry / g.growth)),
+            summary(&growth(&|g| g.retained() / g.growth)),
+            summary(&growth(&|g| g.underwriting / g.growth)),
+            summary(&growth(&|g| g.investment / g.growth)),
+            summary(&growth(&|g| g.payout())),
+        )
     }
 
     /// The end state's major-cat split, as a note states it.
@@ -524,7 +690,10 @@ mod tests {
             "mean over the years after warm-up of solvent_capital / solvent_tail_loss (the solvent syndicates' year-end capital over their own believed one-year 1-in-200 net catastrophe loss, each summed across them), per seed",
             &per_seed(&solvency_ratio),
         )
-        .note("The floor is sourced: Lloyd's requires a member to hold its ECA, 135% of its SCR, at the annual coming-into-line test (§6 When a member may release capital). The ceiling is an allowance above Lloyd's market-wide coverage of 144–207% over 2016–2025 (§6 Solvency ratios by year), not a figure a source gives. Lloyd's ratio is over a one-year 99.5% SCR; the model's tail loss is each syndicate's own believed one-year aggregate catastrophe loss at 1-in-200, net of its treaty, with no attritional, reserve or market risk in it.");
+        .note(&format!(
+            "The floor is sourced: Lloyd's requires a member to hold its ECA, 135% of its SCR, at the annual coming-into-line test (§6 When a member may release capital). The ceiling is an allowance above Lloyd's market-wide coverage of 144–207% over 2016–2025 (§6 Solvency ratios by year), not a figure a source gives. Lloyd's ratio is over a one-year 99.5% SCR; the model's tail loss is each syndicate's own believed one-year aggregate catastrophe loss at 1-in-200, net of its treaty, with no attritional, reserve or market risk in it. {}",
+            accumulation_note(&panel)
+        ));
         c11.against(
             "135–250%: Lloyd's 135% ECA floor (§6), and an allowance above its 144–207% coverage, 2016–2025",
             Some(1.35),
@@ -598,6 +767,15 @@ mod tests {
             solvent_count: 10,
             solvent_capital: 0.0,
             solvent_tail_loss: 0.0,
+            solvent_requirement: 0.0,
+            solvent_opening_capital: 0.0,
+            solvent_opening_requirement: 0.0,
+            entrant_capital: 0.0,
+            premium_net_of_expenses: 0.0,
+            incurred_losses: 0.0,
+            central_fund_levy: 0.0,
+            investment_income: 0.0,
+            distributions: 0.0,
         }
     }
 
@@ -836,6 +1014,86 @@ mod tests {
         assert!((solvency_ratio(&ys) - 2.0).abs() < 1e-12);
         // A run no longer than its warm-up has no year to read.
         assert!(solvency_ratio(&ys[..WARM_UP_YEARS]).is_nan());
+    }
+
+    #[test]
+    fn requirement_use_is_the_mean_after_warm_up_of_the_books_requirement_over_capital() {
+        // Summed over the solvent syndicates, so each one's ratio counts by
+        // its capital, as C11 sums.
+        let mut ys = split_run();
+        for y in ys.iter_mut() {
+            y.solvent_capital = 1_000.0;
+            y.solvent_requirement = 1_000.0; // warm-up years: not counted
+        }
+        ys[10].solvent_requirement = 100.0;
+        ys[11].solvent_requirement = 300.0;
+        ys[12].solvent_capital = 0.0; // no solvent capital: no ratio to read
+        ys[13].solvent_requirement = 200.0;
+        assert!((requirement_use(&ys) - 0.2).abs() < 1e-12);
+        assert!(requirement_use(&ys[..WARM_UP_YEARS]).is_nan());
+    }
+
+    #[test]
+    fn capital_over_requirement_splits_into_growth_the_opening_rule_and_thin_books() {
+        // Per year, capital / requirement is exactly (capital / opening capital)
+        // × (opening capital / opening-book requirement) × (opening-book
+        // requirement / book requirement). Each factor is read as its
+        // geometric mean over the years after warm-up, so the three multiply
+        // to the geometric mean of the whole ratio and their logs split it.
+        let mut ys = split_run();
+        for y in ys.iter_mut() {
+            y.solvent_capital = 200.0;
+            y.solvent_opening_capital = 200.0;
+            y.solvent_opening_requirement = 100.0;
+            y.solvent_requirement = 100.0;
+        }
+        ys[0].solvent_capital = 1e6; // warm-up: not counted
+        for t in [10, 12] {
+            ys[t].solvent_capital = 800.0;
+            ys[t].solvent_requirement = 50.0;
+        }
+        ys[13].solvent_requirement = 0.0; // no book: no ratio to read
+        let split = requirement_gap(&ys);
+        // Years 10 and 12: growth 4, rule 2, thin books 2; year 11: 1, 2, 1.
+        let gm = |a: f64, b: f64, c: f64| (a * b * c).cbrt();
+        assert!((split.growth - gm(4.0, 1.0, 4.0)).abs() < 1e-12);
+        assert!((split.opening_rule - 2.0).abs() < 1e-12);
+        assert!((split.thin_books - gm(2.0, 1.0, 2.0)).abs() < 1e-12);
+        assert!((split.whole() - gm(16.0, 2.0, 16.0)).abs() < 1e-9);
+        let shares = split.growth.ln() + split.opening_rule.ln() + split.thin_books.ln();
+        assert!((shares - split.whole().ln()).abs() < 1e-12);
+        assert!(requirement_gap(&ys[..WARM_UP_YEARS]).growth.is_nan());
+    }
+
+    #[test]
+    fn capital_growth_after_warm_up_splits_into_entry_and_the_retained_result() {
+        // Growth runs from the close of the warm-up's last year to the run's
+        // close; the flows are summed over the years after warm-up.
+        let mut ys = split_run();
+        for y in ys.iter_mut() {
+            y.solvent_capital = 1_000.0;
+            y.entrant_capital = 999.0; // warm-up years: not counted
+        }
+        for y in ys.iter_mut().skip(WARM_UP_YEARS) {
+            y.entrant_capital = 0.0;
+            y.premium_net_of_expenses = 50.0;
+            y.incurred_losses = 30.0;
+            y.central_fund_levy = 1.0;
+            y.investment_income = 40.0;
+            y.distributions = 25.0;
+        }
+        ys[11].entrant_capital = 100.0;
+        ys[13].solvent_capital = 1_000.0 + 100.0 + 4.0 * (50.0 - 30.0 - 1.0 + 40.0 - 25.0);
+        let g = capital_growth(&ys);
+        assert!((g.growth - 236.0).abs() < 1e-9);
+        assert!((g.entry - 100.0).abs() < 1e-12);
+        assert!((g.underwriting - 76.0).abs() < 1e-12);
+        assert!((g.investment - 160.0).abs() < 1e-12);
+        assert!((g.distributions - 100.0).abs() < 1e-12);
+        assert!((g.retained() - 136.0).abs() < 1e-12);
+        // Distributions as a share of the result they were paid from.
+        assert!((g.payout() - 100.0 / 236.0).abs() < 1e-12);
+        assert!(capital_growth(&ys[..WARM_UP_YEARS]).growth.is_nan());
     }
 
     #[test]

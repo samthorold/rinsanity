@@ -3687,8 +3687,8 @@ pub struct YearReport {
     /// year's bound placements (1.0 = priced exactly at the technical floor).
     pub rate_index: f64,
     /// The **combined ratio** on §6's definition: the loss ratio plus the expense
-    /// ratio, both over net earned premium — the headline whose bimodality
-    /// (benign vs cat years) is the cycle diagnostic. §6's NEP is gross written
+    /// ratio, both over net earned premium — the headline whose split between
+    /// major-cat and benign years is the cycle diagnostic. §6's NEP is gross written
     /// premium less outward reinsurance ceded, so the expenses (the expense
     /// ratio on what the insureds paid) are a cost read against it, not a
     /// deduction from it: NEP is `premium_net_of_expenses` with the expenses added back.
@@ -3897,7 +3897,20 @@ pub struct YearReport {
     /// reserve movements, recoveries, reinstatement premium). The floor is
     /// absorbing, so a syndicate in runoff keeps none of it.
     pub central_fund_releases: f64,
+    /// The **capital of the solvent syndicates** at year-end, summed: what they
+    /// hold after the year's losses, development and distributions. The
+    /// numerator of the market's solvency ratio (C11).
+    pub solvent_capital: f64,
+    /// Their **1-in-200 net loss**, summed: each solvent syndicate's own
+    /// believed one-year aggregate catastrophe loss at the [`SOLVENCY_RETURN_PERIOD`],
+    /// over its year-end book, net of its outward treaty: the model's
+    /// counterpart of a syndicate's one-year 99.5% SCR. The denominator of C11.
+    pub solvent_tail_loss: f64,
 }
+
+/// The return period of the tail loss the market's solvency ratio is read over
+/// (`solvent_tail_loss`): 1-in-200, the one-year 99.5% of Lloyd's SCR.
+pub const SOLVENCY_RETURN_PERIOD: f64 = 200.0;
 
 /// A bound tower for one insured, held through the loss phase: the asset it covers
 /// and the placed reinstatement layers (one per kept band).
@@ -5089,6 +5102,8 @@ impl Market {
         // --- Year-end: tally → distributions → AvT → relationships → roll ------
         let mut mean_headroom_acc = 0.0;
         let mut solvent_count = 0usize;
+        let mut solvent_capital = 0.0;
+        let mut solvent_tail_loss = 0.0;
         let mut insolvencies = 0usize;
         let mut avt_values: Vec<f64> = Vec::new();
         let mut total_premium = 0.0;
@@ -5195,6 +5210,12 @@ impl Market {
                 solvent_count += 1;
                 mean_headroom_acc += headroom;
                 avt_values.push(agent.avt);
+                solvent_capital += capitals[i].capital();
+                solvent_tail_loss += beliefs[i].exposure.net_portfolio_tail_loss(
+                    &agent.book,
+                    agent.treaty.as_ref().map(|t| &t.layer),
+                    SOLVENCY_RETURN_PERIOD,
+                );
             }
         }
 
@@ -5363,6 +5384,8 @@ impl Market {
             central_fund_payments: fund_paid,
             central_fund_unpaid: fund_unpaid,
             central_fund_releases: fund_released,
+            solvent_capital,
+            solvent_tail_loss,
         };
 
         *year += 1;
@@ -5388,14 +5411,14 @@ impl YearReport {
     }
 
     /// The CSV header matching [`csv_row`](Self::csv_row), column for column.
-    pub const CSV_HEADER: &'static str = "year,mean_avt,avt_spread,rate_index,combined_ratio,loss_ratio,solvent_count,entrants,insolvencies,mean_headroom,cat_events,placements,mean_panel_size,mean_placed_portion,concessive_subscriptions,insured_declines,limit_offered,limit_bound,offered_price_to_wtp,attritional_share,pool_burning_cost,premium_net_of_expenses,incurred_losses,gross_incurred_losses,ceded_premium,reinsurance_recoveries,reinsurance_shortfall,cedents_short,solvent_reinsurers,yield_rate,investment_income,reserve_development,outstanding_reserves,distributions,mean_hurdle_rate,hurdle_rate_spread,mean_share_appetite,mean_reserving_bias,mean_herding_susceptibility,tiv,written_premium,cat_losses,attritional_losses,attritional_loss_ratio,renewal_retention,band_renewal,central_fund_balance,central_fund_levy,central_fund_payments,central_fund_unpaid,central_fund_releases,net_earned_premium";
+    pub const CSV_HEADER: &'static str = "year,mean_avt,avt_spread,rate_index,combined_ratio,loss_ratio,solvent_count,entrants,insolvencies,mean_headroom,cat_events,placements,mean_panel_size,mean_placed_portion,concessive_subscriptions,insured_declines,limit_offered,limit_bound,offered_price_to_wtp,attritional_share,pool_burning_cost,premium_net_of_expenses,incurred_losses,gross_incurred_losses,ceded_premium,reinsurance_recoveries,reinsurance_shortfall,cedents_short,solvent_reinsurers,yield_rate,investment_income,reserve_development,outstanding_reserves,distributions,mean_hurdle_rate,hurdle_rate_spread,mean_share_appetite,mean_reserving_bias,mean_herding_susceptibility,tiv,written_premium,cat_losses,attritional_losses,attritional_loss_ratio,renewal_retention,band_renewal,central_fund_balance,central_fund_levy,central_fund_payments,central_fund_unpaid,central_fund_releases,net_earned_premium,solvent_capital,solvent_tail_loss";
 
     /// The year's diagnostics as ordered `(column, value)` pairs — the single
     /// source of truth for column order and per-field formatting that both
     /// [`csv_row`](Self::csv_row) and [`reports_to_json`] render from, so the CSV
     /// and JSON emissions can never drift out of sync. Every value is a bare JSON
     /// number (no quoting needed); the keys match [`CSV_HEADER`](Self::CSV_HEADER).
-    fn columns(&self) -> [(&'static str, String); 52] {
+    fn columns(&self) -> [(&'static str, String); 54] {
         [
             ("year", self.year.to_string()),
             ("mean_avt", format!("{:.6}", self.mean_avt)),
@@ -5523,6 +5546,11 @@ impl YearReport {
             (
                 "net_earned_premium",
                 format!("{:.6}", self.net_earned_premium),
+            ),
+            ("solvent_capital", format!("{:.6}", self.solvent_capital)),
+            (
+                "solvent_tail_loss",
+                format!("{:.6}", self.solvent_tail_loss),
             ),
         ]
     }
@@ -11609,6 +11637,23 @@ mod tests {
         arose
     }
 
+    /// A precondition read across the panel against a line: takes clause
+    /// `name` off every seed's line ([`seeds_where_the_case_arose`]) and
+    /// records, as one precondition, how many seeds it held on against
+    /// `at_least`, naming those it missed ([`readings::on_enough_seeds`]).
+    /// Returns the seeds it held on.
+    fn check_across_the_panel(
+        reader: &mut Reader,
+        per_seed: &mut [Vec<Clause>],
+        name: &str,
+        at_least: usize,
+    ) -> Vec<u64> {
+        let held = seeds_where_the_case_arose(per_seed, name);
+        let (text, holds) = readings::on_enough_seeds(name, &CYCLE_SEEDS, &held, at_least);
+        reader.check_precondition(text, holds);
+        held
+    }
+
     #[test]
     fn a_case_precondition_is_taken_off_each_seed_and_names_the_seeds_it_arose_on() {
         let seed_line = |arose: bool| {
@@ -11638,6 +11683,43 @@ mod tests {
                 .all(|l| l.len() == 1 && l[0].name == "an invariant"),
             "the case clause is taken off every seed's line, the rest left"
         );
+    }
+
+    #[test]
+    fn a_precondition_read_across_the_panel_decides_against_its_line_and_invariants_per_seed() {
+        // S10: supported when every exact clause holds on every seed and each
+        // panel count reaches its line; a count short of it leaves the reading
+        // undecided, and a counterexample on one seed still refutes.
+        let read = |entry_on: usize, invariant_everywhere: bool| {
+            let mut per_seed: Vec<Vec<Clause>> = CYCLE_SEEDS
+                .iter()
+                .enumerate()
+                .map(|(k, _)| {
+                    vec![
+                        invariant("an invariant", invariant_everywhere || k > 0, String::new()),
+                        precondition("an entrant writes", k < entry_on, String::new()),
+                    ]
+                })
+                .collect();
+            let mut reader = Reader::new("S10", "slow_t", Rule::Exact, &CYCLE_SEEDS, 25, "q");
+            let held = check_across_the_panel(&mut reader, &mut per_seed, "an entrant writes", 9);
+            assert_eq!(held.len(), entry_on);
+            check_on_each_seed(&mut reader, &per_seed);
+            reader.reading("abc")
+        };
+        let supported = read(9, true);
+        assert_eq!(supported.outcome, readings::Outcome::Supported);
+        assert_eq!(
+            supported.lines[0],
+            "holds: (precondition) an entrant writes: on 9 of 12 seeds (line: at least 9); missed on [2033, 2034, 2035]"
+        );
+        assert_eq!(
+            supported.lines.len(),
+            2,
+            "the panel clause is read once, not again on each seed"
+        );
+        assert_eq!(read(8, true).outcome, readings::Outcome::Undecided);
+        assert_eq!(read(12, false).outcome, readings::Outcome::Refuted);
     }
 
     /// The natural log of a CV ratio, `ln(later / earlier)`: negative where the
@@ -12509,8 +12591,8 @@ mod tests {
     fn slow_s10_the_insolvency_path_over_the_panel() {
         // Read in P14's market, the homogeneous, biased arm: the one variant
         // known to reach the floor on part of a panel. A seed whose market
-        // never reaches it checks only the invariants; the path is read on the
-        // seeds that do, and the reading names them.
+        // never reaches it checks only the invariants, and counts as a miss
+        // for each of the path's preconditions.
         let biased = belief_arm("homogeneous_biased", 0.02, -0.6, None);
         let mut failed = Vec::new();
         let mut lines = Vec::new();
@@ -12524,7 +12606,6 @@ mod tests {
             }));
             failed.push(founders_down as f64);
         }
-        let exercised = seeds_where_the_case_arose(&mut lines, S10_FLOOR);
         let mut reader = Reader::new(
             "S10",
             "slow_s10_the_insolvency_path_over_the_panel",
@@ -12533,20 +12614,30 @@ mod tests {
             SWEEP_YEARS,
             "founders the first shock puts on the floor, per seed",
         )
-        .per_seed(&failed)
-        .note(&format!(
-            "P14's market on each seed: the reference market at capital scale {FAILURE_CAPITAL_SCALE}, homogeneous optimistic cat belief (spread 0.02, bias -0.6), inheritance off, entry live, {SWEEP_YEARS} years. The path is exercised on the {} of {} seeds where a founder reaches the floor; the invariants are checked on all",
-            exercised.len(),
-            CYCLE_SEEDS.len()
+        .per_seed(&failed);
+        // The path's preconditions are counted across the panel, each against
+        // its line; the exact clauses stay per seed, where one counterexample
+        // refutes.
+        let counts: Vec<String> = S10_ACROSS_THE_PANEL
+            .iter()
+            .map(|&(name, at_least)| {
+                let held = check_across_the_panel(&mut reader, &mut lines, name, at_least);
+                let missed: Vec<u64> = CYCLE_SEEDS
+                    .iter()
+                    .copied()
+                    .filter(|s| !held.contains(s))
+                    .collect();
+                format!(
+                    "{name} on {} of {} (line {at_least}, missed {missed:?})",
+                    held.len(),
+                    CYCLE_SEEDS.len()
+                )
+            })
+            .collect();
+        let mut reader = reader.note(&format!(
+            "P14's market on each seed: the reference market at capital scale {FAILURE_CAPITAL_SCALE}, homogeneous optimistic cat belief (spread 0.02, bias -0.6), inheritance off, entry live, {SWEEP_YEARS} years. The exact clauses are checked on every seed; the path's preconditions are counted across the panel: {}",
+            counts.join("; ")
         ));
-        reader.check_precondition(
-            format!(
-                "{S10_FLOOR}, exercising the path, on {} of {} seeds: {exercised:?}",
-                exercised.len(),
-                CYCLE_SEEDS.len()
-            ),
-            !exercised.is_empty(),
-        );
         let invariants_hold = check_on_each_seed(&mut reader, &lines);
         let reading = reader.record();
         assert!(invariants_hold, "S10 counterexample: {:?}", reading.lines);
@@ -12560,7 +12651,7 @@ mod tests {
         2024, 2025, 2026, 2027, 2028, 2029, 2030, 2031, 2032, 2033, 2034, 2035,
     ];
     /// The reference seed of the panel: the one the single-trajectory reads
-    /// (hard/soft phase, AvT swing, combined-ratio bimodality) are taken on.
+    /// (hard/soft phase, AvT swing, cat years above benign years) are taken on.
     const CYCLE_REFERENCE_SEED: u64 = CYCLE_SEEDS[0];
     pub(crate) const CYCLE_YEARS: usize = 80;
 
@@ -12575,10 +12666,10 @@ mod tests {
 
     /// Reads P1.1 and P1.2 (`docs/system-design/end-state.md`).
     #[test]
-    fn slow_a_multi_decade_run_oscillates_in_rate_and_is_combined_ratio_bimodal() {
-        // Over decades the market rate oscillates on a multi-year cycle and the
-        // combined ratio is bimodal — benign years cluster low, cat years spike
-        // high. Both emerge purely from the population of local AvT rules
+    fn slow_a_multi_decade_run_oscillates_in_rate_and_runs_cat_years_above_benign() {
+        // Over decades the market rate oscillates on a multi-year cycle, and the
+        // major-cat years run a higher combined ratio than the benign years.
+        // Both emerge purely from the population of local AvT rules
         // colliding with the true loss process; nothing here is hardcoded. Eighty
         // years gives a multi-year oscillation room to repeat several times.
         //
@@ -12611,7 +12702,7 @@ mod tests {
         let oscillating = crossings.iter().filter(|&&c| c >= 3).count();
         let mut p1_1 = Reader::new(
             "P1.1",
-            "slow_a_multi_decade_run_oscillates_in_rate_and_is_combined_ratio_bimodal",
+            "slow_a_multi_decade_run_oscillates_in_rate_and_runs_cat_years_above_benign",
             Rule::TestLine,
             &CYCLE_SEEDS,
             CYCLE_YEARS,
@@ -12656,11 +12747,11 @@ mod tests {
         let rate: Vec<f64> = reports.iter().map(|r| r.rate_index).collect();
         let mut p1_2 = Reader::new(
             "P1.2",
-            "slow_a_multi_decade_run_oscillates_in_rate_and_is_combined_ratio_bimodal",
+            "slow_a_multi_decade_run_oscillates_in_rate_and_runs_cat_years_above_benign",
             Rule::TestLine,
             &[CYCLE_REFERENCE_SEED],
             CYCLE_YEARS,
-            "the reference seed's rate index, mean AvT and combined ratio (one seed: no interval)",
+            "the reference seed's rate index, mean AvT and mean combined ratio by major-cat and benign years (one seed: no interval)",
         );
 
         // A hard phase (rate above the technical floor) AND a soft phase (rate
@@ -12688,25 +12779,25 @@ mod tests {
             avt_lo < 0.85,
         );
 
-        // Combined-ratio bimodality: a distinct minority of cat years that spike
-        // well above unity. The combined ratio is on §6's definition (loss ratio
-        // plus expense ratio), so P1.2 asks nothing of the benign mode's level:
-        // §6 puts it near unity, and C6 reads it. The median is reported only.
-        let mut crs: Vec<f64> = reports.iter().map(|r| r.combined_ratio).collect();
-        crs.sort_by(|a, b| a.partial_cmp(b).unwrap());
-        let median_cr = crs[crs.len() / 2];
-        let max_cr = *crs.last().unwrap();
-        let cat_years = crs.iter().filter(|&&c| c > 1.0).count();
+        // The run's major-cat years have a higher mean combined ratio than its
+        // benign years, on the end state's split (*Major-cat and benign years*).
+        // Lloyd's property class runs 101.4% against 73.8% gross (§6), and its
+        // two kinds of year overlap, so P1.2 asks for the ordering, not two
+        // humps or a peak; C6 and C7 read the levels.
+        let years: Vec<calibration::CalibrationYear> = reports
+            .iter()
+            .map(calibration::CalibrationYear::from)
+            .collect();
+        let cat_cr = calibration::combined_ratio(&years, calibration::Years::MajorCat);
+        let benign_cr = calibration::combined_ratio(&years, calibration::Years::Benign);
         let mut p1_2 = p1_2.note(&format!(
-            "the median combined ratio is {median_cr:.4} (reported, not a clause)"
+            "mean combined ratio: major-cat years {cat_cr:.4}, benign years {benign_cr:.4}"
         ));
         p1_2.check(
-            format!("the maximum combined ratio {max_cr:.4} > 1.5"),
-            max_cr > 1.5,
-        );
-        p1_2.check(
-            format!("{cat_years} of {CYCLE_YEARS} years run above 1.0 (between 4 and 24)"),
-            (4..=24).contains(&cat_years),
+            format!(
+                "the major-cat years' mean combined ratio {cat_cr:.4} > the benign years' {benign_cr:.4}"
+            ),
+            cat_cr > benign_cr,
         );
         p1_2.record();
     }
@@ -12914,6 +13005,44 @@ mod tests {
     /// across the seeds ([`seeds_where_the_case_arose`]), not on each.
     const S10_FLOOR: &str = "a founder reaches the floor";
 
+    /// S10's line for a precondition of its path read across the panel: at
+    /// least 9 of the 12 seeds (#158).
+    const S10_PANEL_LINE: usize = 9;
+
+    /// S10's path preconditions, each counted across the panel against its
+    /// line (`docs/system-design/end-state.md`). That a founder reaches the
+    /// floor needs only some seed, its line before #158; the entry
+    /// preconditions need [`S10_PANEL_LINE`], and so, as they do, does some
+    /// capacity surviving the shock.
+    const S10_ACROSS_THE_PANEL: [(&str, usize); 5] = [
+        (S10_FLOOR, 1),
+        (S10_SURVIVES, S10_PANEL_LINE),
+        (S10_ENTRY, S10_PANEL_LINE),
+        (S10_LIFTS, S10_PANEL_LINE),
+        (S10_WRITES, S10_PANEL_LINE),
+    ];
+    const S10_SURVIVES: &str = "some capacity survives the shock";
+    const S10_ENTRY: &str = "capacity re-enters through entry after the shock";
+    const S10_LIFTS: &str = "entry lifts solvent capacity above the shock year's";
+    const S10_WRITES: &str = "an entrant writes business";
+
+    #[test]
+    fn every_s10_precondition_is_read_across_the_panel() {
+        // A precondition missing from the list would be read on each seed,
+        // where one seed's miss holds the reading back: the text says none is.
+        let (_, clauses) = s10_path(s10_stressed_market(1), 10);
+        let preconditions: Vec<&str> = clauses
+            .iter()
+            .filter(|c| c.kind == Kind::Precondition)
+            .map(|c| c.name.as_str())
+            .collect();
+        assert_eq!(
+            preconditions,
+            S10_ACROSS_THE_PANEL.map(|(name, _)| name),
+            "seed 1's run reaches every precondition, each in the list"
+        );
+    }
+
     /// S10's path in `market` over `years`. Exact clauses are what must hold
     /// on any run (the floor is absorbing, runoff writes nothing, each
     /// insolvency is counted once, the roster is founders plus entrants, the
@@ -13001,7 +13130,7 @@ mod tests {
             ),
         ));
         clauses.push(precondition(
-            "some capacity survives the shock",
+            S10_SURVIVES,
             failed < founders,
             format!("all {founders} founders failed in year {shock}"),
         ));
@@ -13010,7 +13139,7 @@ mod tests {
         // shock, lift the solvent count above what the shock left, and write.
         let entry = (shock + 1..years).find(|&y| reports[y].entrants > 0);
         clauses.push(precondition(
-            "capacity re-enters through entry after the shock",
+            S10_ENTRY,
             entry.is_some(),
             format!("no entrant after the shock in year {shock}"),
         ));
@@ -13018,7 +13147,7 @@ mod tests {
             return (failed, clauses);
         };
         clauses.push(precondition(
-            "entry lifts solvent capacity above the shock year's",
+            S10_LIFTS,
             reports[entry].solvent_count > reports[shock].solvent_count,
             format!(
                 "year {entry}'s {} solvent !> year {shock}'s {}",
@@ -13026,7 +13155,7 @@ mod tests {
             ),
         ));
         clauses.push(precondition(
-            "an entrant writes business",
+            S10_WRITES,
             (entry..years).any(|y| share[y].iter().skip(founders).sum::<f64>() > 0.0),
             format!("no entrant that came online in year {entry} writes"),
         ));
@@ -13778,6 +13907,37 @@ mod tests {
     }
 
     #[test]
+    fn the_emission_carries_the_solvent_syndicates_capital_and_their_one_in_two_hundred_net_loss() {
+        // C11 reads the market's solvency ratio: the solvent syndicates' capital
+        // over their 1-in-200 net loss, each summed across them. The capital is
+        // the roster's at the year end, after distributions; the tail loss is
+        // each syndicate's own believed one-year aggregate over its book.
+        let mut market = small_market(3);
+        let reports = market.run(8);
+        let last = reports.last().unwrap();
+        let capital: f64 = market
+            .capitals
+            .iter()
+            .filter(|c| c.is_solvent())
+            .map(|c| c.capital())
+            .sum();
+        assert!(capital > 0.0);
+        assert!(
+            (last.solvent_capital - capital).abs() < 1e-9,
+            "{} against the roster's {capital}",
+            last.solvent_capital
+        );
+        for r in &reports {
+            assert!(r.solvent_tail_loss.is_finite() && r.solvent_tail_loss >= 0.0);
+            if r.placements > 0 && r.solvent_count > 0 {
+                assert!(r.solvent_tail_loss > 0.0, "year {} wrote a book", r.year);
+            }
+        }
+        assert!(header_has("solvent_capital"));
+        assert!(header_has("solvent_tail_loss"));
+    }
+
+    #[test]
     fn the_emitted_combined_ratio_is_the_loss_ratio_plus_the_expense_ratio_over_nep() {
         // §6 defines the combined ratio as loss ratio + expense ratio, both over
         // net earned premium, and NEP as gross written premium less outward
@@ -14258,7 +14418,9 @@ mod tests {
         (amplitude, period)
     }
 
-    /// Reads P1.4 (`docs/system-design/end-state.md`).
+    /// Reads P1.4 (`docs/system-design/end-state.md`), an exploration: no source
+    /// shows the yield regime setting the cycle's period or swing at Lloyd's, so
+    /// it reads shown or not shown, never support for a Lloyd's phenomenon.
     #[test]
     fn slow_a_high_yield_regime_lengthens_and_damps_the_cycle_against_a_low_yield_one() {
         // The yield regime's effect on the cycle, CONTROLLED: the reference market,
@@ -14313,7 +14475,8 @@ mod tests {
             50,
             "mean AvT, 3% yield less 0%, per seed (period and amplitude are in the lines)",
         )
-        .per_seed(&avt);
+        .per_seed(&avt)
+        .exploration();
         reader.direction("mean AvT, 3% less 0%", &avt, Sign::Negative);
         reader.direction("period, 3% less 0%", &period, Sign::Positive);
         reader.direction("amplitude, 3% less 0%", &amplitude, Sign::Negative);

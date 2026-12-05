@@ -1729,6 +1729,29 @@ Coverage map **#10**. **P10.** Rate on line falls with attachment.
         }
     }
 
+    #[test]
+    fn the_register_lists_p9_2_as_retired_under_its_exploration_as_it_does_p2_p7_and_p11() {
+        // P9.2 is retired under P9, an exploration: its row says retired, not
+        // "exploration: …", and a stale reading of it is neither read nor an orphan.
+        let design = include_str!("../docs/system-design/end-state.md");
+        let dir = fixture_dir("retired-p9-2");
+        for id in ["P2", "P9.2"] {
+            let mut stale = panel_reader().reading("abc");
+            stale.hypothesis = id.to_string();
+            std::fs::write(dir.join(format!("{id}.json")), stale.to_json()).unwrap();
+        }
+        let table = register(design, &dir).expect("the register derives");
+        for id in ["P2", "P7", "P9.2", "P11"] {
+            let row = table
+                .lines()
+                .find(|r| r.contains(&format!("| {id} |")))
+                .unwrap_or_else(|| panic!("no row for {id}: {table}"));
+            assert!(row.contains(&format!("| {id} | retired |")), "{row}");
+        }
+        assert!(!table.contains("(not in the design)"), "{table}");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     fn fixture_dir(name: &str) -> PathBuf {
         let dir =
             std::env::temp_dir().join(format!("rinsanity-readings-{name}-{}", std::process::id()));

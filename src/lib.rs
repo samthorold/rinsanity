@@ -5128,8 +5128,9 @@ impl Market {
                     agent.fund_unpaid,
                 );
                 central_fund.receive(net.repaid_to_fund);
-                fund_paid -= net.repaid_to_fund;
-                fund_unpaid -= net.unpaid_met;
+                // The pro-rata split can leave rounding residue: never below zero.
+                fund_paid = (fund_paid - net.repaid_to_fund).max(0.0);
+                fund_unpaid = (fund_unpaid - net.unpaid_met).max(0.0);
                 fund_released += central_fund.receive(net.release);
             }
             agent.settle_net_incurred();
@@ -15483,8 +15484,8 @@ mod tests {
         let mut balance = 0.0;
         for r in &reports {
             assert_eq!(r.insolvencies, 0, "year {}: no cedent fails net", r.year);
-            assert_eq!(r.central_fund_payments, 0.0, "year {}", r.year);
-            assert_eq!(r.central_fund_unpaid, 0.0, "year {}", r.year);
+            assert!(r.central_fund_payments.abs() < 1e-9, "year {}", r.year);
+            assert!(r.central_fund_unpaid.abs() < 1e-9, "year {}", r.year);
             balance += r.central_fund_levy - r.central_fund_payments + r.central_fund_releases;
             assert!(
                 (r.central_fund_balance - balance).abs() < 1e-9,

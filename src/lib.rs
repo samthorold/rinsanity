@@ -468,11 +468,19 @@ impl Syndicate {
         }
     }
 
-    /// Credit premium income to capital. The balance has no ceiling; this is the
-    /// mirror of [`settle`](Self::settle) used for reinstatement income, which
-    /// credits the panel's capital in the same year as the loss it follows.
-    pub fn credit(&mut self, amount: f64) {
-        self.capital += amount.max(0.0);
+    /// Credit income to capital, the mirror of [`settle`](Self::settle): premium,
+    /// reinstatement income, recoveries, investment income and favourable
+    /// reserve movements all arrive here. The balance has no ceiling, but the
+    /// zero floor is **absorbing**: a syndicate on it is in runoff for good and
+    /// keeps nothing. Returns what was credited; the rest is the syndicate's
+    /// release, which the engine sends to the [`CentralFund`].
+    pub fn credit(&mut self, amount: f64) -> f64 {
+        if !self.is_solvent() {
+            return 0.0;
+        }
+        let credited = amount.max(0.0);
+        self.capital += credited;
+        credited
     }
 }
 
@@ -550,18 +558,15 @@ impl Panel {
     }
 
     /// Credit an amount across the panel by share — the mirror of [`settle`](Self::settle).
-    /// Each subscriber's capital is credited `share × amount`; returns one credit
-    /// per entry in panel order. Reinstatement income is pro-rated by the same
+    /// Each subscriber's capital is credited `share × amount`; returns what each
+    /// entry was actually credited, in panel order (zero for a member on the
+    /// floor, which keeps nothing). Reinstatement income is pro-rated by the same
     /// shares as the loss that triggered it, so the panel's capital is credited in
     /// the same year as the loss, consistent with the settlement cascade.
     pub fn credit(&self, amount: f64, syndicates: &mut [Syndicate]) -> Vec<f64> {
         self.entries
             .iter()
-            .map(|entry| {
-                let credit = entry.share * amount;
-                syndicates[entry.syndicate.0].credit(credit);
-                credit
-            })
+            .map(|entry| syndicates[entry.syndicate.0].credit(entry.share * amount))
             .collect()
     }
 }
@@ -620,6 +625,14 @@ impl CentralFund {
         let contribution = (gross_written_premium * rate).max(0.0);
         self.balance += contribution;
         contribution
+    }
+
+    /// Receive a syndicate's **release**: what a syndicate on the zero floor
+    /// would have been credited, which it cannot keep. Returns it.
+    pub fn receive(&mut self, release: f64) -> f64 {
+        let received = release.max(0.0);
+        self.balance += received;
+        received
     }
 
     /// Meet an insolvent member's `shortfall` up to the balance.
@@ -3833,8 +3846,9 @@ pub struct YearReport {
     /// account renewed at all, the whole-account retention §6's figure counts.
     /// Zero in the first year, which has nothing expiring.
     pub band_renewal: f64,
-    /// The **Central Fund's balance** at year-end: what the levies have built,
-    /// less what it has paid for failed syndicates.
+    /// The **Central Fund's balance** at year-end: what the levies and the
+    /// releases of syndicates on the floor have built, less what it has paid for
+    /// failed syndicates.
     pub central_fund_balance: f64,
     /// The **Central Fund levy** charged this year: [`CENTRAL_FUND_RATE`] on
     /// every primary's gross written premium (`written_premium`), debited from
@@ -3846,6 +3860,11 @@ pub struct YearReport {
     /// What those claims left **unpaid** because the fund ran dry. It stays with
     /// the insureds: the model has no call on members to replenish the fund.
     pub central_fund_unpaid: f64,
+    /// What syndicates on the zero floor **released** to the Central Fund this
+    /// year: every credit they would have taken (investment income, favourable
+    /// reserve movements, recoveries, reinstatement premium). The floor is
+    /// absorbing, so a syndicate in runoff keeps none of it.
+    pub central_fund_releases: f64,
 }
 
 /// A bound tower for one insured, held through the loss phase: the asset it covers
@@ -4336,6 +4355,7 @@ impl Market {
         let mut fund_levy = 0.0f64;
         let mut fund_paid = 0.0f64;
         let mut fund_unpaid = 0.0f64;
+        let mut fund_released = 0.0f64;
         let expense_ratio = *expense_ratio;
         let panel_size = *panel_size;
 
@@ -4870,6 +4890,8 @@ impl Market {
                     let payment = central_fund.meet(shortfall_of(&settlements));
                     fund_paid += payment.paid;
                     fund_unpaid += payment.unpaid;
+                    fund_released +=
+                        central_fund.receive(reinstatement_release(&settlements, &layer.panel));
                     attribute(&settlements, &layer.panel, agents);
                 }
             }
@@ -4909,6 +4931,10 @@ impl Market {
                         central_fund.meet(shortfall_of(std::slice::from_ref(&settlement)));
                     fund_paid += payment.paid;
                     fund_unpaid += payment.unpaid;
+                    fund_released += central_fund.receive(reinstatement_release(
+                        std::slice::from_ref(&settlement),
+                        &layer.panel,
+                    ));
                     // The ATTRITIONAL half of what the book burnt, kept on each
                     // subscriber's own experience. Only this path feeds it: the cat
                     // settlements above never do, because a cat loss cost is
@@ -4955,7 +4981,10 @@ impl Market {
         }
         for (i, agent) in agents.iter_mut().enumerate() {
             if agent.recoveries > 0.0 {
-                capitals[i].credit(agent.recoveries);
+                // A cedent on the floor keeps none of it: the fund has met its
+                // gross shortfall, and the recovery goes to the fund.
+                fund_released +=
+                    central_fund.receive(credit_or_release(&mut capitals[i], agent.recoveries));
             }
             agent.settle_net_incurred();
         }
@@ -4988,7 +5017,8 @@ impl Market {
             // is cash, so an unpaid IBNR reserve does not shrink it.
             let income = investment_income(yield_rate, opening_capitals[i], agent.premium - paid);
             if income > 0.0 {
-                capitals[i].credit(income);
+                // A syndicate on the floor keeps none of it (runoff is absorbing).
+                fund_released += central_fund.receive(credit_or_release(&mut capitals[i], income));
             } else if income < 0.0 {
                 // A negative macro rate debits capital, subject to the zero floor.
                 capitals[i].settle(-income);
@@ -5010,10 +5040,13 @@ impl Market {
             // close, and this year's claims split into settled + IBNR. Every
             // movement is a real capital debit or credit arriving 12 and 24 months
             // after the loss — the lagged shock that can extend a hard market with
-            // no fresh catastrophe — and each goes through the zero floor.
+            // no fresh catastrophe — and each goes through the zero floor. A
+            // syndicate on the floor keeps no favourable movement: it is released
+            // to the Central Fund.
             let roll = agent.roll_underwriting_year(*year, paid, income);
-            apply_to_capital(&mut capitals[i], roll.development);
-            apply_to_capital(&mut capitals[i], roll.booking);
+            for movement in [roll.development, roll.booking] {
+                fund_released += central_fund.receive(apply_to_capital(&mut capitals[i], movement));
+            }
             total_losses += agent.losses;
 
             // Distributions release the crystallised profit of the years that just
@@ -5222,6 +5255,7 @@ impl Market {
             central_fund_levy: fund_levy,
             central_fund_payments: fund_paid,
             central_fund_unpaid: fund_unpaid,
+            central_fund_releases: fund_released,
         };
 
         *year += 1;
@@ -5247,14 +5281,14 @@ impl YearReport {
     }
 
     /// The CSV header matching [`csv_row`](Self::csv_row), column for column.
-    pub const CSV_HEADER: &'static str = "year,mean_avt,avt_spread,rate_index,combined_ratio,loss_ratio,solvent_count,entrants,insolvencies,mean_headroom,cat_events,placements,mean_panel_size,mean_placed_portion,concessive_subscriptions,insured_declines,limit_offered,limit_bound,offered_price_to_wtp,attritional_share,pool_burning_cost,premium_net_of_expenses,incurred_losses,gross_incurred_losses,ceded_premium,reinsurance_recoveries,reinsurance_shortfall,cedents_short,solvent_reinsurers,yield_rate,investment_income,reserve_development,outstanding_reserves,distributions,mean_hurdle_rate,hurdle_rate_spread,mean_share_appetite,mean_reserving_bias,mean_herding_susceptibility,tiv,written_premium,cat_losses,attritional_losses,attritional_loss_ratio,renewal_retention,band_renewal,central_fund_balance,central_fund_levy,central_fund_payments,central_fund_unpaid,net_earned_premium";
+    pub const CSV_HEADER: &'static str = "year,mean_avt,avt_spread,rate_index,combined_ratio,loss_ratio,solvent_count,entrants,insolvencies,mean_headroom,cat_events,placements,mean_panel_size,mean_placed_portion,concessive_subscriptions,insured_declines,limit_offered,limit_bound,offered_price_to_wtp,attritional_share,pool_burning_cost,premium_net_of_expenses,incurred_losses,gross_incurred_losses,ceded_premium,reinsurance_recoveries,reinsurance_shortfall,cedents_short,solvent_reinsurers,yield_rate,investment_income,reserve_development,outstanding_reserves,distributions,mean_hurdle_rate,hurdle_rate_spread,mean_share_appetite,mean_reserving_bias,mean_herding_susceptibility,tiv,written_premium,cat_losses,attritional_losses,attritional_loss_ratio,renewal_retention,band_renewal,central_fund_balance,central_fund_levy,central_fund_payments,central_fund_unpaid,central_fund_releases,net_earned_premium";
 
     /// The year's diagnostics as ordered `(column, value)` pairs — the single
     /// source of truth for column order and per-field formatting that both
     /// [`csv_row`](Self::csv_row) and [`reports_to_json`] render from, so the CSV
     /// and JSON emissions can never drift out of sync. Every value is a bare JSON
     /// number (no quoting needed); the keys match [`CSV_HEADER`](Self::CSV_HEADER).
-    fn columns(&self) -> [(&'static str, String); 51] {
+    fn columns(&self) -> [(&'static str, String); 52] {
         [
             ("year", self.year.to_string()),
             ("mean_avt", format!("{:.6}", self.mean_avt)),
@@ -5374,6 +5408,10 @@ impl YearReport {
             (
                 "central_fund_unpaid",
                 format!("{:.6}", self.central_fund_unpaid),
+            ),
+            (
+                "central_fund_releases",
+                format!("{:.6}", self.central_fund_releases),
             ),
             (
                 "net_earned_premium",
@@ -6231,6 +6269,22 @@ fn attribute(settlements: &[EventSettlement], panel: &Panel, agents: &mut [Syndi
     }
 }
 
+/// The reinstatement premium across a layer's settlements that members on the
+/// zero floor could not keep: each member's share of it less what it was
+/// credited. It is their release, and goes to the Central Fund.
+fn reinstatement_release(settlements: &[EventSettlement], panel: &Panel) -> f64 {
+    settlements
+        .iter()
+        .flat_map(|es| {
+            panel
+                .entries
+                .iter()
+                .zip(&es.reinstatement_credits)
+                .map(|(entry, credited)| entry.share * es.reinstatement_premium - credited)
+        })
+        .sum()
+}
+
 /// The claim shortfall across a layer's settlements: the shares its insolvent
 /// subscribers could not pay, which go to the Central Fund.
 fn shortfall_of(settlements: &[EventSettlement]) -> f64 {
@@ -6246,13 +6300,25 @@ fn shortfall_of(settlements: &[EventSettlement]) -> f64 {
 /// (favourable development or an optimistic booking). Debits go through
 /// [`Syndicate::settle`], so the **hard zero floor** binds on development exactly
 /// as it does on a claim — an exhausted syndicate cannot pay adverse development
-/// either, and the shortfall is unrecovered.
-fn apply_to_capital(syndicate: &mut Syndicate, movement: f64) {
+/// either, and the shortfall is unrecovered. Credits go through
+/// [`Syndicate::credit`], so the floor is absorbing: returns the release a
+/// syndicate on the floor cannot keep (zero otherwise).
+fn apply_to_capital(syndicate: &mut Syndicate, movement: f64) -> f64 {
     if movement > 0.0 {
         syndicate.settle(movement);
+        0.0
     } else if movement < 0.0 {
-        syndicate.credit(-movement);
+        credit_or_release(syndicate, -movement)
+    } else {
+        0.0
     }
+}
+
+/// Credit `amount` to a syndicate and return its **release**: the part a
+/// syndicate on the zero floor cannot keep, which the engine sends to the
+/// Central Fund.
+fn credit_or_release(syndicate: &mut Syndicate, amount: f64) -> f64 {
+    amount.max(0.0) - syndicate.credit(amount)
 }
 
 /// Population standard deviation about a supplied `mean` (zero for fewer than two
@@ -7959,6 +8025,35 @@ mod tests {
         // A new panel formed from the available roster excludes the runoff member.
         let panel = Panel::subscribe(&available, 1.0);
         assert!(panel.entries.iter().all(|e| e.syndicate != SyndicateId(1)));
+    }
+
+    #[test]
+    fn a_syndicate_on_the_floor_keeps_no_credit_and_writes_nothing() {
+        // The floor is absorbing: a syndicate in runoff keeps nothing of a
+        // favourable reserve development or of investment income, so it is
+        // never counted solvent again and never writes again.
+        let mut released = Syndicate::with_capital(0.0);
+        apply_to_capital(&mut released, -250.0); // favourable development
+        assert_eq!(
+            released.capital(),
+            0.0,
+            "a favourable development leaves it on the floor"
+        );
+
+        let mut earning = Syndicate::with_capital(0.0);
+        earning.credit(40.0); // investment income on its float
+        assert_eq!(
+            earning.capital(),
+            0.0,
+            "investment income leaves it on the floor"
+        );
+
+        let roster = vec![Syndicate::with_capital(1_000.0), released, earning];
+        assert_eq!(
+            available_for_new_business(&roster),
+            vec![SyndicateId(0)],
+            "neither writes again"
+        );
     }
 
     #[test]
@@ -12632,11 +12727,11 @@ mod tests {
     const S10_FLOOR: &str = "a founder reaches the floor";
 
     /// S10's path in `market` over `years`. Exact clauses are what must hold
-    /// on any run (the floor is absorbing, runoff writes nothing, the roster is
-    /// founders plus entrants, the year counts each founder that hits the
-    /// floor); the rest are preconditions that the run exercised the path (a
-    /// founder reaches the floor, some capacity survives, entry follows and
-    /// writes). Returns with them how many founders the first shock put on the
+    /// on any run (the floor is absorbing, runoff writes nothing, each
+    /// insolvency is counted once, the roster is founders plus entrants, the
+    /// year counts each founder that hits the floor); the rest are
+    /// preconditions that the run exercised the path (a founder reaches the
+    /// floor, some capacity survives, entry follows and writes). Returns with them how many founders the first shock put on the
     /// floor (zero if none reached it).
     fn s10_path(mut market: Market, years: usize) -> (usize, Vec<Clause>) {
         let founders = market.roster_size();
@@ -12681,6 +12776,15 @@ mod tests {
             "a syndicate on the floor writes nothing in any later year",
             wrote.is_empty(),
             format!("wrote in runoff: {wrote:?}"),
+        ));
+        // An insolvency is counted once per syndicate: the run's count is the
+        // number of syndicates it leaves on the floor.
+        let counted: usize = reports.iter().map(|r| r.insolvencies).sum();
+        let down = (0..n).filter(|&i| capital[years - 1][i] <= 0.0).count();
+        clauses.push(invariant(
+            "each syndicate's insolvency is counted once",
+            counted == down,
+            format!("{counted} insolvencies counted, {down} syndicates on the floor"),
         ));
         let entrants: usize = reports.iter().map(|r| r.entrants).sum();
         clauses.push(invariant(
@@ -13312,7 +13416,8 @@ mod tests {
     #[test]
     fn the_emission_carries_the_central_funds_levy_balance_and_payments() {
         // The levy is CENTRAL_FUND_RATE on the year's gross written premium, the
-        // balance carries over and moves by levy less payments, and a market with
+        // balance carries over and moves by levy less payments (plus any release
+        // from a syndicate on the floor), and a market with
         // no failure draws nothing on the fund.
         let reports = small_market(3).run(8);
         let mut balance = 0.0;
@@ -13325,7 +13430,7 @@ mod tests {
                 r.central_fund_levy,
                 r.written_premium
             );
-            balance += r.central_fund_levy - r.central_fund_payments;
+            balance += r.central_fund_levy - r.central_fund_payments + r.central_fund_releases;
             assert!(
                 (r.central_fund_balance - balance).abs() < 1e-9,
                 "year {}: the balance carries over",
@@ -13386,6 +13491,42 @@ mod tests {
             }
         }
         assert!((market.central_fund_balance() - reports[9].central_fund_balance).abs() < 1e-12);
+    }
+
+    #[test]
+    fn a_floored_syndicates_release_goes_to_the_central_fund() {
+        // The floor is absorbing, so what a syndicate in runoff would have been
+        // credited (investment income, a favourable reserve movement, a
+        // recovery or a reinstatement) goes to the Central Fund that stands
+        // behind its in-force layers, and the fund's balance moves by levy less
+        // payments plus releases.
+        let beliefs = CatBeliefPopulation {
+            centre: test_genome(0.5).cat_model,
+            heterogeneity_spread: 0.02,
+            shared_bias: -0.6,
+        };
+        let reports = small_market(1)
+            .with_capital_scale(0.25)
+            .with_cat_beliefs(beliefs)
+            .run(10);
+        assert!(
+            reports.iter().any(|r| r.central_fund_releases > 0.0),
+            "a syndicate on the floor releases something to the fund"
+        );
+        let mut balance = 0.0;
+        for r in &reports {
+            assert!(r.central_fund_releases >= 0.0);
+            balance += r.central_fund_levy - r.central_fund_payments + r.central_fund_releases;
+            assert!(
+                (r.central_fund_balance - balance).abs() < 1e-9,
+                "year {}: the balance is levy less payments plus releases",
+                r.year
+            );
+        }
+        assert!(
+            header_has("central_fund_releases"),
+            "the releases are emitted"
+        );
     }
 
     #[test]

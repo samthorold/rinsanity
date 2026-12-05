@@ -339,11 +339,10 @@ mod tests {
         );
         c3.record();
 
-        // C4: attritional loss ratio over every year, 35.2–58.9% of gross earned
-        // premium: bounds on Lloyd's ratio gross of reinsurance, the reference
-        // market's basis. Lloyd's ratio excludes major claims in every year.
-        // The property class's segmental note doesn't split attritional from
-        // major claims, so the bounds are the whole market's (§6).
+        // C4: attritional loss ratio over every year, 13.9–44.5% of gross earned
+        // premium: bounds, gross of reinsurance (the reference market's basis),
+        // on Lloyd's Property D&F attrition ratio, 2016–2025, which states no
+        // basis and excludes catastrophe losses in every year (§6).
         // The note carries the benign years alone.
         let benign_years = per_seed(&|ys| attritional_loss_ratio(ys, Years::Benign));
         let mut c4 = range_reader(
@@ -356,9 +355,9 @@ mod tests {
             summary(&benign_years)
         ));
         c4.against(
-            "§6's 35.2–58.9% of gross earned premium (bounds, gross of reinsurance; the whole market's, as the property class states no attritional split)",
-            Some(0.352),
-            Some(0.589),
+            "§6's 13.9–44.5% of gross earned premium (bounds, gross of reinsurance, on Lloyd's Property D&F attrition ratio, 2016–2025)",
+            Some(0.139),
+            Some(0.445),
         );
         c4.record();
 

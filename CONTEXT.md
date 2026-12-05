@@ -89,8 +89,12 @@ A recovery a primary was **due but never received**, because the reinsurer ran o
 _Avoid_: calling it a "default loss"; the reinsurer is not in breach, it is exhausted, and liability is several, not joint.
 
 **Insolvency**:
-A syndicate reaching the zero floor. A model syndicate stands for a Lloyd's syndicate together with the corporate member dedicated to it, so its insolvency is that member failing its cash call and the syndicate going into **runoff** at once. Its **shortfall** — the claim shares it can no longer pay — goes to the **Central Fund**, not to the insured.
+A syndicate reaching the zero floor. A model syndicate stands for a Lloyd's syndicate together with the corporate member dedicated to it, so its insolvency is that member failing its cash call and the syndicate going into **runoff** at once. Runoff is for good, so a syndicate's insolvency happens once. Its **shortfall** — the claim shares it can no longer pay — goes to the **Central Fund**, not to the insured.
 _Avoid_: reading a shortfall as a loss to the insured; only a dry Central Fund leaves one unpaid. And applying the term's Central Fund half to a reinsurer, which is not a Lloyd's member here.
+
+**Release**:
+What a syndicate in **runoff** would have been credited (investment income, a favourable reserve movement, a recovery, reinstatement premium) and cannot keep, because the zero floor is absorbing. It goes to the **Central Fund**.
+_Avoid_: calling it a recovery of the fund's payments; it is paid whether or not the fund has paid that syndicate's shortfall.
 
 **Central Fund levy**:
 The yearly contribution every primary pays the Central Fund, a fixed rate on its gross written premium. A charge on capital, not an expense in the gross-to-net statement.

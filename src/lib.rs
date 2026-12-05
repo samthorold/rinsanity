@@ -14070,7 +14070,9 @@ mod tests {
         (amplitude, period)
     }
 
-    /// Reads P1.4 (`docs/system-design/end-state.md`).
+    /// Reads P1.4 (`docs/system-design/end-state.md`), an exploration: no source
+    /// shows the yield regime setting the cycle's period or swing at Lloyd's, so
+    /// it reads shown or not shown, never support for a Lloyd's phenomenon.
     #[test]
     fn slow_a_high_yield_regime_lengthens_and_damps_the_cycle_against_a_low_yield_one() {
         // The yield regime's effect on the cycle, CONTROLLED: the reference market,
@@ -14125,7 +14127,8 @@ mod tests {
             50,
             "mean AvT, 3% yield less 0%, per seed (period and amplitude are in the lines)",
         )
-        .per_seed(&avt);
+        .per_seed(&avt)
+        .exploration();
         reader.direction("mean AvT, 3% less 0%", &avt, Sign::Negative);
         reader.direction("period, 3% less 0%", &period, Sign::Positive);
         reader.direction("amplitude, 3% less 0%", &amplitude, Sign::Negative);

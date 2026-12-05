@@ -1665,9 +1665,14 @@ Coverage map **#10**. **P10.** Rate on line falls with attachment.
             .collect();
         assert_eq!(
             explorations,
-            vec!["P9", "P9.1", "P9.2", "P9.3", "P12", "P12.1"],
-            "P9 and P12 are explorations, with every finer hypothesis under them"
+            vec!["P1.4", "P9", "P9.1", "P9.2", "P9.3", "P12", "P12.1"],
+            "P1.4 is an exploration under a phenomenon that isn't one; P9 and P12 \
+             are explorations, with every finer hypothesis under them"
         );
+        for id in ["P1", "P1.1", "P1.2", "P1.3"] {
+            let h = hs.iter().find(|h| h.id == id).unwrap();
+            assert!(!h.exploration, "{id} stays a hypothesis");
+        }
     }
 
     fn fixture_dir(name: &str) -> PathBuf {

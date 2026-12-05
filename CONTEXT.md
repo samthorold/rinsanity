@@ -59,7 +59,7 @@ The exogenous, mean-reverting rate at which a syndicate's capital and premium fl
 _Avoid_: treating it as a cycle-phase signal; nothing reads it to decide the market is hard or soft.
 
 **Total-return signal**:
-The profitability a syndicate acts on: its underwriting result **plus** its investment income. It is what distributions are released against and what fresh capital reads off the supply curve. Each syndicate's own, computed from its own book and balance — never a market-wide broadcast.
+The profitability a syndicate acts on: its underwriting result **plus** its investment income. It is what distributions are released against; fresh capital reads the market's total return **in excess of the year's yield** off the supply curve, since capital earns the yield without underwriting. Each syndicate's own, computed from its own book and balance — never a market-wide broadcast.
 _Avoid_: "return" unqualified when the underwriting result alone is meant.
 
 **IBNR reserve**:

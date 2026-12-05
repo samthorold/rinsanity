@@ -421,7 +421,10 @@ mod tests {
             kinds(YearKind::MajorCat).join(", "),
             kinds(YearKind::Benign).join(", ")
         );
-        let cr_base = "Base: the emission's combined_ratio on §6's definition, loss ratio + expense ratio over net earned premium (gross written premium plus reinstatements, less outward reinsurance ceded). The loss ratio is calendar-year incurred loss net of reinsurance, with development on earlier years and IBNR estimates in it; the expense ratio is the model's single expense ratio on what the insureds paid (15% of NEP in a year with no reinstatement or cession).";
+        let cr_base = format!(
+            "Base: the emission's combined_ratio on §6's definition, loss ratio + expense ratio over net earned premium (gross written premium plus reinstatements, less outward reinsurance ceded). The loss ratio is calendar-year incurred loss net of reinsurance, with development on earlier years and IBNR estimates in it; the expense ratio is the model's single expense ratio on what the insureds paid ({:.0}% of NEP in a year with no reinstatement or cession).",
+            100.0 * crate::REFERENCE_EXPENSE_RATIO
+        );
         for (id, which, years, figure, low, high) in [
             (
                 "C5",

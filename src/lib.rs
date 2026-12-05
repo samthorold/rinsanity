@@ -4295,7 +4295,25 @@ impl Market {
             .capital_requirement_from(&book, &sample, None)
     }
 
-    /// Open every founder at its [`opening_requirement`](Self::opening_requirement),
+    /// The **capital a syndicate opens with**: what its
+    /// [`opening_book`](Self::opening_book) needs under both of its writing
+    /// limits. That is its [`opening_requirement`](Self::opening_requirement)
+    /// (the cat aggregate), or, where it is more, its largest opening line over
+    /// its `line_fraction` (the per-risk line limit). The largest opening line is
+    /// its target line on the largest risk's whole value, which is the line it
+    /// writes on a band when it leads (`lead_line`), so a founder opened on the
+    /// requirement alone could cover its 1-in-200 and still not lead the risk.
+    pub fn opening_capital(&self, genome: &SyndicateGenome) -> f64 {
+        let largest_line = self
+            .opening_book(genome)
+            .lines
+            .iter()
+            .map(|l| l.net_limit)
+            .fold(0.0, f64::max);
+        (largest_line / genome.exposure.line_fraction).max(self.opening_requirement(genome))
+    }
+
+    /// Open every founder at its [`opening_capital`](Self::opening_capital),
     /// and size the capital entry funds each new syndicate with by the same rule
     /// for the population's central genome. Founding capital is then an initial
     /// condition the rules set, not a figure in currency; the warm-up washes it
@@ -4305,14 +4323,14 @@ impl Market {
         let founding: Vec<f64> = self
             .agents
             .iter()
-            .map(|a| self.opening_requirement(&a.genome))
+            .map(|a| self.opening_capital(&a.genome))
             .collect();
         for (i, capital) in founding.into_iter().enumerate() {
             self.agents[i].initial_capital = capital;
             self.capitals[i] = Syndicate::with_capital(capital);
         }
         if let Some(centre) = self.capital_supply.map(|s| s.population.centre) {
-            let entrant = self.opening_requirement(&centre);
+            let entrant = self.opening_capital(&centre);
             if let Some(supply) = self.capital_supply.as_mut() {
                 supply.entrant_capital = entrant;
             }
@@ -5643,14 +5661,42 @@ pub fn reports_to_json(reports: &[YearReport]) -> String {
     out
 }
 
+/// The reference market's **true catastrophe process**, the same in each of its
+/// two territories, set from §6 (`docs/lloyds/README.md`):
+///
+/// - **Frequency** 0.85 events a year per territory: §6's mainland US hurricane
+///   strikes, about 1.7 a year (NHC, 1901–2024), split across the market's two
+///   territories.
+/// - **Tail index** α = 2.0: §6's point estimate for US hurricane damage (a
+///   generalised Pareto shape ξ = 0.512, Katz). Still an infinite-variance tail.
+///   The heavier α = 1.35 it replaces could not hold C1 and C2 together: with a
+///   damage fraction bounded at a total loss, a tail that heavy spreads the
+///   year's loss above C2's line at any scale that puts the loss inside C1's band.
+/// - **Scale** `x_m` = 0.25% of value: what puts the expected loss, at that
+///   frequency and tail, near the middle of C1's band (§6's 0.16–0.69% for
+///   Florida's commercial stock and 0.27–0.57% for coastal Texas). It is
+///   calibration against C1, not a figure a source gives.
+pub const REFERENCE_CAT_PERIL: CatastrophePeril = CatastrophePeril {
+    annual_frequency: 0.85,
+    min_damage_fraction: 0.0025,
+    tail_alpha: 2.0,
+};
+
+/// The reference market's **expense ratio**: acquisition and management costs
+/// over premium, 30%, the middle of Lloyd's property class's 26–34% of gross
+/// premiums earned over 2005–2025 (§6, the Aggregate Accounts' segmental note).
+pub const REFERENCE_EXPENSE_RATIO: f64 = 0.30;
+
 /// The reference market's **central genome** — the mid-population syndicate the
 /// demonstration market's founders and its entrants are both jittered around.
 pub fn demonstration_genome() -> SyndicateGenome {
     SyndicateGenome {
+        // The belief centre is the truth: a calibrated population, whose
+        // variants offset belief from here (`CatBeliefPopulation`).
         cat_model: CatModel {
-            annual_frequency: 0.4,
-            min_damage_fraction: 0.07,
-            tail_alpha: 1.35,
+            annual_frequency: REFERENCE_CAT_PERIL.annual_frequency,
+            min_damage_fraction: REFERENCE_CAT_PERIL.min_damage_fraction,
+            tail_alpha: REFERENCE_CAT_PERIL.tail_alpha,
         },
         // The tail measure is an empirical order statistic, so its trial count has
         // to clear its own return period: at n trials a 1-in-200 read is the
@@ -5673,7 +5719,10 @@ pub fn demonstration_genome() -> SyndicateGenome {
         pricing: PricingParams {
             hurdle_rate: 0.09,
             credibility_k: 50.0,
-            target_loss_ratio: 0.6,
+            // One minus the expense ratio, the role the target loss ratio plays
+            // in the technical price: the actuarial price funds the expenses and
+            // the cost-of-capital loading is the margin over them.
+            target_loss_ratio: 1.0 - REFERENCE_EXPENSE_RATIO,
             return_period: 200.0,
             tail_trials: 240,
         },
@@ -5736,13 +5785,9 @@ pub fn demonstration_market(seed: u64) -> Market {
         Broker::new((0..n).map(|i| 0.2 + 0.05 * i as f64).collect(), 0.82),
     ];
     let n_brokers = brokers.len();
-    let territory = |t: u32, freq: f64, count: usize| TerritoryMarket {
+    let territory = |t: u32, count: usize| TerritoryMarket {
         territory: Territory(t),
-        peril: CatastrophePeril {
-            annual_frequency: freq,
-            min_damage_fraction: 0.07,
-            tail_alpha: 1.35,
-        },
+        peril: REFERENCE_CAT_PERIL,
         // The cohort is redrawn from the market's `InsuredPopulation` below; the
         // placeholder fixes only the cohort SIZE and the territory.
         insureds: (0..count)
@@ -5757,12 +5802,12 @@ pub fn demonstration_market(seed: u64) -> Market {
     Market::new(
         syndicates,
         brokers,
-        vec![territory(0, 0.4, 16), territory(1, 0.4, 14)],
+        vec![territory(0, 16), territory(1, 14)],
         AttritionalPeril {
             occurrence_probability: 0.25,
             mean_damage_fraction: 0.06,
         },
-        0.15,
+        REFERENCE_EXPENSE_RATIO,
         // The broker's shortlist has to be long enough to fill a layer at
         // Lloyd's-scale lines and still leave slack for followers that decline on
         // their own exposure limits — but short of the whole market, so routing
@@ -10289,6 +10334,106 @@ mod tests {
         assert_ne!(a.gross_incurred_losses, b.gross_incurred_losses);
     }
 
+    /// The reference market's true catastrophe process, read on its own over the
+    /// cycle panel: per seed, the year's ground-up catastrophe loss over the
+    /// cohort's TIV for `CYCLE_YEARS` years, as `(mean, sample std / mean)`.
+    fn true_cat_process_over_the_panel() -> Vec<(f64, f64)> {
+        CYCLE_SEEDS
+            .iter()
+            .map(|&seed| {
+                let market = demonstration_market(seed);
+                let mut rng = Rng::seeded(seed);
+                let tiv: f64 = market.insureds().map(|i| i.asset.sum_insured).sum();
+                let years: Vec<f64> = (0..CYCLE_YEARS)
+                    .map(|_| {
+                        market
+                            .territories
+                            .iter()
+                            .map(|tm| {
+                                let assets: Vec<Asset> =
+                                    tm.insureds.iter().map(|i| i.asset).collect();
+                                territory_catastrophe_loss(
+                                    &assets,
+                                    &tm.peril.annual_events(&mut rng),
+                                )
+                            })
+                            .sum::<f64>()
+                            / tiv
+                    })
+                    .collect();
+                let mean = years.iter().sum::<f64>() / years.len() as f64;
+                let var = years.iter().map(|y| (y - mean).powi(2)).sum::<f64>()
+                    / (years.len() - 1) as f64;
+                (mean, var.sqrt() / mean)
+            })
+            .collect()
+    }
+
+    #[test]
+    fn the_reference_markets_true_cat_process_reads_inside_c1s_band_and_c2s_line() {
+        // C1 (0.1–1.0% of TIV a year, §6's Florida and Texas loss costs) and C2
+        // (the year's catastrophe loss, std / mean, 0.63–1.26) read on the truth
+        // itself, ground-up, before any cover: the hazard the market prices.
+        let panel = true_cat_process_over_the_panel();
+        let n = panel.len() as f64;
+        let c1 = panel.iter().map(|(m, _)| m).sum::<f64>() / n;
+        let c2 = panel.iter().map(|(_, cv)| cv).sum::<f64>() / n;
+        assert!(
+            (0.001..=0.01).contains(&c1),
+            "the true cat process puts {c1:.4} of TIV into catastrophe loss a year, outside C1's 0.1–1.0%"
+        );
+        assert!(
+            (0.63..=1.26).contains(&c2),
+            "the year's catastrophe loss spreads {c2:.3} over its mean, outside C2's 0.63–1.26"
+        );
+    }
+
+    #[test]
+    fn the_reference_markets_belief_centre_is_its_true_cat_process() {
+        // A calibrated population stays calibrated when the hazard moves: the
+        // genome's cat model, which founders, entrants and the belief variants
+        // all centre on, is every territory's true process.
+        let centre = demonstration_genome().cat_model;
+        let market = demonstration_market(5);
+        for tm in &market.territories {
+            assert_eq!(
+                (
+                    centre.annual_frequency,
+                    centre.min_damage_fraction,
+                    centre.tail_alpha
+                ),
+                (
+                    tm.peril.annual_frequency,
+                    tm.peril.min_damage_fraction,
+                    tm.peril.tail_alpha
+                ),
+                "the belief centre is off the truth in territory {:?}",
+                tm.territory
+            );
+        }
+    }
+
+    #[test]
+    fn the_reference_markets_expenses_are_the_property_classs_and_pricing_loads_exactly_them() {
+        // §6: Lloyd's property class spends 26–34% of gross premiums earned on
+        // expenses. The technical price's target loss ratio plays the role of
+        // one minus the expense ratio (`actuarial_technical_price`), so the
+        // central genome's sits there: the actuarial price funds the expenses,
+        // and the cost-of-capital loading is the margin over them.
+        let market = demonstration_market(5);
+        assert!(
+            (0.26..=0.34).contains(&market.expense_ratio),
+            "expense ratio {} outside the property class's 26–34%",
+            market.expense_ratio
+        );
+        let target = demonstration_genome().pricing.target_loss_ratio;
+        assert!(
+            (target - (1.0 - market.expense_ratio)).abs() < 1e-12,
+            "target loss ratio {target} is not one minus the expense ratio {}",
+            market.expense_ratio
+        );
+    }
+
     #[test]
     fn the_reference_market_offers_a_dispersed_population_of_risks() {
         // The reference market's thirty insureds are not carbon copies: they
@@ -10944,12 +11089,13 @@ mod tests {
             cat_free.attritional_share
         );
 
-        // The reference market is the opposite regime: a cat-dominated loss cost in
-        // which the rateable component is a small minority.
+        // The reference market carries catastrophe in its loss cost, so less of it
+        // is rateable. (How much less is the hazard's: at §6's loss costs the
+        // attritional component is the larger part.)
         let reference = demonstration_market(11).step_year();
         assert!(
-            reference.attritional_share < 0.25,
-            "the reference market's loss cost is {:.3} attritional — the diagnosis assumed a cat-dominated one",
+            reference.attritional_share > 0.0 && reference.attritional_share < 0.95,
+            "the reference market's loss cost is {:.3} attritional, with no catastrophe in it",
             reference.attritional_share
         );
     }
@@ -11014,8 +11160,8 @@ mod tests {
         // reference settings and the control is the only thing that differs.
         let reference = run_self_selection_arm(&SelfSelectionArm::reference("reference"), 11, 3);
         assert!(
-            reference.attritional_share < 0.25,
-            "the reference arm is cat-dominated by construction"
+            reference.attritional_share < row.attritional_share,
+            "the reference arm prices catastrophe the attritional-only arm does not"
         );
     }
 
@@ -15264,9 +15410,12 @@ mod tests {
             reports.iter().all(|r| r.solvent_reinsurers > 0),
             "well-capitalised reinsurers survive a benign run"
         );
+        // Every year after the first: in year 0 no primary has a prior book, so
+        // its treaty is priced over its own limit as the exposure, which no
+        // believed year penetrates at the reference hazard.
         assert!(
-            reports.iter().all(|r| r.ceded_premium > 0.0),
-            "every year cedes premium out"
+            reports.iter().skip(1).all(|r| r.ceded_premium > 0.0),
+            "every year with a prior book cedes premium out"
         );
         assert!(
             reports.iter().any(|r| r.reinsurance_recoveries > 0.0),
@@ -15307,7 +15456,10 @@ mod tests {
             market.run(6);
             market.reinsurer_avt(SyndicateId(0))
         };
-        let thin = ask(320.0);
+        // Thin against the treaty limits the primaries cede: a few per cent of
+        // the deep pool. The market's scale is set by its hazard (each treaty's
+        // limit is a fraction of a primary's capital), so this figure follows it.
+        let thin = ask(4.0);
         let deep = ask(4_000.0);
         assert!(
             thin > deep,
@@ -16565,28 +16717,59 @@ mod tests {
     }
 
     #[test]
-    fn each_founder_opens_at_its_requirement_on_its_opening_book() {
+    fn each_founder_opens_at_or_above_its_requirement_on_its_opening_book() {
         // Founding capital is an initial condition, not a calibration: each
-        // founder opens at its own capital requirement on its opening book, and
-        // the capital entry funds a syndicate with follows the same rule for the
-        // population's central genome. No fixed currency figure remains.
+        // founder opens covering its own capital requirement on its opening
+        // book, and the capital entry funds a syndicate with follows the same
+        // rule for the population's central genome. No fixed currency figure
+        // remains. (Where its largest line needs more, it opens there: see the
+        // per-risk test below.)
         let market = demonstration_market(3);
         for i in 0..market.roster_size() {
             let genome = market.genome(SyndicateId(i));
             let requirement = market.opening_requirement(&genome);
             assert!(requirement > 0.0);
-            assert_eq!(
-                market.capital(SyndicateId(i)),
-                requirement,
-                "founder {i} opens at its requirement"
+            assert!(
+                market.capital(SyndicateId(i)) >= requirement,
+                "founder {i} opens covering its requirement"
             );
         }
         let supply = market.capital_supply().expect("entry is wired");
-        assert_eq!(
-            supply.entrant_capital,
-            market.opening_requirement(&supply.population.centre),
+        assert!(
+            supply.entrant_capital >= market.opening_requirement(&supply.population.centre),
             "an entrant's fresh capital follows the same rule"
         );
+    }
+
+    #[test]
+    fn a_founder_opens_able_to_write_its_opening_books_largest_line_under_its_per_risk_limit() {
+        // The opening book has to be writable under both of the founder's
+        // writing limits, not only the cat aggregate: a founder whose capital
+        // covered its 1-in-200 but not its largest line could not lead the risk
+        // (a lead's band line is its target line on the whole value). So it opens
+        // at its requirement, or at its largest opening line over its line
+        // fraction where that is more; entry's capital follows the same rule.
+        let market = demonstration_market(3);
+        let need = |genome: &SyndicateGenome| {
+            let largest = market
+                .opening_book(genome)
+                .lines
+                .iter()
+                .map(|l| l.net_limit)
+                .fold(0.0, f64::max);
+            (largest / genome.exposure.line_fraction).max(market.opening_requirement(genome))
+        };
+        for i in 0..market.roster_size() {
+            let genome = market.genome(SyndicateId(i));
+            assert_eq!(
+                market.capital(SyndicateId(i)),
+                need(&genome),
+                "founder {i} opens able to write its opening book"
+            );
+            assert_eq!(market.opening_capital(&genome), need(&genome));
+        }
+        let supply = market.capital_supply().expect("entry is wired");
+        assert_eq!(supply.entrant_capital, need(&supply.population.centre));
     }
 
     #[test]

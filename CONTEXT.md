@@ -36,7 +36,7 @@ _Avoid_: reading it as Lloyd's ECA alone; the ECA is the requirement at a buffer
 A syndicate's own multiple (≥ 1) on Lloyd's rule: how far above the regulatory line it insists on holding capital. A genome trait; the 1.35 under it is not.
 
 **Opening book**:
-A syndicate's target line on every risk in the market: the book its founding capital is sized against, which opens it at its capital requirement.
+A syndicate's target line on every risk in the market: the book its founding capital is sized against, which opens it with what that book needs under its writing limits (its capital requirement, or its largest line over its line fraction where that is more).
 
 **Headroom**:
 A syndicate's free exposure budget relative to its capital — how much more risk it can write before its **capital requirement** reaches its capital. The local state that drives its AvT multiplier.

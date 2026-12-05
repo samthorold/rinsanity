@@ -1,4 +1,4 @@
-//! The calibration statistics: what C1–C10 (`docs/system-design/end-state.md`,
+//! The calibration statistics: what C1–C12 (`docs/system-design/end-state.md`,
 //! *The reference market is calibrated*), and P5's line-level retention, read
 //! off one run's `cycle` emission.
 //! Each function is one statistic per seed, computed from that seed's years
@@ -20,6 +20,8 @@ pub struct CalibrationYear {
     pub band_renewal: f64,
     pub insolvencies: usize,
     pub solvent_count: usize,
+    pub solvent_capital: f64,
+    pub solvent_tail_loss: f64,
 }
 
 impl From<&YearReport> for CalibrationYear {
@@ -36,6 +38,8 @@ impl From<&YearReport> for CalibrationYear {
             band_renewal: r.band_renewal,
             insolvencies: r.insolvencies,
             solvent_count: r.solvent_count,
+            solvent_capital: r.solvent_capital,
+            solvent_tail_loss: r.solvent_tail_loss,
         }
     }
 }
@@ -225,6 +229,38 @@ pub fn capacity_change(years: &[CalibrationYear], which: Years) -> f64 {
     )
 }
 
+/// C10: how much more premium grew after a catastrophe than after a benign
+/// year: [`capacity_change`] after the major-cat years less the same after the
+/// benign years. A market growing at a steady rate whatever its catastrophes
+/// reads zero. NaN where either side has nothing to read.
+pub fn relative_premium_change(years: &[CalibrationYear]) -> f64 {
+    capacity_change(years, Years::MajorCat) - capacity_change(years, Years::Benign)
+}
+
+/// The years after the first [`WARM_UP_YEARS`] of the run.
+fn after_warm_up(years: &[CalibrationYear]) -> impl Iterator<Item = &CalibrationYear> {
+    years.iter().skip(WARM_UP_YEARS)
+}
+
+/// C11: the market's solvency ratio, the mean over the years after warm-up of
+/// the solvent syndicates' capital over their 1-in-200 net loss, each summed
+/// across them. A year whose solvent syndicates carry no tail loss has no ratio
+/// and is skipped. NaN with no year to read.
+pub fn solvency_ratio(years: &[CalibrationYear]) -> f64 {
+    mean(
+        after_warm_up(years)
+            .filter(|y| y.solvent_tail_loss > 0.0)
+            .map(|y| y.solvent_capital / y.solvent_tail_loss),
+    )
+}
+
+/// C12: the long-run catastrophe loss ratio, the mean over the years after
+/// warm-up of the year's catastrophe ratio (`cat_losses` over net earned
+/// premium). A year that earned nothing is skipped. NaN with no year to read.
+pub fn cat_loss_ratio(years: &[CalibrationYear]) -> f64 {
+    mean(after_warm_up(years).filter_map(cat_ratio))
+}
+
 /// P5: the mean `renewal_retention`, whether the same syndicate wrote its line
 /// again: relationship stickiness, counted per line.
 pub fn renewal_retention(years: &[CalibrationYear]) -> f64 {
@@ -235,7 +271,7 @@ pub fn renewal_retention(years: &[CalibrationYear]) -> f64 {
 mod tests {
     use super::*;
     use crate::demonstration_market;
-    use crate::readings::{Reader, Rule};
+    use crate::readings::{Reader, Rule, Sign};
     use crate::tests::{CYCLE_SEEDS, CYCLE_YEARS};
 
     const CALIBRATION_TEST: &str =
@@ -270,9 +306,9 @@ mod tests {
     /// The end state's major-cat split, as a note states it.
     const MAJOR_CAT: &str = "a major-cat year is one whose cat_losses over net earned premium is above its mean over the ten years before, a benign year one at or below it; the first ten years are warm-up and neither";
 
-    /// Reads C1–C10 and P5 (`docs/system-design/end-state.md`). C5–C7 read
+    /// Reads C1–C12 and P5 (`docs/system-design/end-state.md`). C5–C7 read
     /// against Lloyd's property class; C8 reads band_renewal, P5
-    /// renewal_retention.
+    /// renewal_retention; C10 reads under rule D, the rest under R.
     #[test]
     fn slow_the_reference_market_reads_against_the_calibration_targets() {
         // The reference market over the cycle panel: one statistic per seed for
@@ -294,18 +330,19 @@ mod tests {
             panel.iter().map(|ys| f(ys)).collect()
         };
 
-        // C1: annual expected cat loss / TIV, 0.16–0.69%: Florida commercial
-        // property's hurricane loss cost, statewide to the most exposed county
-        // (§6, FDEM 2009).
+        // C1: annual expected cat loss / TIV, 0.1–1.0%: an order-of-magnitude
+        // line set permissively around §6's 0.16–0.69% (Florida commercial
+        // property, FDEM 2009) and 0.27–0.57% (coastal Texas, TWIA).
         let mut c1 = range_reader(
             "C1",
             "mean over years of cat_losses / tiv (TIV the whole insured cohort; the loss owed in the year it occurred, gross of reinsurance), per seed",
             &per_seed(&cat_loss_to_tiv),
-        );
+        )
+        .note("Thin line: an order-of-magnitude allowance, not a figure a source gives, set around §6's 0.16–0.69% (Florida commercial property, FDEM 2009) and 0.27–0.57% (coastal Texas, TWIA, four vendor models); two US states, model outputs, no Lloyd's figure. It catches an error in the hazard's order of magnitude.");
         c1.against(
-            "§6's 0.16–0.69% (Florida commercial property, FDEM 2009)",
-            Some(0.0016),
-            Some(0.0069),
+            "0.1–1.0%, an order-of-magnitude allowance around §6's 0.16–0.69% (Florida, FDEM 2009) and 0.27–0.57% (Texas, TWIA)",
+            Some(0.001),
+            Some(0.01),
         );
         c1.record();
 
@@ -447,26 +484,66 @@ mod tests {
         );
         c9.record();
 
-        // C10: capacity doesn't fall from a major-cat year to the next, one-sided
-        // R: refuted if the interval lies wholly below zero. Capacity is read as
-        // written premium, the model's gross written premium, the column §6 *By
-        // major-cat year* shows rising after every Lloyd's major-cat year. The
-        // note carries the same change after the benign years.
-        let mut c10 = range_reader(
+        // C10: premium grows more after a catastrophe than after a benign year,
+        // rule D, positive. Per seed, the mean proportional change in
+        // written_premium (the model's gross written premium) from a major-cat
+        // year to the next, less the same from a benign year. At Lloyd's, about
+        // 10.4% against 3.9% (§6 *By major-cat year*, derived). Relative, so a
+        // trend that rises after every year reads zero.
+        let relative = per_seed(&relative_premium_change);
+        let quantity = "mean over major-cat years t (with a year t+1 in the run) of written_premium(t+1) / written_premium(t) - 1, less the same over benign years, per seed";
+        let mut c10 = Reader::new(
             "C10",
-            "mean over major-cat years t (with a year t+1 in the run) of written_premium(t+1) / written_premium(t) - 1, per seed",
-            &per_seed(&|ys| capacity_change(ys, Years::MajorCat)),
+            CALIBRATION_TEST,
+            Rule::Directional,
+            &CYCLE_SEEDS,
+            CYCLE_YEARS,
+            quantity,
         )
+        .per_seed(&relative)
         .note(&format!(
-            "Capacity measure: written_premium (what the insureds paid for the cover bound, before expenses), the model's counterpart of §6's gross written premium; the emission carries no total-capital column, so §6's capital and reserves has no counterpart to read. The change is proportional, so each year weighs alike whatever the market's size. After the benign years alone: {}. {split_note}",
+            "Thin line: Lloyd's 10.4% after its ten major-cat years against 3.9% after its ten benign years (§6 By major-cat year, derived from its gross written premium, 2005–2025) is ten years against ten, nominal and unadjusted for exchange rates, whole-market not property class, and price times volume. Capacity measure: written_premium (what the insureds paid for the cover bound, before expenses), the model's counterpart of §6's gross written premium. Each side alone: after the major-cat years {}; after the benign years {}. {split_note}",
+            summary(&per_seed(&|ys| capacity_change(ys, Years::MajorCat))),
             summary(&per_seed(&|ys| capacity_change(ys, Years::Benign)))
         ));
-        c10.against(
-            "§6 By major-cat year: not below 0 (Lloyd's gross written premium rose after each of its ten major-cat years, 2005–2022)",
-            Some(0.0),
-            None,
+        c10.direction(
+            "change after major-cat years less change after benign years",
+            &relative,
+            Sign::Positive,
         );
         c10.record();
+
+        // C11: the market's solvency ratio, 135–250%. Per seed, the mean over the
+        // years after warm-up of the solvent syndicates' capital over their
+        // 1-in-200 net loss, each summed across them.
+        let mut c11 = range_reader(
+            "C11",
+            "mean over the years after warm-up of solvent_capital / solvent_tail_loss (the solvent syndicates' year-end capital over their own believed one-year 1-in-200 net catastrophe loss, each summed across them), per seed",
+            &per_seed(&solvency_ratio),
+        )
+        .note("The floor is sourced: Lloyd's requires a member to hold its ECA, 135% of its SCR, at the annual coming-into-line test (§6 When a member may release capital). The ceiling is an allowance above Lloyd's market-wide coverage of 144–207% over 2016–2025 (§6 Solvency ratios by year), not a figure a source gives. Lloyd's ratio is over a one-year 99.5% SCR; the model's tail loss is each syndicate's own believed one-year aggregate catastrophe loss at 1-in-200, net of its treaty, with no attritional, reserve or market risk in it.");
+        c11.against(
+            "135–250%: Lloyd's 135% ECA floor (§6), and an allowance above its 144–207% coverage, 2016–2025",
+            Some(1.35),
+            Some(2.5),
+        );
+        c11.record();
+
+        // C12: the long-run catastrophe loss ratio, 21.7–38% of gross earned
+        // premium (§6, Lloyd's Property D&F). Per seed, the mean over the years
+        // after warm-up of cat_losses over net earned premium.
+        let mut c12 = range_reader(
+            "C12",
+            "mean over the years after warm-up of cat_losses / net_earned_premium (the catastrophe ratio the major-cat split reads; with no outward reinsurance NEP is gross earned premium), per seed",
+            &per_seed(&cat_loss_ratio),
+        )
+        .note("Thin line: one Lloyd's slide, one decade (Property D&F's expected cat ratio 21.7%, realised mean 24.6% over 2016–2025, values read off the chart), no basis stated, so bounded gross as C4 is; the 38% ceiling is looser still (§6 Validation-target metrics). The mean is over years, as §6's realised 24.6% is.");
+        c12.against(
+            "§6's 21.7–38% of gross earned premium (Lloyd's Property D&F, 2016–2025)",
+            Some(0.217),
+            Some(0.38),
+        );
+        c12.record();
 
         // C8: renewal retention, 82–89%: two US commercial insurers' own
         // retention of whole accounts, 2023–2025 (§6), read on band_renewal.
@@ -516,6 +593,8 @@ mod tests {
             band_renewal: 0.0,
             insolvencies: 0,
             solvent_count: 10,
+            solvent_capital: 0.0,
+            solvent_tail_loss: 0.0,
         }
     }
 
@@ -712,5 +791,59 @@ mod tests {
         assert!((capacity_change(&ys, Years::MajorCat) - -0.5).abs() < 1e-12);
         // No year of the kind with a next year has nothing to read.
         assert!(capacity_change(&ys[..WARM_UP_YEARS], Years::MajorCat).is_nan());
+    }
+
+    #[test]
+    fn c10_is_the_change_after_the_major_cat_years_less_the_change_after_the_benign_years() {
+        // The same series as above: -0.15 after the major-cat years, -0.5 after
+        // the benign, so premium grew 0.35 more after a catastrophe.
+        let mut ys = split_run();
+        for y in ys.iter_mut() {
+            y.written_premium = 100.0;
+        }
+        ys[11].written_premium = 120.0;
+        ys[12].written_premium = 60.0;
+        ys[13].written_premium = 30.0;
+        assert!((relative_premium_change(&ys) - 0.35).abs() < 1e-12);
+        // A market whose premium rose 5% every year, whatever the year's
+        // catastrophes, grew no more after one: the trend reads zero.
+        let mut trending = split_run();
+        for (i, y) in trending.iter_mut().enumerate() {
+            y.written_premium = 100.0 * 1.05f64.powi(i as i32);
+        }
+        assert!(relative_premium_change(&trending).abs() < 1e-12);
+        // With no benign year to set against, there is nothing to read.
+        assert!(relative_premium_change(&ys[..WARM_UP_YEARS + 1]).is_nan());
+    }
+
+    #[test]
+    fn c11_is_the_mean_after_warm_up_of_the_solvent_capital_over_its_one_in_two_hundred_net_loss() {
+        let mut ys = split_run();
+        for y in ys.iter_mut() {
+            y.solvent_capital = 1_000.0;
+            y.solvent_tail_loss = 1_000.0; // warm-up years read 100%: not counted
+        }
+        ys[10].solvent_capital = 300.0;
+        ys[10].solvent_tail_loss = 200.0; // 150%
+        ys[11].solvent_capital = 500.0;
+        ys[11].solvent_tail_loss = 200.0; // 250%
+        ys[12].solvent_tail_loss = 0.0; // nothing at risk: no ratio to read
+        ys[13].solvent_capital = 400.0;
+        ys[13].solvent_tail_loss = 200.0; // 200%
+        assert!((solvency_ratio(&ys) - 2.0).abs() < 1e-12);
+        // A run no longer than its warm-up has no year to read.
+        assert!(solvency_ratio(&ys[..WARM_UP_YEARS]).is_nan());
+    }
+
+    #[test]
+    fn c12_is_the_mean_after_warm_up_of_the_catastrophe_loss_over_net_earned_premium() {
+        // The split run's read years carry cat ratios 0.2, 0.0, 0.3 and 0.0;
+        // the warm-up's 0.1 doesn't count.
+        let mut ys = split_run();
+        assert!((cat_loss_ratio(&ys) - 0.125).abs() < 1e-12);
+        // A year that earned nothing has no ratio and drops out.
+        ys[11].net_earned_premium = 0.0;
+        assert!((cat_loss_ratio(&ys) - 0.5 / 3.0).abs() < 1e-12);
+        assert!(cat_loss_ratio(&ys[..WARM_UP_YEARS]).is_nan());
     }
 }

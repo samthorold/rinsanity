@@ -32,6 +32,13 @@ _Avoid_: reading it as a cache of *results* — the measure still responds to th
 The capital a syndicate's book requires: Lloyd's uplift (1.35) × the syndicate's **buffer** × the book's 1-in-200 **net underwriting loss** under its own beliefs: catastrophe and attritional losses together, less the net premium the book carries. It is a **premium-risk** requirement: it carries no reserve, credit, market or operational risk. A syndicate writes only while its capital covers it, and distributes nothing that would take capital below it.
 _Avoid_: reading it as Lloyd's ECA alone, which is the requirement at a buffer of 1 *and* over every risk, not premium risk alone; calling it a cat requirement.
 
+**What the book needs**:
+The larger of a syndicate's **capital requirement** and its largest net line over its line fraction, on its current book: the capital both of its writing limits need for it to renew what it carries. The floor below which it neither distributes nor releases.
+
+**Release**:
+Capital a syndicate returns to its providers at year-end because it holds more than its **release level** × what its book needs. Distinct from a **distribution**, which pays out a share of a year's result: a release returns capital whatever its origin, retained yield included.
+_Avoid_: calling a release a distribution.
+
 **Buffer**:
 A syndicate's own multiple (≥ 1) on Lloyd's rule: how far above the regulatory line it insists on holding capital. A genome trait; the 1.35 under it is not.
 
@@ -42,7 +49,7 @@ A syndicate's target line on every risk in the market: the book its founding cap
 A syndicate's free exposure budget relative to its capital — how much more risk it can write before its **capital requirement** reaches its capital. The local state that drives its AvT multiplier.
 
 **Genome**:
-A syndicate's vector of selectable per-syndicate parameters (AvT responsiveness, share-appetite, herding susceptibility, hurdle rate, credibility `k`, payout rule, buffer, reserving bias, cat-model parameters) on which market selection acts.
+A syndicate's vector of selectable per-syndicate parameters (AvT responsiveness, share-appetite, herding susceptibility, hurdle rate, credibility `k`, payout rule, buffer, release level, reserving bias, cat-model parameters) on which market selection acts.
 
 **Share-appetite**:
 The target win-rate a syndicate's placement-feedback loop seeks: it lifts its AvT multiplier when it wins more than this share and cuts it when it wins less. A selectable genome trait — high appetite chases volume and runs soft, low appetite holds margin.

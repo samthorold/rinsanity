@@ -2815,11 +2815,21 @@ pub struct SyndicateAgent {
     /// any outward reinsurance recovery. The exposure limits do not read this —
     /// they read net — but it is tracked throughout, because the gross book is what
     /// a primary genuinely controls and net is only as good as its reinsurers.
+    /// For a cedent it also carries, from year-end, the claims beyond its floor
+    /// that the Central Fund met or left unpaid: the treaty responds to its whole
+    /// gross claim, whoever paid it.
     pub gross_losses: f64,
     /// Reinsurance recoveries actually **received** this year (not merely due): the
     /// paid part of the treaty settlement. The unpaid part is the shortfall the
     /// primary retains, and it never appears here.
     pub recoveries: f64,
+    /// This year's claims the syndicate could not pay from its capital and the
+    /// Central Fund met for it. With `fund_unpaid` it is the gross claim beyond
+    /// the floor that the year-end floor test nets the recovery against (#145).
+    pub fund_advanced: f64,
+    /// This year's claims the syndicate could not pay and the fund, dry, left
+    /// unpaid.
+    pub fund_unpaid: f64,
     /// Recoveries that were due to this primary but **not paid**, accumulated over
     /// the whole run. It survives `reset_year`: it is the running total of what
     /// counterparty failure alone has cost this syndicate, and what the
@@ -2878,6 +2888,8 @@ impl SyndicateAgent {
             losses: 0.0,
             gross_losses: 0.0,
             recoveries: 0.0,
+            fund_advanced: 0.0,
+            fund_unpaid: 0.0,
             retained_shortfall: 0.0,
             ceded_premium: 0.0,
             treaty: None,
@@ -2962,6 +2974,8 @@ impl SyndicateAgent {
         self.losses = 0.0;
         self.gross_losses = 0.0;
         self.recoveries = 0.0;
+        self.fund_advanced = 0.0;
+        self.fund_unpaid = 0.0;
         self.ceded_premium = 0.0;
         self.development = 0.0;
     }
@@ -5016,6 +5030,7 @@ impl Market {
                     let payment = central_fund.meet(shortfall_of(&settlements));
                     fund_paid += payment.paid;
                     fund_unpaid += payment.unpaid;
+                    attribute_shortfall(&settlements, &layer.panel, payment, agents);
                     fund_released +=
                         central_fund.receive(reinstatement_release(&settlements, &layer.panel));
                     attribute(&settlements, &layer.panel, agents);
@@ -5057,6 +5072,12 @@ impl Market {
                         central_fund.meet(shortfall_of(std::slice::from_ref(&settlement)));
                     fund_paid += payment.paid;
                     fund_unpaid += payment.unpaid;
+                    attribute_shortfall(
+                        std::slice::from_ref(&settlement),
+                        &layer.panel,
+                        payment,
+                        agents,
+                    );
                     fund_released += central_fund.receive(reinstatement_release(
                         std::slice::from_ref(&settlement),
                         &layer.panel,
@@ -5091,6 +5112,11 @@ impl Market {
             let Some(treaty) = agent.treaty.clone() else {
                 continue;
             };
+            // The treaty responds to the cedent's whole gross claim, including
+            // what it could not pay from its capital: the insureds' claims are
+            // the same whoever meets them. Its gross statement reads the same
+            // whole claim, so its net incurred is never below zero.
+            agent.gross_losses += agent.fund_advanced + agent.fund_unpaid;
             let recovery = treaty.recover(agent.gross_losses, reinsurer_capitals);
             agent.recoveries = recovery.recovered;
             agent.retained_shortfall += recovery.shortfall;
@@ -5107,10 +5133,23 @@ impl Market {
         }
         for (i, agent) in agents.iter_mut().enumerate() {
             if agent.recoveries > 0.0 {
-                // A cedent on the floor keeps none of it: the fund has met its
-                // gross shortfall, and the recovery goes to the fund.
-                fund_released +=
-                    central_fund.receive(credit_or_release(&mut capitals[i], agent.recoveries));
+                // The floor is tested net of the year's recoveries (#145): a
+                // cedent that reached it on gross claims its recovery meets never
+                // failed, and repays what the fund advanced. One still on the
+                // floor net of it keeps none of it, and the recovery goes to the
+                // fund that met its shortfall.
+                let net = recover_net(
+                    &mut capitals[i],
+                    opening_capitals[i] > 0.0,
+                    agent.recoveries,
+                    agent.fund_advanced,
+                    agent.fund_unpaid,
+                );
+                central_fund.receive(net.repaid_to_fund);
+                // The pro-rata split can leave rounding residue: never below zero.
+                fund_paid = (fund_paid - net.repaid_to_fund).max(0.0);
+                fund_unpaid = (fund_unpaid - net.unpaid_met).max(0.0);
+                fund_released += central_fund.receive(net.release);
             }
             agent.settle_net_incurred();
         }
@@ -6476,6 +6515,31 @@ fn reinstatement_release(settlements: &[EventSettlement], panel: &Panel) -> f64 
         .sum()
 }
 
+/// Keep each subscriber's part of what the Central Fund `payment` met on a
+/// layer's settlements, and of what it left unpaid, on that subscriber's own
+/// tally: a cedent's floor is tested net of its recoveries at year-end, and a
+/// recovery that meets those claims repays exactly these amounts. The fund meets
+/// the layer's shortfall as one sum, so each subscriber's part is pro rata.
+fn attribute_shortfall(
+    settlements: &[EventSettlement],
+    panel: &Panel,
+    payment: FundPayment,
+    agents: &mut [SyndicateAgent],
+) {
+    let total = payment.paid + payment.unpaid;
+    if total <= 0.0 {
+        return;
+    }
+    let paid_fraction = payment.paid / total;
+    for es in settlements {
+        for (entry, settled) in panel.entries.iter().zip(&es.claim) {
+            let agent = &mut agents[entry.syndicate.0];
+            agent.fund_advanced += paid_fraction * settled.shortfall;
+            agent.fund_unpaid += (1.0 - paid_fraction) * settled.shortfall;
+        }
+    }
+}
+
 /// The claim shortfall across a layer's settlements: the shares its insolvent
 /// subscribers could not pay, which go to the Central Fund.
 fn shortfall_of(settlements: &[EventSettlement]) -> f64 {
@@ -6510,6 +6574,60 @@ fn apply_to_capital(syndicate: &mut Syndicate, movement: f64) -> f64 {
 /// Central Fund.
 fn credit_or_release(syndicate: &mut Syndicate, amount: f64) -> f64 {
     amount.max(0.0) - syndicate.credit(amount)
+}
+
+/// Where a cedent's reinsurance recovery went once it netted against the year's
+/// claims (see [`recover_net`]).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct NetRecovery {
+    /// Credited to the cedent's capital.
+    pub kept: f64,
+    /// Returned to the Central Fund: what it advanced this year on the claims
+    /// the cedent could not pay, now met by the recovery.
+    pub repaid_to_fund: f64,
+    /// Paid on this year's claims the fund had left unpaid.
+    pub unpaid_met: f64,
+    /// The cedent's **release** to the fund: the recovery of a syndicate that
+    /// is on the floor net of it.
+    pub release: f64,
+}
+
+/// Credit a cedent's reinsurance `recovery` with the floor tested **net** of it
+/// (#145): at Lloyd's a member's solvency is tested against its claims less the
+/// recoveries due on them (domain §2 *Capital & solvency framework*).
+///
+/// The engine settles gross claims through the year and the treaty at year-end,
+/// so a cedent can reach the floor on gross claims its recovery would have met.
+/// If it `opened_solvent` this year and the recovery exceeds what it could not
+/// pay (`advanced` by the Central Fund, and `unpaid` where the fund was dry), it
+/// never failed: the recovery meets those claims and the rest is its capital. A
+/// cedent on the floor net of its recovery, or since an earlier year, keeps
+/// nothing, and the recovery is its release.
+pub fn recover_net(
+    syndicate: &mut Syndicate,
+    opened_solvent: bool,
+    recovery: f64,
+    advanced: f64,
+    unpaid: f64,
+) -> NetRecovery {
+    let recovery = recovery.max(0.0);
+    if !syndicate.is_solvent() && opened_solvent && recovery > advanced + unpaid {
+        let kept = recovery - advanced - unpaid;
+        syndicate.capital = kept;
+        return NetRecovery {
+            kept,
+            repaid_to_fund: advanced,
+            unpaid_met: unpaid,
+            release: 0.0,
+        };
+    }
+    let kept = syndicate.credit(recovery);
+    NetRecovery {
+        kept,
+        repaid_to_fund: 0.0,
+        unpaid_met: 0.0,
+        release: recovery - kept,
+    }
 }
 
 /// Population standard deviation about a supplied `mean` (zero for fewer than two
@@ -15435,6 +15553,98 @@ mod tests {
             !primary_b.is_solvent(),
             "the counterparty failure, not its own book, put B into runoff"
         );
+    }
+
+    #[test]
+    fn a_reinsured_syndicate_that_survives_net_of_its_recoveries_is_not_floored() {
+        // #145: Lloyd's tests a member net of the recoveries due on its claims (a
+        // cash call is made only when the premiums trust fund, which receives
+        // them, is short). A cedent whose gross claims took it to the floor in the
+        // year, but whose recovery covers what it could not pay, is solvent: the
+        // recovery repays the fund's advance and the rest is its capital.
+        let mut cedent = Syndicate::with_capital(100.0);
+        cedent.settle(130.0); // gross claims: 100 paid, 30 short
+        let net = recover_net(&mut cedent, true, 50.0, 30.0, 0.0);
+        assert!(cedent.is_solvent(), "solvent net of its recovery");
+        assert!((cedent.capital() - 20.0).abs() < 1e-12);
+        assert!((net.repaid_to_fund - 30.0).abs() < 1e-12);
+        assert_eq!(net.release, 0.0);
+    }
+
+    #[test]
+    fn a_reinsured_syndicate_that_fails_net_of_its_recoveries_is_still_floored() {
+        // The same cedent with a recovery smaller than what it could not pay is on
+        // the floor net of it: it keeps nothing and the whole recovery is its
+        // release to the fund that stands behind its claims.
+        let mut cedent = Syndicate::with_capital(100.0);
+        cedent.settle(130.0);
+        let net = recover_net(&mut cedent, true, 20.0, 25.0, 5.0);
+        assert!(!cedent.is_solvent(), "short net of its recovery");
+        assert_eq!(net.kept, 0.0);
+        assert_eq!(net.repaid_to_fund, 0.0);
+        assert!((net.release - 20.0).abs() < 1e-12);
+
+        // A recovery that covers what the fund paid but not what it left unpaid
+        // is still short: the insureds' unpaid claims are the cedent's too.
+        let mut cedent = Syndicate::with_capital(100.0);
+        cedent.settle(130.0);
+        let net = recover_net(&mut cedent, true, 28.0, 25.0, 5.0);
+        assert!(!cedent.is_solvent());
+        assert!((net.release - 28.0).abs() < 1e-12);
+
+        // One on the floor since an earlier year is in runoff for good: this
+        // year's recovery never revives it, whatever its size.
+        let mut runoff = Syndicate::with_capital(0.0);
+        let net = recover_net(&mut runoff, false, 500.0, 10.0, 0.0);
+        assert!(!runoff.is_solvent(), "the floor stays absorbing");
+        assert!((net.release - 500.0).abs() < 1e-12);
+    }
+
+    #[test]
+    fn the_running_market_tests_a_cedents_floor_net_of_its_recoveries() {
+        // S10's stressed market (thin capital, a shared optimistic belief) puts
+        // founders on the floor. Give every primary an aggregate treaty from
+        // reinsurers too deep to fail: a cedent's retained loss is then its
+        // retention, and none fails net of its recoveries, though its gross
+        // claims in a bad year run far past its capital.
+        let beliefs = CatBeliefPopulation {
+            centre: test_genome(0.5).cat_model,
+            heterogeneity_spread: 0.02,
+            shared_bias: -0.6,
+        };
+        let reinsurers: Vec<SyndicateAgent> = (0..3)
+            .map(|_| SyndicateAgent::new(1.0e12, demonstration_genome()))
+            .collect();
+        let programme = ReinsuranceProgramme {
+            retention_fraction: 0.10,
+            limit_fraction: 2.0,
+            panel_size: 3,
+            reinsurer_line: 1.0 / 3.0,
+        };
+        let reports = small_market(1)
+            .with_capital_scale(0.25)
+            .with_cat_beliefs(beliefs)
+            .with_reinsurance(programme, reinsurers)
+            .run(10);
+        // On this seed a cat year takes a cedent's gross claims past its
+        // capital: tested gross, it reached the floor, the fund met its
+        // shortfall and took its recovery. Tested net, it never fails.
+        assert!(
+            reports.iter().any(|r| r.reinsurance_recoveries > 0.0),
+            "a cat year recovers on the aggregate"
+        );
+        let mut balance = 0.0;
+        for r in &reports {
+            assert_eq!(r.insolvencies, 0, "year {}: no cedent fails net", r.year);
+            assert!(r.central_fund_payments.abs() < 1e-9, "year {}", r.year);
+            assert!(r.central_fund_unpaid.abs() < 1e-9, "year {}", r.year);
+            balance += r.central_fund_levy - r.central_fund_payments + r.central_fund_releases;
+            assert!(
+                (r.central_fund_balance - balance).abs() < 1e-9,
+                "year {}: the balance is levy less payments plus releases",
+                r.year
+            );
+        }
     }
 
     /// A market whose shared reinsurers fail in the running engine: primaries

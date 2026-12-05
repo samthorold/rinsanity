@@ -179,6 +179,20 @@ pub fn combined_ratio(years: &[CalibrationYear], which: Years) -> f64 {
     mean(select(years, which).into_iter().map(|y| y.combined_ratio))
 }
 
+/// The human read of P1.2's ordering: the mean combined ratio over the run's
+/// major-cat years and over its benign years, on [`major_cat_split`], with how
+/// many years of each kind it is taken over.
+pub fn combined_ratio_read(years: &[CalibrationYear]) -> String {
+    let count = |which| select(years, which).len();
+    format!(
+        "mean combined ratio {:.2} over {} major-cat years, {:.2} over {} benign years",
+        combined_ratio(years, Years::MajorCat),
+        count(Years::MajorCat),
+        combined_ratio(years, Years::Benign),
+        count(Years::Benign),
+    )
+}
+
 /// C9: insolvencies per syndicate-year over `which` years, the year's
 /// insolvencies summed over the syndicates at risk in it summed. A syndicate
 /// is at risk in a year it opened solvent: the solvent count at the close
@@ -730,6 +744,24 @@ mod tests {
         // No year of the kind has no ratio to read: the warm-up is neither.
         assert!(combined_ratio(&ys[..WARM_UP_YEARS], Years::MajorCat).is_nan());
         assert!(combined_ratio(&ys[..WARM_UP_YEARS], Years::Benign).is_nan());
+    }
+
+    #[test]
+    fn the_combined_ratio_read_gives_the_mean_over_the_major_cat_and_the_benign_years() {
+        // The same run as C5–C7: major-cat years 10 and 12 (1.5, 1.1), benign
+        // years 11 and 13 (0.4, 0.6). The read says what P1.2 asks.
+        let mut ys = split_run();
+        for y in ys.iter_mut() {
+            y.combined_ratio = 0.9;
+        }
+        ys[10].combined_ratio = 1.5;
+        ys[11].combined_ratio = 0.4;
+        ys[12].combined_ratio = 1.1;
+        ys[13].combined_ratio = 0.6;
+        assert_eq!(
+            combined_ratio_read(&ys),
+            "mean combined ratio 1.30 over 2 major-cat years, 0.50 over 2 benign years"
+        );
     }
 
     #[test]

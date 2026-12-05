@@ -702,22 +702,26 @@ impl CentralFund {
 
 /// The per-syndicate **distribution rule** (part of the genome): how a syndicate
 /// releases profit to its capital providers at year-end. `payout_fraction` is the
-/// share of the year's underwriting profit it pays out. The floor below which it
-/// distributes nothing is not a trait: it is the syndicate's own capital
-/// requirement on its book (see [`distribution`]).
+/// share of the year's underwriting profit it pays out, and `release_level` the
+/// multiple of what its book needs it keeps before releasing the rest. The floor
+/// below which it neither distributes nor releases is not a trait: it is what
+/// the syndicate's book needs (see [`ExposurePolicy::what_the_book_needs_from`]).
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct DistributionParams {
     /// Fraction of a profitable year's result released to capital providers.
     pub payout_fraction: f64,
+    /// The **release level** (≥ 1): the multiple of what its book needs above
+    /// which a syndicate releases capital at year-end (see [`release`]).
+    pub release_level: f64,
 }
 
 /// The **year-end distribution**: the amount of capital a syndicate releases to its
-/// providers. Profit is released only when the year was profitable and capital sits
-/// at or above the syndicate's `requirement` (its
-/// [capital requirement](ExposurePolicy::capital_requirement) on its book); the
-/// release is the [`payout_fraction`](DistributionParams::payout_fraction) of the
-/// year's `year_result`, **capped so it never drives capital below the
-/// requirement** — 100% of it, as at Lloyd's coming-into-line test (§6).
+/// providers. Profit is paid out only when the year was profitable and capital
+/// sits at or above the `floor`, what the syndicate's book needs (see
+/// [`ExposurePolicy::what_the_book_needs_from`]); the payout is the
+/// [`payout_fraction`](DistributionParams::payout_fraction) of the year's
+/// `year_result`, **capped so it never drives capital below the floor**: 100% of
+/// it, as at Lloyd's coming-into-line test (§6).
 ///
 /// Distributions are **suppressed in loss years and while impaired** — an impaired
 /// syndicate rebuilds before it pays out. This is the only check on unbounded
@@ -726,15 +730,65 @@ pub struct DistributionParams {
 pub fn distribution(
     capital: f64,
     year_result: f64,
-    requirement: f64,
+    floor: f64,
     params: &DistributionParams,
 ) -> f64 {
-    if year_result <= 0.0 || capital < requirement {
+    if year_result <= 0.0 || capital < floor {
         return 0.0;
     }
     let desired = params.payout_fraction * year_result;
-    let above_floor = (capital - requirement).max(0.0);
+    let above_floor = (capital - floor).max(0.0);
     desired.min(above_floor)
+}
+
+/// The **year-end release**: the capital a syndicate returns to its providers
+/// because it holds more than its [`release_level`](DistributionParams::release_level)
+/// × `needs`, what its book needs. It returns exactly the excess, whatever its
+/// origin (retained yield included), and nothing at or below the level.
+pub fn release(capital: f64, needs: f64, params: &DistributionParams) -> f64 {
+    (capital - params.release_level * needs).max(0.0)
+}
+
+/// What a syndicate pays its providers at year-end, by kind.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct YearEndPayout {
+    /// Profit paid out of the underwriting years that closed (see [`distribution`]).
+    pub distributed: f64,
+    /// Idle capital returned after the distribution (see [`release`]).
+    pub released: f64,
+}
+
+/// The year-end payout of a syndicate holding `capital`, whose underwriting
+/// years closing this year made `closed` results, against `needs`, what its book
+/// needs: first each closed year's [`distribution`], then the [`release`] of
+/// what is left above the release level. Neither takes capital below `needs`.
+///
+/// A book that needs nothing (the syndicate wrote nothing this year) pays
+/// nothing out: a floor of nothing would put it on the zero floor, which is
+/// runoff, and exit is not a payout rule's to make (*Capital lifecycle*).
+pub fn year_end_payout(
+    capital: f64,
+    closed: &[f64],
+    needs: f64,
+    params: &DistributionParams,
+) -> YearEndPayout {
+    if needs <= 0.0 {
+        return YearEndPayout {
+            distributed: 0.0,
+            released: 0.0,
+        };
+    }
+    let mut left = capital;
+    let mut distributed = 0.0;
+    for &result in closed {
+        let payout = distribution(left, result, needs, params);
+        left -= payout;
+        distributed += payout;
+    }
+    YearEndPayout {
+        distributed,
+        released: release(left, needs, params),
+    }
 }
 
 /// A placed layer: a layer bound to a subscription panel for an annual term with
@@ -1950,7 +2004,8 @@ impl ExposurePolicy {
     /// underwriting loss (its premium risk: catastrophe and attritional losses
     /// together, less the net premium the book carries) is `tail`:
     /// [`LLOYDS_UPLIFT`] × [`buffer`](Self::buffer) × `tail`. The one figure the
-    /// writing limit, capacity headroom and the distribution floor all read.
+    /// writing limit and capacity headroom read, and the larger part of what the
+    /// book needs wherever the per-risk line limit doesn't bind.
     pub fn capital_requirement(&self, tail: f64) -> f64 {
         LLOYDS_UPLIFT * self.buffer * tail
     }
@@ -1964,6 +2019,28 @@ impl ExposurePolicy {
         treaty: Option<&Layer>,
     ) -> f64 {
         self.capital_requirement(sample.net_portfolio_tail_loss(book, treaty, self.return_period))
+    }
+
+    /// **What the book needs**: the capital both writing limits need for the
+    /// syndicate to renew `book` as it stands, the larger of its
+    /// [capital requirement](Self::capital_requirement_from) (the cat
+    /// aggregate) and its largest net line over its
+    /// [`line_fraction`](Self::line_fraction) (the per-risk line limit). The
+    /// floor below which the syndicate neither distributes nor releases.
+    pub fn what_the_book_needs_from(
+        &self,
+        book: &NetBook,
+        sample: &TailSample,
+        treaty: Option<&Layer>,
+    ) -> f64 {
+        self.what_the_book_needs(book, self.capital_requirement_from(book, sample, treaty))
+    }
+
+    /// [`what_the_book_needs_from`](Self::what_the_book_needs_from) given the
+    /// `requirement` on `book` already read.
+    pub fn what_the_book_needs(&self, book: &NetBook, requirement: f64) -> f64 {
+        let largest_line = book.lines.iter().map(|l| l.net_limit).fold(0.0, f64::max);
+        (largest_line / self.line_fraction).max(requirement)
     }
 
     /// Assess a candidate net line against the syndicate's limits, recomputed
@@ -2949,6 +3026,10 @@ pub struct SubscriptionOffer {
     pub offered_share: f64,
 }
 
+/// How close to `1.0` a panel's placed share counts as full: rounding, not
+/// business.
+const PANEL_FULL_TOLERANCE: f64 = 1e-12;
+
 /// Form a subscription [`Panel`] by **firm-order subscription** (Model B). The
 /// `lead`'s quote is the layer's **firm order** — the single price the insured pays
 /// — and the lead takes the first share. Each follower offer is considered in
@@ -2976,7 +3057,9 @@ pub fn form_panel(lead: SubscriptionOffer, followers: &[SubscriptionOffer]) -> P
     let mut placed = 0.0;
 
     let subscribe = |offer: &SubscriptionOffer, placed: &mut f64, entries: &mut Vec<PanelEntry>| {
-        if *placed >= 1.0 {
+        // Full up to rounding: shares summed in floating point can leave a
+        // residue of order 1e-16 that no one should write as a line.
+        if *placed >= 1.0 - PANEL_FULL_TOLERANCE {
             return;
         }
         if offer.decision != UnderwritingDecision::Accept {
@@ -3609,6 +3692,7 @@ impl GenomePopulation {
     /// carried across unchanged: they are not traits selection acts on.
     pub fn sample(&self, rng: &mut Rng) -> SyndicateGenome {
         let c = self.centre;
+        let release_level = jittered_release_level(c.distribution.release_level, self.spread, rng);
         // Belief comes from its own population, never from the general spread. It
         // draws first so the general traits keep the random stream they always had.
         let cat_model = self.cat_belief.sample(rng);
@@ -3634,6 +3718,7 @@ impl GenomePopulation {
             },
             distribution: DistributionParams {
                 payout_fraction: jitter(c.distribution.payout_fraction),
+                release_level,
             },
             herding_susceptibility: jitter(c.herding_susceptibility),
             target_line: jitter(c.target_line),
@@ -3643,6 +3728,18 @@ impl GenomePopulation {
             reserving_bias: c.reserving_bias + self.spread * (2.0 * rng.uniform() - 1.0),
         }
     }
+}
+
+/// The salt of the fork the release level is drawn off (see [`Rng::fork`]).
+const RELEASE_LEVEL_SALT: u64 = 0x5245_4C45_4153_4521;
+
+/// A release level drawn fractionally around `base` within `± spread`, never
+/// below 1 (Lloyd's releases only what sits above the requirement). It draws
+/// off a fork of `rng`, so the trait, added after the others, leaves every
+/// other trait's draws and every seeded trajectory's stream where they were.
+fn jittered_release_level(base: f64, spread: f64, rng: &Rng) -> f64 {
+    let mut own = rng.fork(RELEASE_LEVEL_SALT);
+    (base * (1.0 + spread * (2.0 * own.uniform() - 1.0))).max(1.0)
 }
 
 /// The market's **genome distribution** at a point in time: the population mean of
@@ -3656,6 +3753,7 @@ struct GenomeDistribution {
     mean_share_appetite: f64,
     mean_reserving_bias: f64,
     mean_herding_susceptibility: f64,
+    mean_release_level: f64,
 }
 
 impl GenomeDistribution {
@@ -3682,6 +3780,7 @@ impl GenomeDistribution {
             mean_share_appetite: mean(|g| g.avt.share_appetite),
             mean_reserving_bias: mean(|g| g.reserving_bias),
             mean_herding_susceptibility: mean(|g| g.herding_susceptibility),
+            mean_release_level: mean(|g| g.distribution.release_level),
         }
     }
 }
@@ -3763,6 +3862,7 @@ impl Inheritance {
     /// traits selection acts on, so they are carried across untouched.
     fn mutate(&self, parent: SyndicateGenome, rng: &mut Rng) -> SyndicateGenome {
         let rate = self.mutation_rate;
+        let release_level = jittered_release_level(parent.distribution.release_level, rate, rng);
         let mut jitter = |base: f64| base * (1.0 + rate * (2.0 * rng.uniform() - 1.0));
         // The cat model mutates through the three quantities it *costs* risk with,
         // exactly as a belief is drawn (P14): perturbing the tail index directly
@@ -3794,6 +3894,7 @@ impl Inheritance {
             },
             distribution: DistributionParams {
                 payout_fraction: jitter(parent.distribution.payout_fraction),
+                release_level,
             },
             herding_susceptibility: jitter(parent.herding_susceptibility),
             target_line: jitter(parent.target_line),
@@ -4331,9 +4432,13 @@ pub struct YearReport {
     pub reserve_development: f64,
     /// Total IBNR still booked on open underwriting years at year-end.
     pub outstanding_reserves: f64,
-    /// Capital released to providers this year. Only **closed** underwriting years
+    /// Profit paid out to providers this year. Only **closed** underwriting years
     /// distribute, so this is zero until the first account reaches RITC.
     pub distributions: f64,
+    /// Idle capital **released** to providers this year: what sat above each
+    /// syndicate's release level × what its book needs, after the distribution.
+    /// Apart from `distributions`, since it returns capital whatever its origin.
+    pub releases: f64,
     /// The **genome distribution** at year-end, across the solvent population —
     /// the traits selection acts on, so a long run's convergence toward its
     /// attractor is legible from the emission itself (P12).
@@ -4349,6 +4454,9 @@ pub struct YearReport {
     pub mean_reserving_bias: f64,
     /// Mean herding susceptibility across the solvent population.
     pub mean_herding_susceptibility: f64,
+    /// Mean release level across the solvent population: how much capital,
+    /// as a multiple of what its book needs, the market chooses to keep.
+    pub mean_release_level: f64,
     /// **Total insured value**: the sum insured across every insured in the
     /// market's cohort, whether or not it bought cover this year (the domain's
     /// definition, `docs/lloyds/README.md` §1). The exposure base the calibration
@@ -4424,7 +4532,7 @@ pub struct YearReport {
     pub solvent_tail_loss: f64,
     /// Their **capital requirement** on their year-end books, summed: each
     /// solvent syndicate's [`LLOYDS_UPLIFT`] × buffer × its 1-in-200, the one
-    /// figure its writing limit, headroom and distribution floor read. Over
+    /// figure its writing limit and headroom read. Over
     /// `solvent_capital`, how much of the capital the books actually require.
     pub solvent_requirement: f64,
     /// The **capital they opened with**, summed: a founder's opening capital, an
@@ -4653,8 +4761,9 @@ impl Market {
 
     /// Scale the market's **capital endowment** — the founders' balances and the
     /// entrant capital — by a common factor, leaving the insured cohort, the perils
-    /// and every genome trait untouched. The distribution floor is the syndicate's
-    /// capital requirement on its book, so it does not scale with the endowment.
+    /// and every genome trait untouched. The distribution floor and the release
+    /// level read what the syndicate's book needs, so they do not scale with the
+    /// endowment.
     ///
     /// This is a scenario knob, not a phenomenon: it says how thickly the market is
     /// capitalised against the exposure it is asked to carry. The reference market
@@ -4807,13 +4916,9 @@ impl Market {
     /// writes on a band when it leads (`lead_line`), so a founder opened on the
     /// requirement alone could cover its 1-in-200 and still not lead the risk.
     pub fn opening_capital(&self, genome: &SyndicateGenome) -> f64 {
-        let largest_line = self
-            .opening_book(genome)
-            .lines
-            .iter()
-            .map(|l| l.net_limit)
-            .fold(0.0, f64::max);
-        (largest_line / genome.exposure.line_fraction).max(self.opening_requirement(genome))
+        genome
+            .exposure
+            .what_the_book_needs(&self.opening_book(genome), self.opening_requirement(genome))
     }
 
     /// Open every founder at its [`opening_capital`](Self::opening_capital),
@@ -5756,6 +5861,7 @@ impl Market {
         let mut total_development = 0.0;
         let mut total_reserves = 0.0;
         let mut total_distributions = 0.0;
+        let mut total_releases = 0.0;
 
         for (i, agent) in agents.iter_mut().enumerate() {
             total_premium += agent.premium;
@@ -5808,26 +5914,34 @@ impl Market {
             // reads headroom. The result they read is the TOTAL return:
             // underwriting plus investment income, so a high-yield regime keeps
             // capital flowing out even when underwriting alone was thin.
-            // The floor is the syndicate's capital requirement on its book, read
-            // off the same believed years and the same net figure as its writing
-            // limit and its headroom.
+            // The floor is what the syndicate's book needs: the larger of its
+            // capital requirement on it, read off the same believed years and
+            // the same net figure as its writing limit and its headroom, and its
+            // largest net line over its line fraction. After the distribution
+            // the syndicate releases whatever sits above its release level ×
+            // that: idle capital, retained yield included, leaves the market.
             let requirement = agent.genome.exposure.capital_requirement_from(
                 &agent.book,
                 &beliefs[i].exposure,
                 agent.treaty.as_ref().map(|t| &t.layer),
             );
-            for result in roll.closed {
-                let payout = distribution(
-                    capitals[i].capital(),
-                    result,
-                    requirement,
-                    &agent.genome.distribution,
-                );
+            let needs = agent
+                .genome
+                .exposure
+                .what_the_book_needs(&agent.book, requirement);
+            let paid = year_end_payout(
+                capitals[i].capital(),
+                &roll.closed,
+                needs,
+                &agent.genome.distribution,
+            );
+            for payout in [paid.distributed, paid.released] {
                 if payout > 0.0 {
                     capitals[i].settle(payout);
-                    total_distributions += payout;
                 }
             }
+            total_distributions += paid.distributed;
+            total_releases += paid.released;
             total_development += roll.development;
             total_reserves += agent.outstanding_reserves();
 
@@ -6010,11 +6124,13 @@ impl Market {
             reserve_development: total_development,
             outstanding_reserves: total_reserves,
             distributions: total_distributions,
+            releases: total_releases,
             mean_hurdle_rate: genome.mean_hurdle_rate,
             hurdle_rate_spread: genome.hurdle_rate_spread,
             mean_share_appetite: genome.mean_share_appetite,
             mean_reserving_bias: genome.mean_reserving_bias,
             mean_herding_susceptibility: genome.mean_herding_susceptibility,
+            mean_release_level: genome.mean_release_level,
             tiv: territories
                 .iter()
                 .flat_map(|tm| tm.insureds.iter())
@@ -6067,14 +6183,14 @@ impl YearReport {
     }
 
     /// The CSV header matching [`csv_row`](Self::csv_row), column for column.
-    pub const CSV_HEADER: &'static str = "year,mean_avt,avt_spread,rate_index,combined_ratio,loss_ratio,solvent_count,entrants,insolvencies,mean_headroom,cat_events,placements,mean_panel_size,mean_placed_portion,concessive_subscriptions,insured_declines,limit_offered,limit_bound,offered_price_to_wtp,attritional_share,pool_burning_cost,premium_net_of_expenses,incurred_losses,gross_incurred_losses,ceded_premium,reinsurance_recoveries,reinsurance_shortfall,cedents_short,solvent_reinsurers,yield_rate,investment_income,reserve_development,outstanding_reserves,distributions,mean_hurdle_rate,hurdle_rate_spread,mean_share_appetite,mean_reserving_bias,mean_herding_susceptibility,tiv,written_premium,cat_losses,attritional_losses,attritional_loss_ratio,renewal_retention,band_renewal,central_fund_balance,central_fund_levy,central_fund_payments,central_fund_unpaid,central_fund_releases,net_earned_premium,solvent_capital,solvent_tail_loss,solvent_requirement,solvent_opening_capital,solvent_opening_requirement,entrant_capital";
+    pub const CSV_HEADER: &'static str = "year,mean_avt,avt_spread,rate_index,combined_ratio,loss_ratio,solvent_count,entrants,insolvencies,mean_headroom,cat_events,placements,mean_panel_size,mean_placed_portion,concessive_subscriptions,insured_declines,limit_offered,limit_bound,offered_price_to_wtp,attritional_share,pool_burning_cost,premium_net_of_expenses,incurred_losses,gross_incurred_losses,ceded_premium,reinsurance_recoveries,reinsurance_shortfall,cedents_short,solvent_reinsurers,yield_rate,investment_income,reserve_development,outstanding_reserves,distributions,releases,mean_hurdle_rate,hurdle_rate_spread,mean_share_appetite,mean_reserving_bias,mean_herding_susceptibility,mean_release_level,tiv,written_premium,cat_losses,attritional_losses,attritional_loss_ratio,renewal_retention,band_renewal,central_fund_balance,central_fund_levy,central_fund_payments,central_fund_unpaid,central_fund_releases,net_earned_premium,solvent_capital,solvent_tail_loss,solvent_requirement,solvent_opening_capital,solvent_opening_requirement,entrant_capital";
 
     /// The year's diagnostics as ordered `(column, value)` pairs — the single
     /// source of truth for column order and per-field formatting that both
     /// [`csv_row`](Self::csv_row) and [`reports_to_json`] render from, so the CSV
     /// and JSON emissions can never drift out of sync. Every value is a bare JSON
     /// number (no quoting needed); the keys match [`CSV_HEADER`](Self::CSV_HEADER).
-    fn columns(&self) -> [(&'static str, String); 58] {
+    fn columns(&self) -> [(&'static str, String); 60] {
         [
             ("year", self.year.to_string()),
             ("mean_avt", format!("{:.6}", self.mean_avt)),
@@ -6146,6 +6262,7 @@ impl YearReport {
                 format!("{:.6}", self.outstanding_reserves),
             ),
             ("distributions", format!("{:.6}", self.distributions)),
+            ("releases", format!("{:.6}", self.releases)),
             ("mean_hurdle_rate", format!("{:.6}", self.mean_hurdle_rate)),
             (
                 "hurdle_rate_spread",
@@ -6162,6 +6279,10 @@ impl YearReport {
             (
                 "mean_herding_susceptibility",
                 format!("{:.6}", self.mean_herding_susceptibility),
+            ),
+            (
+                "mean_release_level",
+                format!("{:.6}", self.mean_release_level),
             ),
             ("tiv", format!("{:.6}", self.tiv)),
             ("written_premium", format!("{:.6}", self.written_premium)),
@@ -6345,6 +6466,13 @@ pub fn demonstration_genome() -> SyndicateGenome {
         },
         distribution: DistributionParams {
             payout_fraction: 0.5,
+            // The release level's starting centre: keep about 20% above what
+            // the book needs and release the rest. Calibration, not a domain
+            // figure: Beazley's preferred range is 15–25% above its own
+            // requirement, and Lloyd's 165% guidance, above which it expects a
+            // member to release, is the upper reference (§6). Lloyd's own floor
+            // is 100%, which is why no draw or mutation goes below 1.
+            release_level: 1.2,
         },
         herding_susceptibility: 0.5,
         // A Lloyd's-scale follower line: the lead writes twice this (see
@@ -8197,6 +8325,45 @@ mod tests {
             on_large > on_small,
             "a larger single line needs more: {on_large} against {on_small}"
         );
+    }
+
+    #[test]
+    fn what_the_book_needs_is_the_larger_of_its_requirement_and_its_largest_line_over_its_line_fraction()
+     {
+        // Both writing limits must let the syndicate renew what it carries: the
+        // cat aggregate needs the requirement, the per-risk line limit needs the
+        // largest net line over the line fraction.
+        let mut rng = Rng::seeded(11);
+        let sample = TailSample::draw_with_attritional(
+            &no_cat(),
+            &[Territory(0)],
+            &PREMIUM_RISK_PERIL,
+            4,
+            2_000,
+            &mut rng,
+        );
+        let lines: Vec<NetLine> = (0..4)
+            .map(|a| primary_line(a, 100.0 * (a + 1) as f64))
+            .collect();
+        let book = NetBook { lines };
+        let largest_line = 200.0; // half of the largest asset's 400
+
+        // A tight line fraction: the per-risk limit needs more than the requirement.
+        let tight = lenient_policy();
+        let requirement = tight.capital_requirement_from(&book, &sample, None);
+        assert!(largest_line / tight.line_fraction > requirement);
+        let needs = tight.what_the_book_needs_from(&book, &sample, None);
+        assert!((needs - largest_line / tight.line_fraction).abs() < 1e-9);
+
+        // A generous one: the requirement binds and the line term never does.
+        let generous = ExposurePolicy {
+            line_fraction: 100.0,
+            ..tight
+        };
+        let requirement = generous.capital_requirement_from(&book, &sample, None);
+        assert!(requirement > largest_line / generous.line_fraction);
+        let needs = generous.what_the_book_needs_from(&book, &sample, None);
+        assert!((needs - requirement).abs() < 1e-9);
     }
 
     #[test]
@@ -10706,6 +10873,19 @@ mod tests {
     }
 
     #[test]
+    fn a_panel_filled_up_to_rounding_takes_no_dust_line_from_the_next_follower() {
+        // Ten lines of 0.1 sum to 0.9999999999999999 in floating point. The layer
+        // is full: an eleventh follower writes nothing, not a line of 1e-16. A
+        // dust line is no business, but a book of them needs no capital, and
+        // the year-end release would return everything the syndicate holds.
+        let lead = offer(0, 100.0, 0.1);
+        let followers: Vec<SubscriptionOffer> = (1..=10).map(|id| offer(id, 100.0, 0.1)).collect();
+        let panel = form_panel(lead, &followers);
+        assert_eq!(panel.entries.len(), 10, "{:?}", panel.entries);
+        assert!(panel.entries.iter().all(|e| e.share > 1e-9));
+    }
+
+    #[test]
     fn a_follower_subscribes_to_the_firm_order_only_at_or_below_it() {
         // The lead's quote is the layer's firm order — the single price the insured
         // pays. A follower subscribes when its anchored quote sits at or below that
@@ -10971,6 +11151,7 @@ mod tests {
         // capital accumulating without bound and lets the market re-soften.
         let params = DistributionParams {
             payout_fraction: 0.6,
+            release_level: 1.0,
         };
         let released = distribution(1_000.0, 200.0, 100.0, &params);
         assert!(
@@ -10985,6 +11166,7 @@ mod tests {
         // capital must absorb the loss, not be paid out.
         let params = DistributionParams {
             payout_fraction: 0.6,
+            release_level: 1.0,
         };
         assert_eq!(
             distribution(1_000.0, -50.0, 100.0, &params),
@@ -11006,6 +11188,7 @@ mod tests {
         // impaired syndicate rebuilds before it pays anything out.
         let params = DistributionParams {
             payout_fraction: 0.6,
+            release_level: 1.0,
         };
         let policy = ExposurePolicy {
             return_period: 200.0,
@@ -11033,6 +11216,7 @@ mod tests {
         // to its requirement — 100% of it, as at Lloyd's coming-into-line test.
         let params = DistributionParams {
             payout_fraction: 0.9,
+            release_level: 1.0,
         };
         let requirement = 100.0;
         // 0.9 × 500 = 450 desired, but only 120 − 100 = 20 sits above the requirement.
@@ -11045,6 +11229,90 @@ mod tests {
             120.0 - released >= requirement,
             "capital never falls below the requirement"
         );
+    }
+
+    #[test]
+    fn a_syndicate_above_its_release_level_releases_exactly_the_excess_and_one_at_or_below_it_nothing()
+     {
+        // The release caps the capital a syndicate keeps against its book: at
+        // year-end it returns whatever sits above its release level × what its
+        // book needs, and nothing when it holds no more than that.
+        let params = DistributionParams {
+            payout_fraction: 0.5,
+            release_level: 1.2,
+        };
+        let needs = 100.0;
+        assert!((release(150.0, needs, &params) - 30.0).abs() < 1e-9);
+        assert_eq!(release(120.0, needs, &params), 0.0, "at the level");
+        assert_eq!(release(110.0, needs, &params), 0.0, "below the level");
+    }
+
+    #[test]
+    fn neither_the_distribution_nor_the_release_takes_capital_below_what_the_book_needs() {
+        // What the book needs here is its largest line over its line fraction,
+        // well above its requirement: a floor on the requirement alone would pay
+        // out the capital the per-risk limit needs to renew that line.
+        let policy = ExposurePolicy {
+            return_period: 200.0,
+            buffer: 1.0,
+            line_fraction: 0.5,
+            tail_trials: 240,
+        };
+        let book = NetBook {
+            lines: vec![NetLine::new(Territory(0), 100.0)],
+        };
+        let sample = TailSample::draw(&no_cat(), &book.zones(), 240, &mut Rng::seeded(3));
+        let requirement = policy.capital_requirement_from(&book, &sample, None);
+        let needs = policy.what_the_book_needs_from(&book, &sample, None);
+        assert!(needs > requirement && (needs - 200.0).abs() < 1e-9);
+
+        let params = DistributionParams {
+            payout_fraction: 1.0,
+            release_level: 1.0,
+        };
+        // A large profit and capital just above the need: everything above it
+        // goes, as distribution first, and nothing below it.
+        let paid = year_end_payout(260.0, &[500.0], needs, &params);
+        assert!((paid.distributed - 60.0).abs() < 1e-9, "{paid:?}");
+        assert_eq!(paid.released, 0.0, "nothing is left above the level");
+        // A loss year: nothing to distribute, and the release alone stops at
+        // the level.
+        let paid = year_end_payout(260.0, &[-10.0], needs, &params);
+        assert_eq!(paid.distributed, 0.0);
+        assert!((paid.released - 60.0).abs() < 1e-9, "{paid:?}");
+        // Below the need: neither pays.
+        let paid = year_end_payout(150.0, &[500.0], needs, &params);
+        assert_eq!((paid.distributed, paid.released), (0.0, 0.0));
+    }
+
+    #[test]
+    fn a_syndicate_whose_book_needs_nothing_pays_nothing_out() {
+        // A syndicate that wrote nothing this year has a book that needs no
+        // capital. Releasing its level × nothing, or distributing a closed
+        // year's profit down to a floor of nothing, would put it on the zero
+        // floor, which is runoff: exit by a payout rule, where the design has
+        // exit emerge from writing less. It keeps its capital to write next year.
+        let params = DistributionParams {
+            payout_fraction: 0.5,
+            release_level: 1.2,
+        };
+        let paid = year_end_payout(500.0, &[], 0.0, &params);
+        assert_eq!(paid.released, 0.0);
+        let paid = year_end_payout(0.5, &[2.0], 0.0, &params);
+        assert_eq!((paid.distributed, paid.released), (0.0, 0.0));
+    }
+
+    #[test]
+    fn the_release_comes_after_the_distribution_and_returns_what_is_left_above_the_level() {
+        let params = DistributionParams {
+            payout_fraction: 0.5,
+            release_level: 1.2,
+        };
+        // 0.5 × 40 = 20 distributed from 200, leaving 180; the level holds
+        // 1.2 × 100 = 120, so 60 is released.
+        let paid = year_end_payout(200.0, &[40.0], 100.0, &params);
+        assert!((paid.distributed - 20.0).abs() < 1e-9, "{paid:?}");
+        assert!((paid.released - 60.0).abs() < 1e-9, "{paid:?}");
     }
 
     // --- Capital lifecycle: endogenous entry (P6) ----------------------------
@@ -11120,6 +11388,10 @@ mod tests {
             },
             distribution: DistributionParams {
                 payout_fraction: 0.5,
+                // The fixtures never release: their syndicates hold capital far
+                // above their small books, and the tests built on them read
+                // other mechanisms. The release is read on the reference market.
+                release_level: f64::INFINITY,
             },
             herding_susceptibility: 0.5,
             // A follower line; the lead writes twice it (`lead_line`), so the
@@ -15232,7 +15504,7 @@ mod tests {
     #[test]
     fn the_emission_carries_the_solvent_syndicates_capital_requirement_on_their_books() {
         // #172 reads how much of its capital a syndicate's book requires: the
-        // requirement its writing limit and distribution floor read, 1.35 ×
+        // requirement its writing limit and headroom read, 1.35 ×
         // buffer × the 1-in-200 on its year-end book. The fixture's syndicates
         // share one buffer, so the summed requirement is that multiple of the
         // summed tail loss.
@@ -15311,19 +15583,24 @@ mod tests {
         // #172 splits capital growth between the capital entrants bring and the
         // result the market keeps: underwriting (premium net of expenses less
         // incurred, which carries development and the booking) less the Central
-        // Fund levy, plus investment income, less distributions. With no
-        // insolvency and no reinsurance the emission reconciles exactly.
+        // Fund levy, plus investment income, less distributions and releases.
+        // With no insolvency and no reinsurance the emission reconciles exactly.
+        // Releases are emitted apart from distributions: capital leaving that
+        // was never paid out of a result.
         let reports = demonstration_market(11).run(8);
         assert!(reports.iter().all(|r| r.insolvencies == 0));
         assert!(reports.iter().all(|r| r.ceded_premium == 0.0));
         assert!(reports.iter().any(|r| r.entrant_capital > 0.0));
+        assert!(reports.iter().any(|r| r.releases > 0.0));
+        assert!(reports.iter().any(|r| r.distributions > 0.0));
         let mut before = reports[0].solvent_opening_capital - reports[0].entrant_capital;
         for r in &reports {
             let growth = r.entrant_capital + r.premium_net_of_expenses
                 - r.incurred_losses
                 - r.central_fund_levy
                 + r.investment_income
-                - r.distributions;
+                - r.distributions
+                - r.releases;
             assert!(
                 (r.solvent_capital - before - growth).abs() <= 1e-6 * r.solvent_capital,
                 "year {}: capital moved {} against flows of {growth}",
@@ -15333,6 +15610,7 @@ mod tests {
             before = r.solvent_capital;
         }
         assert!(header_has("entrant_capital"));
+        assert!(header_has("releases"));
     }
 
     #[test]
@@ -18010,6 +18288,87 @@ mod tests {
     }
 
     #[test]
+    fn the_release_level_is_drawn_and_inherited_like_the_buffer_and_never_below_one() {
+        // The release level is a genome trait: drawn across the population's
+        // spread, inherited with fractional mutation, and never below 1, since
+        // Lloyd's lets a member release only what sits above its requirement.
+        let mut rng = Rng::seeded(11);
+        let population = GenomePopulation::new(demonstration_genome(), 0.25);
+        let levels: Vec<f64> = (0..200)
+            .map(|_| population.sample(&mut rng).distribution.release_level)
+            .collect();
+        let centre = demonstration_genome().distribution.release_level;
+        assert!(levels.iter().any(|&l| l < centre) && levels.iter().any(|&l| l > centre));
+
+        let parent = demonstration_genome();
+        let inheritance = Inheritance {
+            mutation_rate: 0.1,
+            selection_strength: 1.0,
+        };
+        let children: Vec<f64> = (0..200)
+            .map(|_| {
+                inheritance
+                    .draw(&[(parent, 0.1)], &population, &mut rng)
+                    .distribution
+                    .release_level
+            })
+            .collect();
+        assert!(children.iter().any(|&l| l < centre) && children.iter().any(|&l| l > centre));
+        assert!(
+            children
+                .iter()
+                .all(|&l| (l - centre).abs() <= centre * 0.1 + 1e-9)
+        );
+
+        let at_one = SyndicateGenome {
+            distribution: DistributionParams {
+                release_level: 1.0,
+                ..parent.distribution
+            },
+            ..parent
+        };
+        let population = GenomePopulation::new(at_one, 0.25);
+        for _ in 0..200 {
+            assert!(population.sample(&mut rng).distribution.release_level >= 1.0);
+            let child = inheritance.draw(&[(at_one, 0.1)], &population, &mut rng);
+            assert!(child.distribution.release_level >= 1.0);
+        }
+    }
+
+    #[test]
+    fn the_release_level_draws_off_its_own_stream_so_every_other_trait_draws_as_before() {
+        // Adding a trait must not move the seeded trajectories of every other:
+        // whatever the release level's centre, a founder's and a child's other
+        // traits are the same draws, and the generator is left where it was.
+        let with_centre = |level: f64| SyndicateGenome {
+            distribution: DistributionParams {
+                release_level: level,
+                ..demonstration_genome().distribution
+            },
+            ..demonstration_genome()
+        };
+        let other_traits = |g: SyndicateGenome| SyndicateGenome {
+            distribution: DistributionParams {
+                release_level: 0.0,
+                ..g.distribution
+            },
+            ..g
+        };
+        let inheritance = Inheritance {
+            mutation_rate: 0.2,
+            selection_strength: 1.0,
+        };
+        let draw = |level: f64| {
+            let population = GenomePopulation::new(with_centre(level), 0.25);
+            let mut rng = Rng::seeded(7);
+            let founder = population.sample(&mut rng);
+            let child = inheritance.draw(&[(with_centre(level), 0.1)], &population, &mut rng);
+            (other_traits(founder), other_traits(child), rng.uniform())
+        };
+        assert_eq!(draw(1.2), draw(3.0));
+    }
+
+    #[test]
     fn each_founder_opens_at_or_above_its_requirement_on_its_opening_book() {
         // Founding capital is an initial condition, not a calibration: each
         // founder opens covering its own capital requirement on its opening
@@ -18369,6 +18728,10 @@ mod tests {
             "and its mean herding susceptibility"
         );
         assert!(
+            (report.mean_release_level - mean(|g| g.distribution.release_level)).abs() < 1e-9,
+            "and its mean release level"
+        );
+        assert!(
             report.hurdle_rate_spread > 0.0,
             "the founders are heterogeneous, so the distribution has width"
         );
@@ -18379,6 +18742,7 @@ mod tests {
             "mean_share_appetite",
             "mean_reserving_bias",
             "mean_herding_susceptibility",
+            "mean_release_level",
         ] {
             assert!(
                 YearReport::CSV_HEADER.split(',').any(|c| c == column),

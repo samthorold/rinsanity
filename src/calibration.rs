@@ -31,6 +31,8 @@ pub struct CalibrationYear {
     pub central_fund_levy: f64,
     pub investment_income: f64,
     pub distributions: f64,
+    pub releases: f64,
+    pub mean_release_level: f64,
 }
 
 impl From<&YearReport> for CalibrationYear {
@@ -58,6 +60,8 @@ impl From<&YearReport> for CalibrationYear {
             central_fund_levy: r.central_fund_levy,
             investment_income: r.investment_income,
             distributions: r.distributions,
+            releases: r.releases,
+            mean_release_level: r.mean_release_level,
         }
     }
 }
@@ -294,6 +298,13 @@ pub fn cat_loss_ratio(years: &[CalibrationYear]) -> f64 {
     mean(after_warm_up(years).filter_map(cat_ratio))
 }
 
+/// The solvent population's mean release level (#185), averaged over the years
+/// after warm-up: how much capital, as a multiple of what its book needs, the
+/// market keeps. NaN with no year to read.
+pub fn mean_release_level(years: &[CalibrationYear]) -> f64 {
+    mean(after_warm_up(years).map(|y| y.mean_release_level))
+}
+
 /// Requirement use (#172): the mean over the years after warm-up of the solvent
 /// syndicates' capital requirement on their year-end books over their capital,
 /// each summed across them, so each syndicate's ratio counts by its capital. At
@@ -378,15 +389,17 @@ pub struct CapitalGrowth {
     pub underwriting: f64,
     /// Investment income on capital and float.
     pub investment: f64,
-    /// What was paid out to capital providers.
+    /// What was paid out to capital providers from the result.
     pub distributions: f64,
+    /// Idle capital released to capital providers.
+    pub releases: f64,
 }
 
 impl CapitalGrowth {
     /// The result the market kept: underwriting and investment income less
-    /// distributions.
+    /// distributions and releases.
     pub fn retained(&self) -> f64 {
-        self.underwriting + self.investment - self.distributions
+        self.underwriting + self.investment - self.distributions - self.releases
     }
 
     /// Distributions over the result they were paid from (underwriting plus
@@ -411,6 +424,7 @@ pub fn capital_growth(years: &[CalibrationYear]) -> CapitalGrowth {
         underwriting: sum(&|y| y.premium_net_of_expenses - y.incurred_losses - y.central_fund_levy),
         investment: sum(&|y| y.investment_income),
         distributions: sum(&|y| y.distributions),
+        releases: sum(&|y| y.releases),
     }
 }
 
@@ -467,7 +481,7 @@ mod tests {
         let gap = |f: &dyn Fn(RequirementGap) -> f64| per_seed(&|ys| f(requirement_gap(ys)));
         let growth = |f: &dyn Fn(CapitalGrowth) -> f64| per_seed(&|ys| f(capital_growth(ys)));
         format!(
-            "Why capital sits above the requirement (#172), over the years after warm-up. Requirement use, the solvent syndicates' requirement on their year-end books (1.35 × buffer × 1-in-200) over their capital, each summed: {}. Capital over requirement, as the geometric mean of the yearly ratio: {}; it is exactly growth since formation (capital over opening capital) {} × the opening rule (opening capital over the requirement on the opening book) {} × thin books (that requirement over the requirement on the book written) {}. Their shares of the gap in logs: growth {}; opening rule {}; thin books {}. Capital growth from the warm-up's close to the run's: entry's share {}; the retained result's share {} (underwriting less the levy {} and investment income {}, of growth; distributions paid {} of the result they were paid from).",
+            "Why capital sits above the requirement (#172), over the years after warm-up. Requirement use, the solvent syndicates' requirement on their year-end books (1.35 × buffer × 1-in-200) over their capital, each summed: {}. Capital over requirement, as the geometric mean of the yearly ratio: {}; it is exactly growth since formation (capital over opening capital) {} × the opening rule (opening capital over the requirement on the opening book) {} × thin books (that requirement over the requirement on the book written) {}. Their shares of the gap in logs: growth {}; opening rule {}; thin books {}. Capital growth from the warm-up's close to the run's: entry's share {}; the retained result's share {} (underwriting less the levy {} and investment income {}, of growth; distributions paid {} of the result they were paid from, and releases {} of it). The release (#185) returns what sits above a syndicate's release level × what its book needs; the solvent population's mean release level after warm-up: {}.",
             summary(&per_seed(&requirement_use)),
             summary(&gap(&|g| g.whole())),
             summary(&gap(&|g| g.growth)),
@@ -481,6 +495,8 @@ mod tests {
             summary(&growth(&|g| g.underwriting / g.growth)),
             summary(&growth(&|g| g.investment / g.growth)),
             summary(&growth(&|g| g.payout())),
+            summary(&growth(&|g| g.releases / (g.underwriting + g.investment))),
+            summary(&per_seed(&mean_release_level)),
         )
     }
 
@@ -792,6 +808,8 @@ mod tests {
             central_fund_levy: 0.0,
             investment_income: 0.0,
             distributions: 0.0,
+            releases: 0.0,
+            mean_release_level: 0.0,
         }
     }
 
@@ -1115,19 +1133,36 @@ mod tests {
             y.central_fund_levy = 1.0;
             y.investment_income = 40.0;
             y.distributions = 25.0;
+            y.releases = 5.0;
         }
         ys[11].entrant_capital = 100.0;
-        ys[13].solvent_capital = 1_000.0 + 100.0 + 4.0 * (50.0 - 30.0 - 1.0 + 40.0 - 25.0);
+        ys[13].solvent_capital = 1_000.0 + 100.0 + 4.0 * (50.0 - 30.0 - 1.0 + 40.0 - 25.0 - 5.0);
         let g = capital_growth(&ys);
-        assert!((g.growth - 236.0).abs() < 1e-9);
+        assert!((g.growth - 216.0).abs() < 1e-9);
         assert!((g.entry - 100.0).abs() < 1e-12);
         assert!((g.underwriting - 76.0).abs() < 1e-12);
         assert!((g.investment - 160.0).abs() < 1e-12);
         assert!((g.distributions - 100.0).abs() < 1e-12);
-        assert!((g.retained() - 136.0).abs() < 1e-12);
+        // Releases leave apart from distributions, and the result kept is net
+        // of both.
+        assert!((g.releases - 20.0).abs() < 1e-12);
+        assert!((g.retained() - 116.0).abs() < 1e-12);
         // Distributions as a share of the result they were paid from.
         assert!((g.payout() - 100.0 / 236.0).abs() < 1e-12);
         assert!(capital_growth(&ys[..WARM_UP_YEARS]).growth.is_nan());
+    }
+
+    #[test]
+    fn the_mean_release_level_is_read_over_the_years_after_warm_up() {
+        let mut ys = split_run();
+        for y in ys.iter_mut() {
+            y.mean_release_level = 9.0; // warm-up years: not counted
+        }
+        for (i, y) in ys.iter_mut().skip(WARM_UP_YEARS).enumerate() {
+            y.mean_release_level = 1.0 + 0.1 * i as f64;
+        }
+        assert!((mean_release_level(&ys) - 1.15).abs() < 1e-12);
+        assert!(mean_release_level(&ys[..WARM_UP_YEARS]).is_nan());
     }
 
     #[test]

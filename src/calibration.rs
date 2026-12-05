@@ -274,10 +274,11 @@ fn after_warm_up(years: &[CalibrationYear]) -> impl Iterator<Item = &Calibration
     years.iter().skip(WARM_UP_YEARS)
 }
 
-/// C11: the market's solvency ratio, the mean over the years after warm-up of
-/// the solvent syndicates' capital over their 1-in-200 net loss, each summed
-/// across them. A year whose solvent syndicates carry no tail loss has no ratio
-/// and is skipped. NaN with no year to read.
+/// C11: capital over the premium-risk requirement before Lloyd's 1.35 and the
+/// buffer, the mean over the years after warm-up of the solvent syndicates'
+/// capital over their 1-in-200 net underwriting loss, each summed across them. A
+/// year whose solvent syndicates carry no tail loss has no ratio and is skipped.
+/// NaN with no year to read.
 pub fn solvency_ratio(years: &[CalibrationYear]) -> f64 {
     mean(
         after_warm_up(years)
@@ -696,22 +697,23 @@ mod tests {
         );
         c10.record();
 
-        // C11: the market's solvency ratio, 135–250%. Per seed, the mean over the
-        // years after warm-up of the solvent syndicates' capital over their
-        // 1-in-200 net loss, each summed across them.
+        // C11: capital over the premium-risk requirement, 175–470%. Per seed, the
+        // mean over the years after warm-up of the solvent syndicates' capital
+        // over their 1-in-200 net underwriting loss (before the 1.35 and the
+        // buffer), each summed across them.
         let mut c11 = range_reader(
             "C11",
-            "mean over the years after warm-up of solvent_capital / solvent_tail_loss (the solvent syndicates' year-end capital over their own believed one-year 1-in-200 net catastrophe loss, each summed across them), per seed",
+            "mean over the years after warm-up of solvent_capital / solvent_tail_loss (the solvent syndicates' year-end capital over their own believed one-year 1-in-200 net underwriting loss: catastrophe and attritional losses together, net of the treaty, less the net premium their books carry; before Lloyd's 1.35 and the buffer; each summed across them), per seed",
             &per_seed(&solvency_ratio),
         )
         .note(&format!(
-            "The floor is sourced: Lloyd's requires a member to hold its ECA, 135% of its SCR, at the annual coming-into-line test (§6 When a member may release capital). The ceiling is an allowance above Lloyd's market-wide coverage of 144–207% over 2016–2025 (§6 Solvency ratios by year), not a figure a source gives. Lloyd's ratio is over a one-year 99.5% SCR; the model's tail loss is each syndicate's own believed one-year aggregate catastrophe loss at 1-in-200, net of its treaty, with no attritional, reserve or market risk in it. {}",
+            "The line is Lloyd's members' holding put on the model's basis: members hold about 97–108% of an ECA of 1.35 × their ultimate SCR (a proxy, §6 Capital held against the requirement), and per syndicate premium risk is about 47% of the ultimate SCR, 31–74% from the 10th to the 90th percentile (§2 What the SCR covers), so capital over the premium-risk part runs from 1.35 × 0.97 ÷ 0.74 ≈ 175% to 1.35 × 1.08 ÷ 0.31 ≈ 470%. The model's requirement carries premium risk only, so the market-wide solvency ratio (144–207%, over every risk) is not compared directly. {}",
             accumulation_note(&panel)
         ));
         c11.against(
-            "135–250%: Lloyd's 135% ECA floor (§6), and an allowance above its 144–207% coverage, 2016–2025",
-            Some(1.35),
-            Some(2.5),
+            "175–470%: Lloyd's members' holding against their ECA (§6), over premium risk's share of the SCR (§2)",
+            Some(1.75),
+            Some(4.7),
         );
         c11.record();
 

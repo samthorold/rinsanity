@@ -94,8 +94,8 @@ homogeneity:
                         0 removes the price channel, so anything left is belief
                         (default: leave the reference market's own values)
     --capital-scale <f64>
-                        scale every arm's capital endowment (founders, entrants and
-                        the distribution floor) by this factor. Not part of the
+                        scale every arm's capital endowment (founders and
+                        entrants) by this factor. Not part of the
                         experiment — it sets how thickly capitalised the market the
                         experiment runs in is (default 1.0, the reference market)
     --format csv|json   csv (header + rows) or json (array of objects) (default csv)

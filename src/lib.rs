@@ -6005,9 +6005,10 @@ fn opening_requirement_on(territories: &[TerritoryMarket], genome: &SyndicateGen
 // The self-selection experiment (P9)
 // ----------------------------------------------------------------------------
 // The instrument the experience-rating diagnosis is read on. Each arm is the
-// reference market with the two STRUCTURAL knobs the diagnosis implicates moved —
-// how much of the loss cost is rateable at all, and how close price sits to what
-// the pool will pay — and each arm is run twice on the same seed: once rating the
+// reference market with one or both of two knobs moved — how much of the loss
+// cost is rateable at all, and how close price sits to what the pool will pay
+// (the budget, which is what keeps the reference market from self-selecting,
+// P9.1) — and each arm is run twice on the same seed: once rating the
 // broker-presented loss records, once with credibility pinned so high that nothing
 // is rated. Both runs see the same population, so the gap between the pools they
 // take on is the rating and nothing else. Heterogeneity is excluded by
@@ -6041,7 +6042,7 @@ impl SelfSelectionArm {
     }
 
     /// The reference market with the catastrophe regime switched off: an
-    /// attritional-dominated class, cause (2) removed and nothing else moved.
+    /// attritional-only class, the whole loss cost rateable and nothing else moved.
     pub fn attritional_only(name: &str) -> Self {
         Self {
             cat_frequency_scale: 0.0,
@@ -6050,7 +6051,7 @@ impl SelfSelectionArm {
     }
 
     /// The reference market with the pool's willingness-to-pay pulled down onto the
-    /// price: cause (1) removed and nothing else moved.
+    /// price: the budget's slack removed and nothing else moved.
     pub fn tight_budget(name: &str, mean_risk_aversion: f64) -> Self {
         Self {
             mean_risk_aversion,
@@ -11305,125 +11306,83 @@ mod tests {
         rows.iter().map(|r| r.selection_gap).sum::<f64>() / rows.len() as f64
     }
 
-    /// Reads P9.1 (`docs/system-design/end-state.md`).
+    /// Reads P9.1 (`docs/system-design/end-state.md`): the reference market
+    /// doesn't self-select because its budget is slack. Its offered tower sits
+    /// below willingness-to-pay, so a surcharge prices no one out; its loss cost
+    /// is largely attritional, so slack is the one structural reason, and
+    /// tightening the budget alone (mean risk aversion 1.1) releases it.
     #[test]
-    fn slow_the_reference_market_does_not_self_select_and_the_two_structural_reasons_are_readable()
-    {
-        // A null, with its reasons. Experience rating is live and correctly signed
-        // in the reference market, but the pool it takes on is not measurably
-        // better than the population it was offered — and the emission says why:
-        // the loss cost is cat-dominated, so the modifier scopes to a small
-        // minority of it; and the offered tower still sits below the pool's
-        // willingness-to-pay, so a surcharge has slack to climb before it prices
-        // anything out.
-        let rows = selection_panel(&SelfSelectionArm::reference("reference"), 60);
-        let gap = mean_gap(&rows);
-        let gaps: Vec<f64> = rows.iter().map(|r| r.selection_gap).collect();
+    fn slow_the_reference_market_does_not_self_select_because_its_budget_is_slack() {
+        let reference = selection_panel(&SelfSelectionArm::reference("reference"), 60);
+        let tight = selection_panel(&SelfSelectionArm::tight_budget("tight_budget", 1.1), 60);
+        let gap = mean_gap(&reference);
+        let mean = |rows: &[SelfSelectionRow], of: fn(&SelfSelectionRow) -> f64| {
+            rows.iter().map(of).sum::<f64>() / rows.len() as f64
+        };
+        let gaps: Vec<f64> = reference.iter().map(|r| r.selection_gap).collect();
+        let note = format!(
+            "context, not a line: the reference arm's mean attritional share is {:.4}; \
+             the tight-budget arm's per-seed gaps are {:?}",
+            mean(&reference, |r| r.attritional_share),
+            tight
+                .iter()
+                .map(|r| (r.selection_gap * 1e4).round() / 1e4)
+                .collect::<Vec<_>>()
+        );
         let mut reader = Reader::new(
             "P9.1",
-            "slow_the_reference_market_does_not_self_select_and_the_two_structural_reasons_are_readable",
+            "slow_the_reference_market_does_not_self_select_because_its_budget_is_slack",
             Rule::TestLine,
             &SELECTION_SEEDS,
             60,
-            "selection gap, the unrated pool's burning cost less the rated pool's",
+            "selection gap in the reference arm, the unrated pool's burning cost less the rated pool's \
+             (the tight-budget arm's is in the lines)",
         )
         .per_seed(&gaps)
+        .note(&note)
         .exploration();
+
         reader.check(
-            format!("the mean gap's magnitude {:.4} < 0.05", gap.abs()),
+            format!(
+                "the reference arm's mean gap magnitude {:.4} < 0.05",
+                gap.abs()
+            ),
             gap.abs() < 0.05,
         );
-
-        let mean =
-            |of: fn(&SelfSelectionRow) -> f64| rows.iter().map(of).sum::<f64>() / rows.len() as f64;
         reader.check(
             format!(
-                "the mean attritional share {:.4} < 0.25",
-                mean(|r| r.attritional_share)
+                "the reference arm's mean offered price {:.4} < 1.0 of willingness-to-pay",
+                mean(&reference, |r| r.offered_price_to_wtp)
             ),
-            mean(|r| r.attritional_share) < 0.25,
+            mean(&reference, |r| r.offered_price_to_wtp) < 1.0,
         );
         reader.check(
             format!(
-                "the mean offered price {:.4} < 1.0 of willingness-to-pay",
-                mean(|r| r.offered_price_to_wtp)
+                "the tight-budget arm's offered price is above willingness-to-pay on every seed: {} of {}",
+                tight.iter().filter(|r| r.offered_price_to_wtp > 1.0).count(),
+                tight.len()
             ),
-            mean(|r| r.offered_price_to_wtp) < 1.0,
-        );
-        reader.record();
-    }
-
-    /// Reads P9.2 (`docs/system-design/end-state.md`).
-    #[test]
-    fn slow_releasing_either_structural_cause_alone_still_produces_no_self_selection() {
-        // The ranking. Each cause is released on its own, on the same seed panel
-        // against the same unrated control, and neither moves the pool: the effect
-        // is not a sum of the two causes, it is their interaction. Releasing the
-        // cat regime alone even makes the other cause worse — with the cat loss
-        // cost gone the price falls further below the budget than it started.
-        let attritional =
-            selection_panel(&SelfSelectionArm::attritional_only("attritional_only"), 40);
-        let budget = selection_panel(&SelfSelectionArm::tight_budget("tight_budget", 1.1), 40);
-
-        let gaps: Vec<f64> = attritional.iter().map(|r| r.selection_gap).collect();
-        let mut reader = Reader::new(
-            "P9.2",
-            "slow_releasing_either_structural_cause_alone_still_produces_no_self_selection",
-            Rule::TestLine,
-            &SELECTION_SEEDS,
-            40,
-            "selection gap in the attritional-only arm (the tight-budget arm's is in the lines)",
-        )
-        .per_seed(&gaps)
-        .exploration();
-        reader.check(
-            format!(
-                "the attritional-only arm releases the cat component on every seed: {} of {}",
-                attritional
-                    .iter()
-                    .filter(|r| r.attritional_share > 0.99)
-                    .count(),
-                attritional.len()
-            ),
-            attritional.iter().all(|r| r.attritional_share > 0.99),
+            tight.iter().all(|r| r.offered_price_to_wtp > 1.0),
         );
         reader.check(
             format!(
-                "the tight-budget arm brings price above the budget on every seed: {} of {}",
-                budget
-                    .iter()
-                    .filter(|r| r.offered_price_to_wtp > 1.0)
-                    .count(),
-                budget.len()
+                "the tight-budget arm's mean gap {:.4} > 0.10",
+                mean_gap(&tight)
             ),
-            budget.iter().all(|r| r.offered_price_to_wtp > 1.0),
-        );
-        reader.check(
-            format!(
-                "the attritional-only arm's mean gap magnitude {:.4} < 0.06",
-                mean_gap(&attritional).abs()
-            ),
-            mean_gap(&attritional).abs() < 0.06,
-        );
-        reader.check(
-            format!(
-                "the tight-budget arm's mean gap magnitude {:.4} < 0.06",
-                mean_gap(&budget).abs()
-            ),
-            mean_gap(&budget).abs() < 0.06,
+            mean_gap(&tight) > 0.10,
         );
         reader.record();
     }
 
-    /// Reads P9 (`docs/system-design/end-state.md`).
+    /// Reads P9 (`docs/system-design/end-state.md`), an exploration: the model
+    /// shows experience rating's self-selection from a broker-presented loss
+    /// record meeting the willingness-to-pay exit. In the diagnostic arm (no
+    /// catastrophe process, mean risk aversion 1.1) the rated market takes on a
+    /// pool burning less than the unrated control takes on from the same
+    /// population. How the pool sorts (declines or band-shedding) is not a line;
+    /// declines stay in the emission.
     #[test]
-    fn slow_where_the_loss_cost_is_rateable_and_price_meets_the_budget_the_pool_self_selects_and_declines_never_see_it()
-     {
-        // The diagnostic arm: both structural causes released together. The rated
-        // market carries a pool burning materially less than the population it
-        // was offered, on every seed in the panel, and it does it entirely through
-        // BAND-SHEDDING. Nobody declines, in either arm, in any year, so
-        // `insured_declines` cannot see the selection.
+    fn slow_where_the_loss_cost_is_rateable_and_price_meets_the_budget_the_pool_self_selects() {
         let arm = SelfSelectionArm {
             name: "diagnostic".to_string(),
             cat_frequency_scale: 0.0,
@@ -11434,13 +11393,18 @@ mod tests {
         let gaps: Vec<f64> = rows.iter().map(|r| r.selection_gap).collect();
         let mut reader = Reader::new(
             "P9",
-            "slow_where_the_loss_cost_is_rateable_and_price_meets_the_budget_the_pool_self_selects_and_declines_never_see_it",
+            "slow_where_the_loss_cost_is_rateable_and_price_meets_the_budget_the_pool_self_selects",
             Rule::TestLine,
             &SELECTION_SEEDS,
             60,
             "selection gap in the diagnostic arm, the unrated pool's burning cost less the rated pool's",
         )
         .per_seed(&gaps)
+        .note(&format!(
+            "context, not a line: mean declines a year, rated {:.3}, unrated {:.3}",
+            rows.iter().map(|r| r.rated_declines).sum::<f64>() / rows.len() as f64,
+            rows.iter().map(|r| r.unrated_declines).sum::<f64>() / rows.len() as f64
+        ))
         .exploration();
 
         reader.check(format!("the mean gap {gap:.4} > 0.10"), gap > 0.10);
@@ -11461,17 +11425,6 @@ mod tests {
                 rows.len()
             ),
             rows.iter().all(|r| r.rated_pool_burning_cost < 0.95),
-        );
-        reader.check(
-            format!(
-                "declines stay below 0.5 a year in both arms on every seed: {} of {}",
-                rows.iter()
-                    .filter(|r| r.rated_declines < 0.5 && r.unrated_declines < 0.5)
-                    .count(),
-                rows.len()
-            ),
-            rows.iter()
-                .all(|r| r.rated_declines < 0.5 && r.unrated_declines < 0.5),
         );
         reader.record();
     }

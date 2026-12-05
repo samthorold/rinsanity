@@ -3807,16 +3807,20 @@ impl Inheritance {
 /// The market's **capital-supply curve** (P6): how much fresh capital commits to
 /// the market at a given observable return, and how long it takes to trade.
 ///
-/// The curve **rises** — the easiest capital deploys first and each further unit
-/// demands a progressively higher expected return, so the marginal unit's required
-/// return is `hurdle_return + marginal_return_slope · quantity`. Below the hurdle
-/// nothing commits. Encoding a supply *curve* is legitimate the same way the
-/// technical premium is: it responds to the market's own realised return, never to
-/// a scripted spawn schedule or a designer-set cycle phase.
+/// The return it reads is the market's [`excess_return`], its total return in
+/// excess of the year's yield. The curve **rises** — the easiest capital deploys
+/// first and each further unit demands a progressively higher excess return, so
+/// the marginal unit's required excess is `hurdle_spread + marginal_return_slope
+/// · quantity`. Below the hurdle nothing commits. Encoding a supply *curve* is
+/// legitimate the same way the technical premium is: it responds to the market's
+/// own realised return, never to a scripted spawn schedule or a designer-set
+/// cycle phase.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct CapitalSupply {
-    /// The return on capital below which no new capital commits at all.
-    pub hurdle_return: f64,
+    /// The return on capital in excess of the year's yield below which no new
+    /// capital commits at all: what capital wants for bearing underwriting risk
+    /// over what it earns without it.
+    pub hurdle_spread: f64,
     /// How much extra return the marginal unit of capital demands — the slope of
     /// the rising supply curve. Larger → capital is scarcer / slower to respond.
     pub marginal_return_slope: f64,
@@ -3843,7 +3847,28 @@ pub fn committed_capital(observed_return: f64, supply: &CapitalSupply) -> f64 {
     if supply.marginal_return_slope <= 0.0 {
         return 0.0;
     }
-    ((observed_return - supply.hurdle_return) / supply.marginal_return_slope).max(0.0)
+    ((observed_return - supply.hurdle_spread) / supply.marginal_return_slope).max(0.0)
+}
+
+/// The return on capital **entry** reads: the market's total return (its
+/// `underwriting_result` plus its `investment_income`, over the
+/// `opening_capital` it earned them on) **in excess of the year's yield**.
+/// Capital at Lloyd's earns its own yield whether or not it underwrites (the
+/// "double use" of FAL, domain §4.5), so what underwriting adds on top is the
+/// underwriting result and the income on the premium float; the yield on the
+/// capital itself is the opportunity cost, not a reason to enter. Zero with no
+/// capital to measure over.
+pub fn excess_return(
+    underwriting_result: f64,
+    investment_income: f64,
+    opening_capital: f64,
+    yield_rate: f64,
+) -> f64 {
+    if opening_capital > 0.0 {
+        (underwriting_result + investment_income) / opening_capital - yield_rate
+    } else {
+        0.0
+    }
 }
 
 /// The **exogenous market-yield process** (read by P1.3 and P1.4): a mean-reverting AR(1) interest-rate
@@ -5880,16 +5905,18 @@ impl Market {
         }
 
         // --- Entry: this year's return commits capital along the supply curve --
-        // The signal is the market's OWN realised **total** return on capital:
-        // underwriting result PLUS investment income. It is an observable
-        // market outcome, not a cycle phase: nothing here knows whether the market
-        // is hard or soft.
+        // The signal is the market's OWN realised total return on capital in
+        // excess of the year's yield: underwriting result plus the income on the
+        // premium float, since the capital would have earned the yield anyway. It
+        // is an observable market outcome, not a cycle phase: nothing here knows
+        // whether the market is hard or soft.
         if let Some(supply) = capital_supply.as_ref() {
-            let market_return = if opening_capital > 0.0 {
-                (total_premium - total_losses + total_investment) / opening_capital
-            } else {
-                0.0
-            };
+            let market_return = excess_return(
+                total_premium - total_losses,
+                total_investment,
+                opening_capital,
+                yield_rate,
+            );
             *unformed_capital += committed_capital(market_return, supply);
             // Capital forms **whole syndicates**: a commitment too small to found
             // one waits in the queue for the next, so a run of good years can fund
@@ -6401,10 +6428,17 @@ pub fn demonstration_market(seed: u64) -> Market {
         Rng::seeded(seed),
     )
     .with_capital_supply(CapitalSupply {
-        // Fresh capital wants a clear premium over the founders' own hurdle before
-        // it commits, and each further unit demands more: a very good year pulls in
-        // a couple of syndicates, an ordinary one none.
-        hurdle_return: 0.04,
+        // Calibration, unsourced: no source gives a hurdle. Fresh capital commits
+        // only on a return 4 points above the year's yield, and each further unit
+        // demands more: a very good year pulls in a couple of syndicates, an
+        // ordinary one none. The nearest figures sit above it: Lloyd's through-
+        // cycle target above 12% against a notional return on FAL of about 6%
+        // (2025), some 6 points, and a twenty-year return about 7.4 points above
+        // the risk-free rate (domain §4.5). Those are what the market's capital
+        // as a whole aims for or earned; the spread is where the *easiest*
+        // capital first commits, the foot of the rising curve, so it sits below
+        // them and the curve's slope carries the marginal unit up towards them.
+        hurdle_spread: 0.04,
         marginal_return_slope: 0.0002,
         formation_lag: 3,
         // Set by the rule below: the central genome's opening requirement.
@@ -11021,7 +11055,7 @@ mod tests {
         // supply curve — the easiest capital deploys first and the marginal unit
         // demands a progressively higher return. Below the hurdle nothing forms.
         let supply = CapitalSupply {
-            hurdle_return: 0.08,
+            hurdle_spread: 0.08,
             marginal_return_slope: 0.0002,
             formation_lag: 2,
             entrant_capital: 500.0,
@@ -11053,7 +11087,7 @@ mod tests {
 
         // Rising curve: the marginal unit of the larger commitment demands a
         // strictly higher return than the marginal unit of the smaller one.
-        let marginal = |q: f64| supply.hurdle_return + supply.marginal_return_slope * q;
+        let marginal = |q: f64| supply.hurdle_spread + supply.marginal_return_slope * q;
         assert!(marginal(rich) > marginal(modest), "the supply curve rises");
     }
 
@@ -14042,7 +14076,7 @@ mod tests {
         // year `1 + lag` exactly: not before, not after, and as one syndicate.
         let lag = 3;
         let supply = CapitalSupply {
-            hurdle_return: 1e9,
+            hurdle_spread: 1e9,
             marginal_return_slope: 0.00001,
             formation_lag: lag,
             entrant_capital: 400.0,
@@ -14094,7 +14128,7 @@ mod tests {
         let mut never_writes = test_genome(0.5);
         never_writes.exposure.line_fraction = 0.0;
         let supply = CapitalSupply {
-            hurdle_return: 1e9,
+            hurdle_spread: 1e9,
             marginal_return_slope: 0.00001,
             formation_lag: lag,
             entrant_capital: 400.0,
@@ -14188,7 +14222,7 @@ mod tests {
             .with_capital_scale(FAST_S10_SCALE);
         let centre = test_genome(0.5);
         let supply = CapitalSupply {
-            hurdle_return: 0.002,
+            hurdle_spread: 0.002,
             marginal_return_slope: 0.00001,
             formation_lag: 2,
             entrant_capital: market.opening_capital(&centre),
@@ -15661,15 +15695,16 @@ mod tests {
     }
 
     #[test]
-    fn entry_commits_capital_on_the_total_return_so_a_high_yield_regime_funds_entrants() {
-        // Investment income meets entry (P6): the return fresh capital reads off the supply curve is the
-        // market's TOTAL return — underwriting plus investment. With the supply
-        // hurdle set above what this market's underwriting alone ever earns, no
-        // capital commits in a zero-yield world; the same market under a high-yield
-        // regime clears the hurdle on total return and funds entrants. Nothing here
-        // reads a cycle phase: the hurdle meets an observed return, as before.
+    fn a_high_yield_regime_alone_draws_no_capital_into_the_market() {
+        // Investment income meets entry (P6): the return fresh capital reads off
+        // the supply curve is the market's total return IN EXCESS of the year's
+        // yield, because capital earns the yield whether or not it underwrites.
+        // With the hurdle's spread set above what this market's underwriting ever
+        // earns, no capital commits in a zero-yield world, and none commits under
+        // a high-yield regime either: the yield the capital would earn anyway is
+        // not a reason to underwrite (#172 found it inflating the roster twentyfold).
         let supply = || CapitalSupply {
-            hurdle_return: 0.05,
+            hurdle_spread: 0.05,
             marginal_return_slope: 0.00001,
             formation_lag: 1,
             entrant_capital: 400.0,
@@ -15695,8 +15730,67 @@ mod tests {
             "underwriting alone never clears the hurdle, so no capital commits"
         );
         assert!(
-            wet.iter().any(|r| r.entrants > 0),
-            "investment income lifts the total return over the hurdle and funds entry"
+            wet.iter().any(|r| r.investment_income > 0.0),
+            "the high-yield regime credits investment income"
+        );
+        assert!(
+            wet.iter().all(|r| r.entrants == 0),
+            "the yield on capital does not lift the return over the hurdle, so no capital commits"
+        );
+    }
+
+    #[test]
+    fn entry_counts_the_income_on_the_premium_float_but_not_the_yield_on_capital() {
+        // Capital earns the yield whether or not it underwrites, so the yield on
+        // the capital itself drops out of the return entry reads. The premium
+        // float is money capital only holds by underwriting, so its income stays.
+        let capital = 1_000.0;
+        for rate in [0.0, 0.03, 0.08] {
+            let idle = investment_income(rate, capital, 0.0);
+            assert!(
+                excess_return(0.0, idle, capital, rate).abs() < 1e-12,
+                "a market that only earns the yield at {rate} earns nothing in excess of it"
+            );
+        }
+        let underwriting = 50.0;
+        let dry = excess_return(underwriting, 0.0, capital, 0.0);
+        let rate = 0.08;
+        let income = investment_income(rate, capital, underwriting);
+        let wet = excess_return(underwriting, income, capital, rate);
+        assert!((dry - underwriting / capital).abs() < 1e-12);
+        assert!(
+            (wet - dry - rate * FLOAT_EARNING_FRACTION * underwriting / capital).abs() < 1e-12,
+            "the float's income is what the yield adds: {wet} against {dry}"
+        );
+    }
+
+    #[test]
+    fn at_a_fixed_yield_a_better_underwriting_result_commits_more_capital_along_the_curve() {
+        // The hurdle is a spread above the yield: at any one yield, what the
+        // underwriting adds over it is read off the same rising supply curve, so
+        // a better result commits more, by exactly the curve's slope.
+        let supply = CapitalSupply {
+            hurdle_spread: 0.05,
+            marginal_return_slope: 0.0002,
+            formation_lag: 1,
+            entrant_capital: 400.0,
+            population: GenomePopulation::new(test_genome(0.5), 0.25),
+            inheritance: None,
+        };
+        let capital = 1_000.0;
+        let rate = 0.04;
+        let committed = |underwriting: f64| {
+            let income = investment_income(rate, capital, underwriting);
+            committed_capital(excess_return(underwriting, income, capital, rate), &supply)
+        };
+        assert_eq!(committed(40.0), 0.0, "below the spread nothing commits");
+        let (good, better) = (committed(80.0), committed(120.0));
+        assert!(good > 0.0 && better > good, "{better} !> {good} > 0");
+        let excess = |u: f64| excess_return(u, investment_income(rate, capital, u), capital, rate);
+        assert!(
+            ((better - good) * supply.marginal_return_slope - (excess(120.0) - excess(80.0))).abs()
+                < 1e-12,
+            "the extra commitment is the extra excess return over the slope"
         );
     }
 
@@ -17772,7 +17866,7 @@ mod tests {
             ..test_genome(0.5)
         };
         let supply = |inheritance| CapitalSupply {
-            hurdle_return: 0.002,
+            hurdle_spread: 0.002,
             marginal_return_slope: 0.00001,
             formation_lag: 2,
             entrant_capital: 400.0,
@@ -17823,7 +17917,7 @@ mod tests {
         // a year yet has no record at all, so fresh capacity cannot seed further
         // capacity off a track record it has not earned.
         let supply = CapitalSupply {
-            hurdle_return: 0.002,
+            hurdle_spread: 0.002,
             marginal_return_slope: 0.00001,
             formation_lag: 2,
             entrant_capital: 400.0,

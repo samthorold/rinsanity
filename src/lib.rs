@@ -648,32 +648,38 @@ impl CentralFund {
 
 /// The per-syndicate **distribution rule** (part of the genome): how a syndicate
 /// releases profit to its capital providers at year-end. `payout_fraction` is the
-/// share of the year's underwriting profit it pays out; `solvency_floor` is the
-/// capital level below which it distributes nothing and rebuilds first.
+/// share of the year's underwriting profit it pays out. The floor below which it
+/// distributes nothing is not a trait: it is the syndicate's own capital
+/// requirement on its book (see [`distribution`]).
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct DistributionParams {
     /// Fraction of a profitable year's result released to capital providers.
     pub payout_fraction: f64,
-    /// Capital level below which distributions are suppressed (rebuild first).
-    pub solvency_floor: f64,
 }
 
 /// The **year-end distribution**: the amount of capital a syndicate releases to its
 /// providers. Profit is released only when the year was profitable and capital sits
-/// at or above the [`solvency_floor`](DistributionParams::solvency_floor); the
+/// at or above the syndicate's `requirement` (its
+/// [capital requirement](ExposurePolicy::capital_requirement) on its book); the
 /// release is the [`payout_fraction`](DistributionParams::payout_fraction) of the
-/// year's `year_result`, **capped so it never drives capital below the floor**.
+/// year's `year_result`, **capped so it never drives capital below the
+/// requirement** — 100% of it, as at Lloyd's coming-into-line test (§6).
 ///
 /// Distributions are **suppressed in loss years and while impaired** — an impaired
 /// syndicate rebuilds before it pays out. This is the only check on unbounded
 /// capital accumulation: releasing recovered capital is exactly what competes AvT
 /// back down and lets a hard market re-soften, closing the loop from hard to soft.
-pub fn distribution(capital: f64, year_result: f64, params: &DistributionParams) -> f64 {
-    if year_result <= 0.0 || capital < params.solvency_floor {
+pub fn distribution(
+    capital: f64,
+    year_result: f64,
+    requirement: f64,
+    params: &DistributionParams,
+) -> f64 {
+    if year_result <= 0.0 || capital < requirement {
         return 0.0;
     }
     let desired = params.payout_fraction * year_result;
-    let above_floor = (capital - params.solvency_floor).max(0.0);
+    let above_floor = (capital - requirement).max(0.0);
     desired.min(above_floor)
 }
 
@@ -1464,8 +1470,9 @@ pub enum DeclineReason {
     Insolvent,
     /// The net line exceeds the per-risk line limit (`line_fraction × capital`).
     PerRiskLine,
-    /// Adding the risk would push the portfolio return-period net loss beyond the
-    /// coverable cat aggregate (`solvency_fraction × capital`).
+    /// Adding the risk would take the syndicate's capital requirement
+    /// (`LLOYDS_UPLIFT × buffer ×` the post-addition return-period net loss)
+    /// above its capital.
     CatAggregate,
 }
 
@@ -1476,6 +1483,11 @@ pub enum UnderwritingDecision {
     Decline(DeclineReason),
 }
 
+/// **Lloyd's uplift**: a member holds its 1-in-200 SCR "to ultimate" plus 35%, its
+/// economic capital assessment (§6 *Capital / solvency*). The domain's rule, the
+/// same for every member: a constant, never jittered and never tuned.
+pub const LLOYDS_UPLIFT: f64 = 1.35;
+
 /// A syndicate's **exposure policy**: the calibration of its two capital-linked
 /// limits, both recomputed from *current* capital at quote time. Because both
 /// scale with capital, a post-cat drawdown tightens them together — the capacity
@@ -1484,9 +1496,12 @@ pub enum UnderwritingDecision {
 pub struct ExposurePolicy {
     /// The return period the portfolio tail measure is read at (e.g. 200).
     pub return_period: f64,
-    /// The fraction of capital the return-period net loss must stay within (the
-    /// cat-aggregate coverability test).
-    pub solvency_fraction: f64,
+    /// The syndicate's own **capital buffer** (≥ 1) on top of Lloyd's rule: it
+    /// writes only while capital covers [`LLOYDS_UPLIFT`] × buffer × its
+    /// return-period net loss (its [capital requirement](Self::capital_requirement)).
+    /// A genome trait: Lloyd's sets the 1.35, the buffer is the syndicate's own
+    /// aversion to running near it.
+    pub buffer: f64,
     /// The fraction of capital a single net line may not exceed (per-risk line).
     pub line_fraction: f64,
     /// Monte-Carlo trials used to estimate the portfolio tail measure.
@@ -1494,6 +1509,25 @@ pub struct ExposurePolicy {
 }
 
 impl ExposurePolicy {
+    /// The syndicate's **capital requirement** on a book whose return-period net
+    /// loss is `tail`: [`LLOYDS_UPLIFT`] × [`buffer`](Self::buffer) × `tail`. The
+    /// one figure the writing limit, capacity headroom and the distribution floor
+    /// all read.
+    pub fn capital_requirement(&self, tail: f64) -> f64 {
+        LLOYDS_UPLIFT * self.buffer * tail
+    }
+
+    /// The capital requirement on `book` as it stands, read off believed years
+    /// already drawn (see [`TailSample`]), net of the outward `treaty` if any.
+    pub fn capital_requirement_from(
+        &self,
+        book: &NetBook,
+        sample: &TailSample,
+        treaty: Option<&Layer>,
+    ) -> f64 {
+        self.capital_requirement(sample.net_portfolio_tail_loss(book, treaty, self.return_period))
+    }
+
     /// Assess a candidate net line against the syndicate's limits, recomputed
     /// from its *current* capital and its OWN cat-model belief over its current
     /// net `book`. Declines an insolvent syndicate; declines a net line above the
@@ -1566,19 +1600,19 @@ impl ExposurePolicy {
             return UnderwritingDecision::Decline(DeclineReason::PerRiskLine);
         }
         let tail = sample.net_portfolio_tail_loss_with(book, candidate, treaty, self.return_period);
-        if tail > self.solvency_fraction * capital {
+        if self.capital_requirement(tail) > capital {
             return UnderwritingDecision::Decline(DeclineReason::CatAggregate);
         }
         UnderwritingDecision::Accept
     }
 
-    /// The syndicate's **capacity headroom**: the free cat-aggregate budget as a
-    /// fraction of the whole budget, in `[0, 1]`. The budget is the coverable cat
-    /// aggregate `solvency_fraction × capital` (the same figure the cat-aggregate
-    /// limit binds on in [`assess`](Self::assess)); the consumed portion is the
-    /// current book's [`portfolio_tail_loss`] under the syndicate's own cat-model
-    /// belief. `1` is an idle book (all budget free, abundant capital); `0` is a
-    /// book filled to the limit, or an insolvent syndicate with no budget at all.
+    /// The syndicate's **capacity headroom**: the capital its book does not yet
+    /// require, as a fraction of its capital, in `[0, 1]`. The consumed portion is
+    /// the current book's [capital requirement](Self::capital_requirement) under
+    /// the syndicate's own cat-model belief — the same figure the writing limit
+    /// binds on in [`assess`](Self::assess), so the limit and the price read one
+    /// figure. `1` is an idle book (abundant capital); `0` is a book at its
+    /// requirement, or an insolvent syndicate with no capital at all.
     ///
     /// This is the local input the AvT multiplier's headroom channel reads (see
     /// [`headroom_target`]). Because the budget scales with *current* capital, a
@@ -1607,13 +1641,11 @@ impl ExposurePolicy {
         treaty: Option<&Layer>,
         rng: &mut Rng,
     ) -> f64 {
-        let budget = self.solvency_fraction * syndicate.capital();
-        if budget <= 0.0 {
+        if syndicate.capital() <= 0.0 {
             return 0.0; // no loss-absorbing capital → no capacity to write
         }
         let sample = TailSample::draw(model, &book.zones(), self.tail_trials, rng);
-        let consumed = sample.net_portfolio_tail_loss(book, treaty, self.return_period);
-        ((budget - consumed) / budget).clamp(0.0, 1.0)
+        self.capacity_headroom_from(syndicate, book, &sample, treaty)
     }
 
     /// [`capacity_headroom_net`](Self::capacity_headroom_net) read off believed
@@ -1625,12 +1657,12 @@ impl ExposurePolicy {
         sample: &TailSample,
         treaty: Option<&Layer>,
     ) -> f64 {
-        let budget = self.solvency_fraction * syndicate.capital();
-        if budget <= 0.0 {
+        let capital = syndicate.capital();
+        if capital <= 0.0 {
             return 0.0;
         }
-        let consumed = sample.net_portfolio_tail_loss(book, treaty, self.return_period);
-        ((budget - consumed) / budget).clamp(0.0, 1.0)
+        let requirement = self.capital_requirement_from(book, sample, treaty);
+        ((capital - requirement) / capital).clamp(0.0, 1.0)
     }
 }
 
@@ -3109,7 +3141,9 @@ impl GenomePopulation {
         SyndicateGenome {
             cat_model,
             exposure: ExposurePolicy {
-                solvency_fraction: jitter(c.exposure.solvency_fraction),
+                // The buffer never drops below Lloyd's own line: no member writes
+                // under its ECA.
+                buffer: jitter(c.exposure.buffer).max(1.0),
                 line_fraction: jitter(c.exposure.line_fraction),
                 ..c.exposure
             },
@@ -3125,7 +3159,6 @@ impl GenomePopulation {
             },
             distribution: DistributionParams {
                 payout_fraction: jitter(c.distribution.payout_fraction),
-                solvency_floor: jitter(c.distribution.solvency_floor),
             },
             herding_susceptibility: jitter(c.herding_susceptibility),
             target_line: jitter(c.target_line),
@@ -3269,7 +3302,7 @@ impl Inheritance {
         SyndicateGenome {
             cat_model,
             exposure: ExposurePolicy {
-                solvency_fraction: jitter(parent.exposure.solvency_fraction),
+                buffer: jitter(parent.exposure.buffer).max(1.0),
                 line_fraction: jitter(parent.exposure.line_fraction),
                 ..parent.exposure
             },
@@ -3286,7 +3319,6 @@ impl Inheritance {
             },
             distribution: DistributionParams {
                 payout_fraction: jitter(parent.distribution.payout_fraction),
-                solvency_floor: jitter(parent.distribution.solvency_floor),
             },
             herding_susceptibility: jitter(parent.herding_susceptibility),
             target_line: jitter(parent.target_line),
@@ -4098,10 +4130,10 @@ impl Market {
         self
     }
 
-    /// Scale the market's **capital endowment** — the founders' balances, the
-    /// entrant capital, and the distribution floor that is denominated in it — by a
-    /// common factor, leaving the insured cohort, the perils and every genome trait
-    /// untouched.
+    /// Scale the market's **capital endowment** — the founders' balances and the
+    /// entrant capital — by a common factor, leaving the insured cohort, the perils
+    /// and every genome trait untouched. The distribution floor is the syndicate's
+    /// capital requirement on its book, so it does not scale with the endowment.
     ///
     /// This is a scenario knob, not a phenomenon: it says how thickly the market is
     /// capitalised against the exposure it is asked to carry. The reference market
@@ -4110,12 +4142,10 @@ impl Market {
     pub fn with_capital_scale(mut self, scale: f64) -> Self {
         for (i, agent) in self.agents.iter_mut().enumerate() {
             agent.initial_capital *= scale;
-            agent.genome.distribution.solvency_floor *= scale;
             self.capitals[i] = Syndicate::with_capital(self.capitals[i].capital() * scale);
         }
         if let Some(supply) = self.capital_supply.as_mut() {
             supply.entrant_capital *= scale;
-            supply.population.centre.distribution.solvency_floor *= scale;
         }
         self
     }
@@ -4221,6 +4251,71 @@ impl Market {
         let n_brokers = self.brokers.len();
         for tm in self.territories.iter_mut() {
             tm.insureds = population.cohort(tm.insureds.len(), tm.territory, n_brokers, &mut rng);
+        }
+        self
+    }
+
+    /// A syndicate's **opening book**: its target line on every risk in the
+    /// market — what it would carry writing its own line on the whole cohort. The
+    /// book founding capital is sized against (see [`opening_requirement`]).
+    ///
+    /// [`opening_requirement`]: Self::opening_requirement
+    pub fn opening_book(&self, genome: &SyndicateGenome) -> NetBook {
+        NetBook {
+            lines: self
+                .territories
+                .iter()
+                .flat_map(|tm| {
+                    tm.insureds.iter().map(|insured| NetLine {
+                        territory: tm.territory,
+                        net_limit: genome.target_line * insured.asset.sum_insured,
+                    })
+                })
+                .collect(),
+        }
+    }
+
+    /// The **capital requirement on a syndicate's opening book**: Lloyd's 1.35 ×
+    /// its buffer × the 1-in-200 of its [`opening_book`](Self::opening_book) under
+    /// its own cat-model belief, gross (no programme is bought before the first
+    /// renewal). Read off believed years drawn on a fixed generator of their own,
+    /// so it consumes nothing from the market stream and the same genome on the
+    /// same market always opens at the same figure.
+    pub fn opening_requirement(&self, genome: &SyndicateGenome) -> f64 {
+        let book = self.opening_book(genome);
+        let mut rng = Rng::seeded(OPENING_BOOK_SEED);
+        let sample = TailSample::draw(
+            &genome.cat_model,
+            &book.zones(),
+            genome.exposure.tail_trials,
+            &mut rng,
+        );
+        genome
+            .exposure
+            .capital_requirement_from(&book, &sample, None)
+    }
+
+    /// Open every founder at its [`opening_requirement`](Self::opening_requirement),
+    /// and size the capital entry funds each new syndicate with by the same rule
+    /// for the population's central genome. Founding capital is then an initial
+    /// condition the rules set, not a figure in currency; the warm-up washes it
+    /// out. Apply after the insured population is drawn: the opening book is
+    /// written on it.
+    pub fn with_capital_at_opening_requirement(mut self) -> Self {
+        let founding: Vec<f64> = self
+            .agents
+            .iter()
+            .map(|a| self.opening_requirement(&a.genome))
+            .collect();
+        for (i, capital) in founding.into_iter().enumerate() {
+            self.agents[i].initial_capital = capital;
+            self.capitals[i] = Syndicate::with_capital(capital);
+        }
+        if let Some(centre) = self.capital_supply.map(|s| s.population.centre) {
+            let entrant = self.opening_requirement(&centre);
+            if let Some(supply) = self.capital_supply.as_mut() {
+                supply.entrant_capital = entrant;
+            }
         }
         self
     }
@@ -5108,9 +5203,21 @@ impl Market {
             // reads headroom. The result they read is the TOTAL return:
             // underwriting plus investment income, so a high-yield regime keeps
             // capital flowing out even when underwriting alone was thin.
+            // The floor is the syndicate's capital requirement on its book, read
+            // off the same believed years and the same net figure as its writing
+            // limit and its headroom.
+            let requirement = agent.genome.exposure.capital_requirement_from(
+                &agent.book,
+                &beliefs[i].exposure,
+                agent.treaty.as_ref().map(|t| &t.layer),
+            );
             for result in roll.closed {
-                let payout =
-                    distribution(capitals[i].capital(), result, &agent.genome.distribution);
+                let payout = distribution(
+                    capitals[i].capital(),
+                    result,
+                    requirement,
+                    &agent.genome.distribution,
+                );
                 if payout > 0.0 {
                     capitals[i].settle(payout);
                     total_distributions += payout;
@@ -5553,7 +5660,12 @@ pub fn demonstration_genome() -> SyndicateGenome {
         // `TailSample` (drawn once per syndicate per year), not by the trial count.
         exposure: ExposurePolicy {
             return_period: 200.0,
-            solvency_fraction: 0.45,
+            // The buffer's starting centre: 1.35 × 1.65 ≈ 2.23 × the 1-in-200,
+            // which is where the solvency fraction it replaces (0.45, a writing
+            // limit of 1 / 0.45 ≈ 2.22 × the 1-in-200) left the reference market
+            // writing, and inside Lloyd's market-wide 144–207% of SCR plus C11's
+            // allowance (§6). Calibration, not a domain figure.
+            buffer: 1.65,
             line_fraction: 0.5,
             tail_trials: 240,
         },
@@ -5571,7 +5683,6 @@ pub fn demonstration_genome() -> SyndicateGenome {
         },
         distribution: DistributionParams {
             payout_fraction: 0.5,
-            solvency_floor: 200.0,
         },
         herding_susceptibility: 0.5,
         // A Lloyd's-scale follower line: the lead writes twice this (see
@@ -5613,7 +5724,9 @@ pub fn demonstration_market(seed: u64) -> Market {
     let syndicates: Vec<SyndicateAgent> = appetites
         .iter()
         .enumerate()
-        .map(|(i, &a)| SyndicateAgent::new(FOUNDING_CAPITAL, genome_of(i, a)))
+        // Opening capital is set below, once the insured population the opening
+        // book is written on has been drawn.
+        .map(|(i, &a)| SyndicateAgent::new(0.0, genome_of(i, a)))
         .collect();
     let n = syndicates.len();
     let brokers = vec![
@@ -5663,7 +5776,8 @@ pub fn demonstration_market(seed: u64) -> Market {
         hurdle_return: 0.04,
         marginal_return_slope: 0.0002,
         formation_lag: 3,
-        entrant_capital: FOUNDING_CAPITAL,
+        // Set by the rule below: the central genome's opening requirement.
+        entrant_capital: 0.0,
         // The fallback prior, used only when nothing in the market is making
         // money: the mid-population genome, jittered across the founders' spread.
         population: GenomePopulation::new(genome_of(1, 0.5), 0.25),
@@ -5684,6 +5798,9 @@ pub fn demonstration_market(seed: u64) -> Market {
     // runs on its own generator, so a spread sweep moves the risks and nothing
     // else, and at zero spread the market is a homogeneous cohort.
     .with_insured_population(reference_insured_population(seed))
+    // Each founder opens at its requirement on its opening book, and entrants'
+    // fresh capital follows the same rule (*Capital lifecycle*).
+    .with_capital_at_opening_requirement()
 }
 
 /// The reference market's **insured population**: the population averages the
@@ -5725,9 +5842,10 @@ pub const BASELINE_YIELD: YieldProcess = YieldProcess {
     seed: 0x59_49_45_4C_44,
 };
 
-/// The capital a founding syndicate — and every later entrant — is endowed with in
-/// the demonstration market.
-const FOUNDING_CAPITAL: f64 = 280.0;
+/// The seed of the believed years an [opening requirement](Market::opening_requirement)
+/// is read off: fixed, so founding capital is a function of the genome and the
+/// market alone.
+const OPENING_BOOK_SEED: u64 = 0x0B_E2_B0_0C;
 
 // ============================================================================
 // The self-selection experiment (P9)
@@ -7235,7 +7353,7 @@ mod tests {
         // per-risk line limit.
         ExposurePolicy {
             return_period: 200.0,
-            solvency_fraction: 1_000.0, // huge: cat aggregate never binds here
+            buffer: 1.0, // with lines this small against capital, the requirement never binds here
             line_fraction: 0.1,
             tail_trials: 2_000,
         }
@@ -7273,6 +7391,65 @@ mod tests {
             policy.assess(&syndicate, &book, &model, within, &mut rng),
             UnderwritingDecision::Accept
         );
+    }
+
+    #[test]
+    fn a_syndicate_writes_only_while_capital_covers_its_capital_requirement() {
+        // The writing limit is Lloyd's rule times the syndicate's own buffer: a
+        // risk is accepted only if capital still covers 1.35 × buffer × the
+        // post-addition 1-in-200 net loss. A buffer of 1 writes exactly to
+        // Lloyd's 1.35; a larger buffer declines what the rule alone would allow.
+        let model = CatModel {
+            annual_frequency: 0.6,
+            min_damage_fraction: 0.02,
+            tail_alpha: 1.4,
+        };
+        let book = NetBook { lines: vec![] };
+        let candidate = NetLine {
+            territory: Territory(0),
+            net_limit: 50.0,
+        };
+        let mut rng = Rng::seeded(3);
+        let sample = TailSample::draw(&model, &[Territory(0)], 2_000, &mut rng);
+        let tail = sample.net_portfolio_tail_loss_with(&book, candidate, None, 200.0);
+        assert!(tail > 0.0, "the candidate carries a tail");
+        let policy = |buffer: f64| ExposurePolicy {
+            return_period: 200.0,
+            buffer,
+            line_fraction: 100.0, // the per-risk line never binds here
+            tail_trials: 2_000,
+        };
+        let decide = |buffer: f64, capital: f64| {
+            policy(buffer).assess_from(
+                &Syndicate::with_capital(capital),
+                &book,
+                &sample,
+                None,
+                candidate,
+            )
+        };
+        assert_eq!(LLOYDS_UPLIFT, 1.35);
+        // A buffer of 1: exactly Lloyd's 1.35.
+        assert_eq!(
+            decide(1.0, 1.35 * tail * 1.001),
+            UnderwritingDecision::Accept
+        );
+        assert_eq!(
+            decide(1.0, 1.35 * tail * 0.999),
+            UnderwritingDecision::Decline(DeclineReason::CatAggregate)
+        );
+        // A buffer of 1.5 takes the requirement to 1.35 × 1.5 × the tail.
+        assert_eq!(
+            decide(1.5, 1.35 * tail * 1.2),
+            UnderwritingDecision::Decline(DeclineReason::CatAggregate),
+            "the buffer declines a risk the rule alone would allow"
+        );
+        assert_eq!(
+            decide(1.5, 1.35 * 1.5 * tail * 1.001),
+            UnderwritingDecision::Accept
+        );
+        // The requirement itself is the figure the limit reads.
+        assert!((policy(1.5).capital_requirement(tail) - 1.35 * 1.5 * tail).abs() < 1e-9);
     }
 
     #[test]
@@ -7315,7 +7492,7 @@ mod tests {
         };
         let policy = ExposurePolicy {
             return_period: 200.0,
-            solvency_fraction: 0.5,
+            buffer: 1.0 / (LLOYDS_UPLIFT * 0.5),
             line_fraction: 0.5, // generous per-risk cap, so the cat aggregate binds first
             tail_trials: 4_000,
         };
@@ -8519,7 +8696,7 @@ mod tests {
         let model = cat_model();
         let policy = ExposurePolicy {
             return_period: 200.0,
-            solvency_fraction: 0.5,
+            buffer: 1.0 / (LLOYDS_UPLIFT * 0.5),
             line_fraction: 0.9,
             tail_trials: 4_000,
         };
@@ -9496,7 +9673,7 @@ mod tests {
         };
         let policy = ExposurePolicy {
             return_period: 200.0,
-            solvency_fraction: 0.5,
+            buffer: 1.0 / (LLOYDS_UPLIFT * 0.5),
             line_fraction: 0.5,
             tail_trials: 4_000,
         };
@@ -9523,7 +9700,7 @@ mod tests {
         };
         let policy = ExposurePolicy {
             return_period: 200.0,
-            solvency_fraction: 0.5,
+            buffer: 1.0 / (LLOYDS_UPLIFT * 0.5),
             line_fraction: 0.5,
             tail_trials: 4_000,
         };
@@ -9832,9 +10009,8 @@ mod tests {
         // capital accumulating without bound and lets the market re-soften.
         let params = DistributionParams {
             payout_fraction: 0.6,
-            solvency_floor: 100.0,
         };
-        let released = distribution(1_000.0, 200.0, &params);
+        let released = distribution(1_000.0, 200.0, 100.0, &params);
         assert!(
             (released - 120.0).abs() < 1e-9,
             "0.6 × 200 profit = 120, got {released}"
@@ -9847,52 +10023,65 @@ mod tests {
         // capital must absorb the loss, not be paid out.
         let params = DistributionParams {
             payout_fraction: 0.6,
-            solvency_floor: 100.0,
         };
         assert_eq!(
-            distribution(1_000.0, -50.0, &params),
+            distribution(1_000.0, -50.0, 100.0, &params),
             0.0,
             "a loss year distributes nothing"
         );
         assert_eq!(
-            distribution(1_000.0, 0.0, &params),
+            distribution(1_000.0, 0.0, 100.0, &params),
             0.0,
             "a break-even year distributes nothing"
         );
     }
 
     #[test]
-    fn an_impaired_syndicate_below_the_solvency_floor_rebuilds_before_distributing() {
-        // Even a profitable year releases nothing while capital sits below the
-        // solvency floor: the impaired syndicate rebuilds first.
+    fn distributions_are_suppressed_below_the_capital_requirement_and_allowed_above_it() {
+        // The floor is the syndicate's own capital requirement on its book, not a
+        // fixed amount: the same capital and the same profitable year distribute
+        // against a light book and are held back against a heavy one, which an
+        // impaired syndicate rebuilds before it pays anything out.
         let params = DistributionParams {
             payout_fraction: 0.6,
-            solvency_floor: 100.0,
         };
+        let policy = ExposurePolicy {
+            return_period: 200.0,
+            buffer: 1.5,
+            line_fraction: 1.0,
+            tail_trials: 2_000,
+        };
+        let capital = 300.0;
+        let light = policy.capital_requirement(100.0); // 1.35 × 1.5 × 100 = 202.5
+        let heavy = policy.capital_requirement(200.0); // 405, above the capital
+        assert!(
+            distribution(capital, 50.0, light, &params) > 0.0,
+            "above the requirement, profit is released"
+        );
         assert_eq!(
-            distribution(80.0, 200.0, &params),
+            distribution(capital, 50.0, heavy, &params),
             0.0,
-            "below the floor, profit is retained to rebuild"
+            "below the requirement, profit is retained to rebuild"
         );
     }
 
     #[test]
-    fn a_distribution_never_drives_capital_below_the_solvency_floor() {
+    fn a_distribution_never_drives_capital_below_the_capital_requirement() {
         // A thin-but-solvent syndicate with a big nominal profit only releases down
-        // to the floor — the payout is capped by the capital available above it.
+        // to its requirement — 100% of it, as at Lloyd's coming-into-line test.
         let params = DistributionParams {
             payout_fraction: 0.9,
-            solvency_floor: 100.0,
         };
-        // 0.9 × 500 = 450 desired, but only 120 − 100 = 20 sits above the floor.
-        let released = distribution(120.0, 500.0, &params);
+        let requirement = 100.0;
+        // 0.9 × 500 = 450 desired, but only 120 − 100 = 20 sits above the requirement.
+        let released = distribution(120.0, 500.0, requirement, &params);
         assert!(
             (released - 20.0).abs() < 1e-9,
-            "capped at the headroom above the floor, got {released}"
+            "capped at the capital above the requirement, got {released}"
         );
         assert!(
-            120.0 - released >= params.solvency_floor,
-            "capital never falls below the floor"
+            120.0 - released >= requirement,
+            "capital never falls below the requirement"
         );
     }
 
@@ -9951,7 +10140,7 @@ mod tests {
             },
             exposure: ExposurePolicy {
                 return_period: 200.0,
-                solvency_fraction: 0.6,
+                buffer: 1.0 / (LLOYDS_UPLIFT * 0.6),
                 line_fraction: 0.4,
                 tail_trials: 120,
             },
@@ -9969,7 +10158,6 @@ mod tests {
             },
             distribution: DistributionParams {
                 payout_fraction: 0.5,
-                solvency_floor: 200.0,
             },
             herding_susceptibility: 0.5,
             // A follower line; the lead writes twice it (`lead_line`), so the
@@ -11101,7 +11289,7 @@ mod tests {
         };
         let policy = ExposurePolicy {
             return_period: 200.0,
-            solvency_fraction: 0.6,
+            buffer: 1.0 / (LLOYDS_UPLIFT * 0.6),
             line_fraction: 0.6,
             tail_trials: 3_000,
         };
@@ -14647,7 +14835,7 @@ mod tests {
         let bias = -0.4;
         let policy = ExposurePolicy {
             return_period: 200.0,
-            solvency_fraction: 0.45,
+            buffer: 1.0 / (LLOYDS_UPLIFT * 0.45),
             line_fraction: 0.5,
             tail_trials: 200,
         };
@@ -14971,7 +15159,7 @@ mod tests {
         // figure is still there; it is simply not what the limit binds on.
         let policy = ExposurePolicy {
             return_period: 100.0,
-            solvency_fraction: 0.4,
+            buffer: 1.0 / (LLOYDS_UPLIFT * 0.4),
             line_fraction: 0.9,
             tail_trials: 300,
         };
@@ -16185,10 +16373,7 @@ mod tests {
             varies(|g| g.avt.headroom_responsiveness),
             parent.avt.headroom_responsiveness,
         );
-        within(
-            varies(|g| g.exposure.solvency_fraction),
-            parent.exposure.solvency_fraction,
-        );
+        within(varies(|g| g.exposure.buffer), parent.exposure.buffer);
         within(
             varies(|g| g.distribution.payout_fraction),
             parent.distribution.payout_fraction,
@@ -16347,6 +16532,89 @@ mod tests {
     }
 
     #[test]
+    fn the_buffer_is_jittered_across_the_population_and_never_below_lloyds_line() {
+        // The buffer is a genome trait: drawn across the population's spread
+        // like any other, and inherited with mutation. Lloyd's 1.35 is the floor
+        // under it, so no draw and no mutation takes a buffer below 1.
+        let mut rng = Rng::seeded(11);
+        let population = GenomePopulation::new(demonstration_genome(), 0.25);
+        let buffers: Vec<f64> = (0..200)
+            .map(|_| population.sample(&mut rng).exposure.buffer)
+            .collect();
+        let centre = demonstration_genome().exposure.buffer;
+        assert!(buffers.iter().any(|&b| b < centre) && buffers.iter().any(|&b| b > centre));
+
+        let on_the_line = SyndicateGenome {
+            exposure: ExposurePolicy {
+                buffer: 1.0,
+                ..demonstration_genome().exposure
+            },
+            ..demonstration_genome()
+        };
+        let population = GenomePopulation::new(on_the_line, 0.25);
+        let inheritance = Inheritance {
+            mutation_rate: 0.2,
+            selection_strength: 1.0,
+        };
+        for _ in 0..200 {
+            assert!(population.sample(&mut rng).exposure.buffer >= 1.0);
+            let child = inheritance.draw(&[(on_the_line, 0.1)], &population, &mut rng);
+            assert!(child.exposure.buffer >= 1.0);
+        }
+    }
+
+    #[test]
+    fn each_founder_opens_at_its_requirement_on_its_opening_book() {
+        // Founding capital is an initial condition, not a calibration: each
+        // founder opens at its own capital requirement on its opening book, and
+        // the capital entry funds a syndicate with follows the same rule for the
+        // population's central genome. No fixed currency figure remains.
+        let market = demonstration_market(3);
+        for i in 0..market.roster_size() {
+            let genome = market.genome(SyndicateId(i));
+            let requirement = market.opening_requirement(&genome);
+            assert!(requirement > 0.0);
+            assert_eq!(
+                market.capital(SyndicateId(i)),
+                requirement,
+                "founder {i} opens at its requirement"
+            );
+        }
+        let supply = market.capital_supply().expect("entry is wired");
+        assert_eq!(
+            supply.entrant_capital,
+            market.opening_requirement(&supply.population.centre),
+            "an entrant's fresh capital follows the same rule"
+        );
+    }
+
+    #[test]
+    fn the_opening_requirement_scales_with_the_buffer_and_the_target_line() {
+        // The opening book is the founder's target line on every risk in the
+        // market, so a wider line needs more capital, and the requirement on it is
+        // Lloyd's 1.35 × the founder's own buffer × its 1-in-200.
+        let market = demonstration_market(3);
+        let base = demonstration_genome();
+        let at = |buffer: f64, target_line: f64| {
+            market.opening_requirement(&SyndicateGenome {
+                exposure: ExposurePolicy {
+                    buffer,
+                    ..base.exposure
+                },
+                target_line,
+                ..base
+            })
+        };
+        let one = at(1.0, 0.1);
+        assert!((at(2.0, 0.1) - 2.0 * one).abs() < 1e-9 * one);
+        assert!(at(1.0, 0.2) > one, "a wider line needs more capital");
+        let book = market.opening_book(&base);
+        let total: f64 = book.lines.iter().map(|l| l.net_limit).sum();
+        let tiv: f64 = market.insureds().map(|i| i.asset.sum_insured).sum();
+        assert!((total - base.target_line * tiv).abs() < 1e-9 * tiv);
+    }
+
+    #[test]
     fn the_reference_market_evolves_its_genome_by_default() {
         // The configuration both slow genome tests below rest on, kept in the
         // fast lane so it blocks: entry inherits from survivors (P12).
@@ -16389,7 +16657,7 @@ mod tests {
             ("herding susceptibility", |g| g.herding_susceptibility),
             ("target line", |g| g.target_line),
             ("payout fraction", |g| g.distribution.payout_fraction),
-            ("solvency fraction", |g| g.exposure.solvency_fraction),
+            ("buffer", |g| g.exposure.buffer),
         ];
 
         let track = |inheritance| {

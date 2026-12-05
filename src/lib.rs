@@ -596,10 +596,15 @@ pub const CENTRAL_FUND_RATE: f64 = 0.0038;
 /// zero floor is that member failing its cash call, and the fund pays the
 /// shortfall on its in-force layers. It is financed by a levy on every
 /// syndicate's gross written premium and pays out up to its balance: what it
-/// cannot meet is reported as unpaid, never borrowed.
+/// cannot meet is reported as unpaid, never borrowed. It keeps the year's
+/// payments and unpaid claims: what it receives after running dry meets those
+/// claims when the year closes ([`CentralFund::close_year`]), before it refills
+/// the balance.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct CentralFund {
     balance: f64,
+    paid: f64,
+    unpaid: f64,
 }
 
 /// What the Central Fund paid against a shortfall, and what it could not.
@@ -612,12 +617,33 @@ pub struct FundPayment {
 impl CentralFund {
     /// A fund holding `balance`.
     pub fn with_balance(balance: f64) -> Self {
-        CentralFund { balance }
+        CentralFund {
+            balance,
+            paid: 0.0,
+            unpaid: 0.0,
+        }
     }
 
     /// The fund's current balance.
     pub fn balance(&self) -> f64 {
         self.balance
+    }
+
+    /// What the fund has paid on members' claims this year.
+    pub fn paid(&self) -> f64 {
+        self.paid
+    }
+
+    /// The members' claims the fund has left unpaid this year.
+    pub fn unpaid(&self) -> f64 {
+        self.unpaid
+    }
+
+    /// Open a year: its payments and unpaid claims start from zero. A claim
+    /// left unpaid in an earlier year stays a reading of that year.
+    pub fn open_year(&mut self) {
+        self.paid = 0.0;
+        self.unpaid = 0.0;
     }
 
     /// Credit the levy on `gross_written_premium` at `rate`, returning it.
@@ -639,10 +665,32 @@ impl CentralFund {
     pub fn meet(&mut self, shortfall: f64) -> FundPayment {
         let paid = shortfall.min(self.balance).max(0.0);
         self.balance -= paid;
-        FundPayment {
-            paid,
-            unpaid: shortfall.max(0.0) - paid,
-        }
+        let unpaid = shortfall.max(0.0) - paid;
+        self.paid += paid;
+        self.unpaid += unpaid;
+        FundPayment { paid, unpaid }
+    }
+
+    /// A member rescued net of its recovery (see [`recover_net`]) returns the
+    /// `advanced` the fund paid on its claims this year, which comes off the
+    /// year's payments, and has met its own `unpaid_met` claims, which come off
+    /// the year's unpaid. The pro-rata split of a payment between subscribers
+    /// can leave rounding residue: neither goes below zero.
+    pub fn repay(&mut self, advanced: f64, unpaid_met: f64) {
+        let advanced = advanced.max(0.0);
+        self.balance += advanced;
+        self.paid = (self.paid - advanced).max(0.0);
+        self.unpaid = (self.unpaid - unpaid_met.max(0.0)).max(0.0);
+    }
+
+    /// Close the year: meet the claims left unpaid this year out of what the
+    /// fund received after it ran dry (a rescued member's repayment, a
+    /// release), so a year never closes with a balance beside unpaid claims.
+    /// Returns what it met.
+    pub fn close_year(&mut self) -> FundPayment {
+        let owed = self.unpaid;
+        self.unpaid = 0.0;
+        self.meet(owed)
     }
 }
 
@@ -4497,10 +4545,10 @@ impl Market {
             last_lines,
             central_fund,
         } = self;
-        // The Central Fund's year: what it levied, paid and could not pay.
+        // The Central Fund's year: what it levied and received here; what it
+        // paid and could not pay, the fund keeps itself.
+        central_fund.open_year();
         let mut fund_levy = 0.0f64;
-        let mut fund_paid = 0.0f64;
-        let mut fund_unpaid = 0.0f64;
         let mut fund_released = 0.0f64;
         let expense_ratio = *expense_ratio;
         let panel_size = *panel_size;
@@ -5053,8 +5101,6 @@ impl Market {
                     let settlements = layer.absorb_year(&cat_events, si, capitals);
                     cat_losses += settlements.iter().map(EventSettlement::owed).sum::<f64>();
                     let payment = central_fund.meet(shortfall_of(&settlements));
-                    fund_paid += payment.paid;
-                    fund_unpaid += payment.unpaid;
                     attribute_shortfall(&settlements, &layer.panel, payment, agents);
                     fund_released +=
                         central_fund.receive(reinstatement_release(&settlements, &layer.panel));
@@ -5095,8 +5141,6 @@ impl Market {
                     attritional_losses += settlement.owed();
                     let payment =
                         central_fund.meet(shortfall_of(std::slice::from_ref(&settlement)));
-                    fund_paid += payment.paid;
-                    fund_unpaid += payment.unpaid;
                     attribute_shortfall(
                         std::slice::from_ref(&settlement),
                         &layer.panel,
@@ -5170,10 +5214,7 @@ impl Market {
                     agent.fund_advanced,
                     agent.fund_unpaid,
                 );
-                central_fund.receive(net.repaid_to_fund);
-                // The pro-rata split can leave rounding residue: never below zero.
-                fund_paid = (fund_paid - net.repaid_to_fund).max(0.0);
-                fund_unpaid = (fund_unpaid - net.unpaid_met).max(0.0);
+                central_fund.repay(net.repaid_to_fund, net.unpaid_met);
                 fund_released += central_fund.receive(net.release);
             }
             agent.settle_net_incurred();
@@ -5306,6 +5347,10 @@ impl Market {
                 solvent_opening_requirement += agent.opening_requirement;
             }
         }
+        // The fund's last receipt of the year is in: what it received after
+        // running dry meets the year's unpaid claims before it stays in the
+        // balance (#173).
+        central_fund.close_year();
 
         // --- Reinsurers roll -------------------------------------------------
         // The same year-end the primaries just went through, on the same code: the
@@ -5469,8 +5514,8 @@ impl Market {
             band_renewal,
             central_fund_balance: central_fund.balance(),
             central_fund_levy: fund_levy,
-            central_fund_payments: fund_paid,
-            central_fund_unpaid: fund_unpaid,
+            central_fund_payments: central_fund.paid(),
+            central_fund_unpaid: central_fund.unpaid(),
             central_fund_releases: fund_released,
             solvent_capital,
             solvent_tail_loss,
@@ -15844,6 +15889,51 @@ mod tests {
     }
 
     #[test]
+    fn a_net_rescues_repayment_meets_the_years_unpaid_claims_before_refilling_the_fund() {
+        // #173: A fails on gross claims and the fund advances its whole balance;
+        // B fails later in the year and the dry fund leaves 50 of its claims
+        // unpaid. At year-end A's recovery rescues it, and the 30 it repays goes
+        // to B's unpaid claims, not to the balance: the year closes with 30 paid
+        // (B's, A's advance reversed), 20 unpaid and the fund dry.
+        let mut fund = CentralFund::with_balance(30.0);
+        fund.open_year();
+        let a = fund.meet(30.0);
+        assert!((a.paid - 30.0).abs() < 1e-12);
+        let b = fund.meet(50.0);
+        assert!((b.unpaid - 50.0).abs() < 1e-12);
+        let mut cedent_a = Syndicate::with_capital(100.0);
+        cedent_a.settle(130.0);
+        let net = recover_net(&mut cedent_a, true, 60.0, a.paid, a.unpaid);
+        assert!(cedent_a.is_solvent(), "A survives net of its recovery");
+        fund.repay(net.repaid_to_fund, net.unpaid_met);
+        fund.close_year();
+        assert!((fund.paid() - 30.0).abs() < 1e-12, "paid {}", fund.paid());
+        assert!(
+            (fund.unpaid() - 20.0).abs() < 1e-12,
+            "unpaid {}",
+            fund.unpaid()
+        );
+        assert!(fund.balance().abs() < 1e-12, "the fund stays dry");
+
+        // A repayment beyond the year's unpaid claims meets them all and
+        // refills the balance with the rest. Here A itself was left 10 unpaid,
+        // which its recovery meets directly, and B 15.
+        let mut fund = CentralFund::with_balance(30.0);
+        fund.open_year();
+        let a = fund.meet(40.0);
+        let b = fund.meet(15.0);
+        assert!((a.unpaid - 10.0).abs() < 1e-12 && (b.unpaid - 15.0).abs() < 1e-12);
+        let mut cedent_a = Syndicate::with_capital(100.0);
+        cedent_a.settle(140.0);
+        let net = recover_net(&mut cedent_a, true, 60.0, a.paid, a.unpaid);
+        fund.repay(net.repaid_to_fund, net.unpaid_met);
+        fund.close_year();
+        assert!((fund.paid() - 15.0).abs() < 1e-12, "paid {}", fund.paid());
+        assert!(fund.unpaid().abs() < 1e-12, "unpaid {}", fund.unpaid());
+        assert!((fund.balance() - 15.0).abs() < 1e-12);
+    }
+
+    #[test]
     fn the_running_market_tests_a_cedents_floor_net_of_its_recoveries() {
         // S10's stressed market (thin capital, a shared optimistic belief) puts
         // founders on the floor. Give every primary an aggregate treaty from
@@ -15888,6 +15978,40 @@ mod tests {
                 r.year
             );
         }
+    }
+
+    #[test]
+    fn a_reinsured_stressed_market_leaves_claims_unpaid_only_once_the_fund_is_dry() {
+        // #173: the shared-reinsurer market puts primaries on the floor in cat
+        // years, some rescued net of their recoveries and some not, with a fund
+        // too young to meet every shortfall. What the fund receives after it ran
+        // dry (a rescued cedent's repayment, a failed one's release) meets the
+        // year's unpaid claims before it refills the balance, so no year closes
+        // with a balance beside unpaid claims. Seeds 6 to 8 each have such a
+        // year (6's year 1, 8's year 0) with treaties priced from year 0 (#177);
+        // seed 5's year 2 was the case before that.
+        let mut dry_years_with_recoveries = 0;
+        for seed in 6..=8 {
+            let reports = shared_reinsurer_market(seed, 1.0).run(10);
+            for r in &reports {
+                if r.central_fund_unpaid > 0.0 {
+                    assert!(
+                        r.central_fund_balance < 1e-9,
+                        "seed {seed} year {}: unpaid {} beside a balance of {}",
+                        r.year,
+                        r.central_fund_unpaid,
+                        r.central_fund_balance
+                    );
+                    if r.reinsurance_recoveries > 0.0 && r.central_fund_releases > 0.0 {
+                        dry_years_with_recoveries += 1;
+                    }
+                }
+            }
+        }
+        assert!(
+            dry_years_with_recoveries > 0,
+            "the fund runs dry in a year some cedent recovers and the fund receives a release"
+        );
     }
 
     /// A market whose shared reinsurers fail in the running engine: primaries

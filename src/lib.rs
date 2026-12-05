@@ -3655,8 +3655,8 @@ pub struct YearReport {
     /// year's bound placements (1.0 = priced exactly at the technical floor).
     pub rate_index: f64,
     /// The **combined ratio** on §6's definition: the loss ratio plus the expense
-    /// ratio, both over net earned premium — the headline whose bimodality
-    /// (benign vs cat years) is the cycle diagnostic. §6's NEP is gross written
+    /// ratio, both over net earned premium — the headline whose split between
+    /// major-cat and benign years is the cycle diagnostic. §6's NEP is gross written
     /// premium less outward reinsurance ceded, so the expenses (the expense
     /// ratio on what the insureds paid) are a cost read against it, not a
     /// deduction from it: NEP is `premium_net_of_expenses` with the expenses added back.
@@ -12400,7 +12400,7 @@ mod tests {
         2024, 2025, 2026, 2027, 2028, 2029, 2030, 2031, 2032, 2033, 2034, 2035,
     ];
     /// The reference seed of the panel: the one the single-trajectory reads
-    /// (hard/soft phase, AvT swing, combined-ratio bimodality) are taken on.
+    /// (hard/soft phase, AvT swing, cat years above benign years) are taken on.
     const CYCLE_REFERENCE_SEED: u64 = CYCLE_SEEDS[0];
     pub(crate) const CYCLE_YEARS: usize = 80;
 
@@ -12415,10 +12415,10 @@ mod tests {
 
     /// Reads P1.1 and P1.2 (`docs/system-design/end-state.md`).
     #[test]
-    fn slow_a_multi_decade_run_oscillates_in_rate_and_is_combined_ratio_bimodal() {
-        // Over decades the market rate oscillates on a multi-year cycle and the
-        // combined ratio is bimodal — benign years cluster low, cat years spike
-        // high. Both emerge purely from the population of local AvT rules
+    fn slow_a_multi_decade_run_oscillates_in_rate_and_runs_cat_years_above_benign() {
+        // Over decades the market rate oscillates on a multi-year cycle, and the
+        // major-cat years run a higher combined ratio than the benign years.
+        // Both emerge purely from the population of local AvT rules
         // colliding with the true loss process; nothing here is hardcoded. Eighty
         // years gives a multi-year oscillation room to repeat several times.
         //
@@ -12451,7 +12451,7 @@ mod tests {
         let oscillating = crossings.iter().filter(|&&c| c >= 3).count();
         let mut p1_1 = Reader::new(
             "P1.1",
-            "slow_a_multi_decade_run_oscillates_in_rate_and_is_combined_ratio_bimodal",
+            "slow_a_multi_decade_run_oscillates_in_rate_and_runs_cat_years_above_benign",
             Rule::TestLine,
             &CYCLE_SEEDS,
             CYCLE_YEARS,
@@ -12496,11 +12496,11 @@ mod tests {
         let rate: Vec<f64> = reports.iter().map(|r| r.rate_index).collect();
         let mut p1_2 = Reader::new(
             "P1.2",
-            "slow_a_multi_decade_run_oscillates_in_rate_and_is_combined_ratio_bimodal",
+            "slow_a_multi_decade_run_oscillates_in_rate_and_runs_cat_years_above_benign",
             Rule::TestLine,
             &[CYCLE_REFERENCE_SEED],
             CYCLE_YEARS,
-            "the reference seed's rate index, mean AvT and combined ratio (one seed: no interval)",
+            "the reference seed's rate index, mean AvT and mean combined ratio by major-cat and benign years (one seed: no interval)",
         );
 
         // A hard phase (rate above the technical floor) AND a soft phase (rate
@@ -12528,25 +12528,25 @@ mod tests {
             avt_lo < 0.85,
         );
 
-        // Combined-ratio bimodality: a distinct minority of cat years that spike
-        // well above unity. The combined ratio is on §6's definition (loss ratio
-        // plus expense ratio), so P1.2 asks nothing of the benign mode's level:
-        // §6 puts it near unity, and C6 reads it. The median is reported only.
-        let mut crs: Vec<f64> = reports.iter().map(|r| r.combined_ratio).collect();
-        crs.sort_by(|a, b| a.partial_cmp(b).unwrap());
-        let median_cr = crs[crs.len() / 2];
-        let max_cr = *crs.last().unwrap();
-        let cat_years = crs.iter().filter(|&&c| c > 1.0).count();
+        // The run's major-cat years have a higher mean combined ratio than its
+        // benign years, on the end state's split (*Major-cat and benign years*).
+        // Lloyd's property class runs 101.4% against 73.8% gross (§6), and its
+        // two kinds of year overlap, so P1.2 asks for the ordering, not two
+        // humps or a peak; C6 and C7 read the levels.
+        let years: Vec<calibration::CalibrationYear> = reports
+            .iter()
+            .map(calibration::CalibrationYear::from)
+            .collect();
+        let cat_cr = calibration::combined_ratio(&years, calibration::Years::MajorCat);
+        let benign_cr = calibration::combined_ratio(&years, calibration::Years::Benign);
         let mut p1_2 = p1_2.note(&format!(
-            "the median combined ratio is {median_cr:.4} (reported, not a clause)"
+            "mean combined ratio: major-cat years {cat_cr:.4}, benign years {benign_cr:.4}"
         ));
         p1_2.check(
-            format!("the maximum combined ratio {max_cr:.4} > 1.5"),
-            max_cr > 1.5,
-        );
-        p1_2.check(
-            format!("{cat_years} of {CYCLE_YEARS} years run above 1.0 (between 4 and 24)"),
-            (4..=24).contains(&cat_years),
+            format!(
+                "the major-cat years' mean combined ratio {cat_cr:.4} > the benign years' {benign_cr:.4}"
+            ),
+            cat_cr > benign_cr,
         );
         p1_2.record();
     }
@@ -14129,7 +14129,9 @@ mod tests {
         (amplitude, period)
     }
 
-    /// Reads P1.4 (`docs/system-design/end-state.md`).
+    /// Reads P1.4 (`docs/system-design/end-state.md`), an exploration: no source
+    /// shows the yield regime setting the cycle's period or swing at Lloyd's, so
+    /// it reads shown or not shown, never support for a Lloyd's phenomenon.
     #[test]
     fn slow_a_high_yield_regime_lengthens_and_damps_the_cycle_against_a_low_yield_one() {
         // The yield regime's effect on the cycle, CONTROLLED: the reference market,
@@ -14184,7 +14186,8 @@ mod tests {
             50,
             "mean AvT, 3% yield less 0%, per seed (period and amplitude are in the lines)",
         )
-        .per_seed(&avt);
+        .per_seed(&avt)
+        .exploration();
         reader.direction("mean AvT, 3% less 0%", &avt, Sign::Negative);
         reader.direction("period, 3% less 0%", &period, Sign::Positive);
         reader.direction("amplitude, 3% less 0%", &amplitude, Sign::Negative);

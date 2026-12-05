@@ -245,9 +245,9 @@ pub fn on_each_seed(
 }
 
 /// One clause of a line counted across a panel rather than checked on each
-/// seed, as S10's entry preconditions are: it held on the seeds in `held`, and
-/// holds as a whole if they number at least `at_least`. The returned line names
-/// the count, the line and the seeds of `panel` it missed on.
+/// seed, as S10's path is: it held on the seeds in `held`, and holds as a
+/// whole if they number at least `at_least`. The returned line names the
+/// count, the line and the seeds of `panel` it held on, in panel order.
 /// Pass it to [`Reader::check_precondition`] or [`Reader::check`].
 pub fn on_enough_seeds(
     clause: &str,
@@ -255,23 +255,19 @@ pub fn on_enough_seeds(
     held: &[u64],
     at_least: usize,
 ) -> (String, bool) {
-    let count = panel.iter().filter(|s| held.contains(s)).count();
-    let missed: Vec<u64> = panel
-        .iter()
-        .copied()
-        .filter(|s| !held.contains(s))
-        .collect();
-    let missed = if missed.is_empty() {
-        "none".to_string()
+    let on: Vec<u64> = panel.iter().copied().filter(|s| held.contains(s)).collect();
+    let seeds = if on.is_empty() {
+        "on no seed".to_string()
     } else {
-        format!("{missed:?}")
+        format!("on seeds {on:?}")
     };
     (
         format!(
-            "{clause}: on {count} of {} seeds (line: at least {at_least}); missed on {missed}",
+            "{clause} on {} of {} (line: at least {at_least}), {seeds}",
+            on.len(),
             panel.len()
         ),
-        count >= at_least,
+        on.len() >= at_least,
     )
 }
 
@@ -1208,29 +1204,29 @@ mod tests {
     }
 
     #[test]
-    fn a_clause_counted_across_the_panel_holds_on_enough_seeds_and_names_those_that_missed() {
-        // S10's entry preconditions: entry lifted solvent capacity on N of 12
-        // seeds, read against a line of at least 9.
+    fn a_clause_counted_across_the_panel_holds_on_enough_seeds_and_names_those_it_held_on() {
+        // S10's path: it runs end to end on N of 12 seeds, read against a
+        // line of at least 3, naming the seeds that ran it.
         let panel = [1, 2, 3, 4];
-        let (line, holds) = on_enough_seeds("entry writes", &panel, &[1, 2, 4], 3);
+        let (line, holds) = on_enough_seeds("the path runs end to end", &panel, &[1, 2, 4], 3);
         assert!(holds);
         assert_eq!(
             line,
-            "entry writes: on 3 of 4 seeds (line: at least 3); missed on [3]"
+            "the path runs end to end on 3 of 4 (line: at least 3), on seeds [1, 2, 4]"
         );
 
-        let (line, holds) = on_enough_seeds("entry writes", &panel, &[2, 4], 3);
+        let (line, holds) = on_enough_seeds("the path runs end to end", &panel, &[4, 2], 3);
         assert!(!holds);
         assert_eq!(
             line,
-            "entry writes: on 2 of 4 seeds (line: at least 3); missed on [1, 3]"
+            "the path runs end to end on 2 of 4 (line: at least 3), on seeds [2, 4]"
         );
 
-        let (line, holds) = on_enough_seeds("entry writes", &panel, &panel, 3);
-        assert!(holds);
+        let (line, holds) = on_enough_seeds("the path runs end to end", &panel, &[], 3);
+        assert!(!holds);
         assert_eq!(
             line,
-            "entry writes: on 4 of 4 seeds (line: at least 3); missed on none"
+            "the path runs end to end on 0 of 4 (line: at least 3), on no seed"
         );
     }
 
@@ -1731,6 +1727,29 @@ Coverage map **#10**. **P10.** Rate on line falls with attachment.
             let h = hs.iter().find(|h| h.id == id).unwrap();
             assert!(!h.exploration, "{id} stays a hypothesis");
         }
+    }
+
+    #[test]
+    fn the_register_lists_p9_2_as_retired_under_its_exploration_as_it_does_p2_p7_and_p11() {
+        // P9.2 is retired under P9, an exploration: its row says retired, not
+        // "exploration: …", and a stale reading of it is neither read nor an orphan.
+        let design = include_str!("../docs/system-design/end-state.md");
+        let dir = fixture_dir("retired-p9-2");
+        for id in ["P2", "P9.2"] {
+            let mut stale = panel_reader().reading("abc");
+            stale.hypothesis = id.to_string();
+            std::fs::write(dir.join(format!("{id}.json")), stale.to_json()).unwrap();
+        }
+        let table = register(design, &dir).expect("the register derives");
+        for id in ["P2", "P7", "P9.2", "P11"] {
+            let row = table
+                .lines()
+                .find(|r| r.contains(&format!("| {id} |")))
+                .unwrap_or_else(|| panic!("no row for {id}: {table}"));
+            assert!(row.contains(&format!("| {id} | retired |")), "{row}");
+        }
+        assert!(!table.contains("(not in the design)"), "{table}");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     fn fixture_dir(name: &str) -> PathBuf {

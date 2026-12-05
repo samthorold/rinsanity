@@ -8034,11 +8034,19 @@ mod tests {
         // never counted solvent again and never writes again.
         let mut released = Syndicate::with_capital(0.0);
         apply_to_capital(&mut released, -250.0); // favourable development
-        assert_eq!(released.capital(), 0.0, "a release stays off the floor");
+        assert_eq!(
+            released.capital(),
+            0.0,
+            "a favourable development leaves it on the floor"
+        );
 
         let mut earning = Syndicate::with_capital(0.0);
         earning.credit(40.0); // investment income on its float
-        assert_eq!(earning.capital(), 0.0, "income stays off the floor");
+        assert_eq!(
+            earning.capital(),
+            0.0,
+            "investment income leaves it on the floor"
+        );
 
         let roster = vec![Syndicate::with_capital(1_000.0), released, earning];
         assert_eq!(
@@ -12677,9 +12685,9 @@ mod tests {
     /// S10's path in `market` over `years`. Exact clauses are what must hold
     /// on any run (the floor is absorbing, runoff writes nothing, each
     /// insolvency is counted once, the roster is founders plus entrants, the
-    /// year counts each founder that hits the floor); the rest are preconditions that the run exercised the path (a
-    /// founder reaches the floor, some capacity survives, entry follows and
-    /// writes). Returns with them how many founders the first shock put on the
+    /// year counts each founder that hits the floor); the rest are
+    /// preconditions that the run exercised the path (a founder reaches the
+    /// floor, some capacity survives, entry follows and writes). Returns with them how many founders the first shock put on the
     /// floor (zero if none reached it).
     fn s10_path(mut market: Market, years: usize) -> (usize, Vec<Clause>) {
         let founders = market.roster_size();

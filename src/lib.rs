@@ -5941,21 +5941,6 @@ pub const BASELINE_YIELD: YieldProcess = YieldProcess {
 /// market alone.
 const OPENING_BOOK_SEED: u64 = 0x0B_E2_B0_0C;
 
-/// [`Market::opening_book`] on the market's `territories`.
-fn opening_book_on(territories: &[TerritoryMarket], genome: &SyndicateGenome) -> NetBook {
-    NetBook {
-        lines: territories
-            .iter()
-            .flat_map(|tm| {
-                tm.insureds.iter().map(|insured| NetLine {
-                    territory: tm.territory,
-                    net_limit: genome.target_line * insured.asset.sum_insured,
-                })
-            })
-            .collect(),
-    }
-}
-
 /// [`Market::opening_requirement`] on the market's `territories`.
 fn opening_requirement_on(territories: &[TerritoryMarket], genome: &SyndicateGenome) -> f64 {
     let book = opening_book_on(territories, genome);

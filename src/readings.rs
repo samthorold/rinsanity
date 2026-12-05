@@ -1644,7 +1644,7 @@ Coverage map **#10**. **P10.** Rate on line falls with attachment.
         let hs = hypotheses_in(design);
         let ids: Vec<&str> = hs.iter().map(|h| h.id.as_str()).collect();
         for id in [
-            "S1", "S9", "S10", "C1", "C8", "P1", "P1.4", "P6.2", "P9.3", "P14.1",
+            "S1", "S9", "S10", "C1", "C8", "P1", "P1.4", "P6.2", "P6.3", "P9.3", "P14.1",
         ] {
             assert!(ids.contains(&id), "{id} missing from {ids:?}");
         }

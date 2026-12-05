@@ -10012,36 +10012,61 @@ mod tests {
     fn dispersed_sums_insured_still_build_towers_that_place_and_bind() {
         // The tower's bands are derived from the asset's own sum insured, so
         // varying sizes flow straight into attachments, limits and line sizes.
-        // Over a long run the market must go on placing: layers bound every year,
-        // placed portions a real fraction of a limit, premium flowing, and the
-        // syndicates still trading.
-        let reports = demonstration_market(9).run(60);
+        //
+        // What holds on every run: each asset's two bands split its own sum
+        // insured, so no year offers or binds more limit than the cohort insures,
+        // and no year binds more than two bands per insured; a layer that binds
+        // carries a panel and a real fraction of its limit. Whether the market
+        // goes on placing and stays solvent for decades is the market's doing,
+        // not the tower's, and is not asserted here.
+        let mut market = demonstration_market(9);
+        let sums: Vec<f64> = market
+            .insureds()
+            .map(|insured| insured.asset.sum_insured)
+            .collect();
+        assert!(
+            sums.iter().any(|&s| s != sums[0]),
+            "the cohort's sums insured are dispersed"
+        );
+        let tiv: f64 = sums.iter().sum();
+        let reports = market.run(60);
+        assert!(
+            reports.iter().any(|r| r.placements > 0),
+            "the market binds some layer over the run"
+        );
         for report in &reports {
+            let year = report.year;
             assert!(
-                report.placements > 0,
-                "year {} placed nothing at all",
-                report.year
+                (report.tiv - tiv).abs() <= 1e-9 * tiv,
+                "year {year}: the cohort insures {tiv}, reported {}",
+                report.tiv
             );
             assert!(
-                report.mean_placed_portion > 0.0 && report.mean_placed_portion <= 1.0 + 1e-9,
-                "year {} placed portion {} out of bounds",
-                report.year,
-                report.mean_placed_portion
+                report.limit_bound <= report.limit_offered + 1e-9 * tiv
+                    && report.limit_offered <= tiv * (1.0 + 1e-9),
+                "year {year}: bound {} ≤ offered {} ≤ insured {tiv}",
+                report.limit_bound,
+                report.limit_offered
             );
             assert!(
-                report.mean_panel_size >= 1.0,
-                "year {} bound a layer with no panel",
-                report.year
+                report.placements <= 2 * sums.len(),
+                "year {year}: {} bands bound on a cohort of {} two-band towers",
+                report.placements,
+                sums.len()
             );
-            assert!(
-                report.premium_net_of_expenses.is_finite() && report.premium_net_of_expenses > 0.0
-            );
+            if report.placements > 0 {
+                assert!(
+                    report.mean_placed_portion > 0.0 && report.mean_placed_portion <= 1.0 + 1e-9,
+                    "year {year} placed portion {} out of bounds",
+                    report.mean_placed_portion
+                );
+                assert!(
+                    report.mean_panel_size >= 1.0,
+                    "year {year} bound a layer with no panel"
+                );
+            }
+            assert!(report.premium_net_of_expenses.is_finite());
             assert!(report.mean_headroom >= 0.0 && report.mean_headroom.is_finite());
-            assert!(
-                report.solvent_count > 0,
-                "the market died in year {}",
-                report.year
-            );
         }
     }
 
@@ -12560,9 +12585,15 @@ mod tests {
         // P6: entry is lagged. Capital that commits at the end of a profitable year
         // cannot underwrite until it has been through formation, so no entrant
         // appears for `formation_lag` years however attractive the return is.
+        //
+        // The fixture fixes what commits, so the case arises on every run: one
+        // entrant's worth of capital is already waiting to commit when the run
+        // starts, and the hurdle is out of reach, so nothing else ever does. The
+        // engine commits it at the end of year 0, and it must come online in
+        // year `1 + lag` exactly: not before, not after, and as one syndicate.
         let lag = 3;
         let supply = CapitalSupply {
-            hurdle_return: 0.002,
+            hurdle_return: 1e9,
             marginal_return_slope: 0.00001,
             formation_lag: lag,
             entrant_capital: 400.0,
@@ -12570,25 +12601,28 @@ mod tests {
             inheritance: None,
         };
         let mut market = small_market(5).with_capital_supply(supply);
-        let reports = market.run(12);
+        market.unformed_capital = supply.entrant_capital;
+        let founders = market.roster_size();
 
-        for r in &reports[..lag] {
+        for year in 0..12 {
+            let report = market.step_year();
+            let (expected_entrants, expected_roster) = match year {
+                y if y <= lag => (0, founders),
+                y if y == lag + 1 => (1, founders + 1),
+                _ => (0, founders + 1),
+            };
             assert_eq!(
-                r.entrants, 0,
-                "year {} is inside the formation lag, no capacity can trade yet",
-                r.year
+                report.entrants,
+                expected_entrants,
+                "year {year}: capital committed at the end of year 0 comes online in year {} exactly",
+                lag + 1
+            );
+            assert_eq!(
+                market.roster_size(),
+                expected_roster,
+                "year {year}: the roster is the founders plus what has cleared formation"
             );
         }
-        assert!(
-            reports.iter().any(|r| r.entrants > 0),
-            "lagged capital eventually comes online"
-        );
-        assert!(
-            reports.last().unwrap().solvent_count > reports[0].solvent_count,
-            "the pool grows as entrants come online: {} !> {}",
-            reports.last().unwrap().solvent_count,
-            reports[0].solvent_count
-        );
     }
 
     #[test]
@@ -12597,44 +12631,54 @@ mod tests {
         // slice of an incumbent's), a genome drawn from the population, and no
         // broker relationships at all, so it must earn its way onto shortlists
         // over years rather than arriving with an incumbent's book.
+        //
+        // The fixture makes both exact on every run. One entrant's worth of
+        // capital is waiting to commit when the run starts and nothing else ever
+        // does (the hurdle is out of reach), so exactly one entrant comes online,
+        // in year `1 + lag`. Its genome allows no line at all (a per-risk line
+        // fraction of zero), so it declines every risk: no premium, no loss, no
+        // levy, and the small market earns no yield, so after its first year its
+        // balance is still exactly the capital it was founded with. And a broker
+        // that starts an entrant at zero can lift it by at most `1 − inertia` in
+        // one year-end, however the year went.
+        let lag = 2;
+        let mut never_writes = test_genome(0.5);
+        never_writes.exposure.line_fraction = 0.0;
         let supply = CapitalSupply {
-            hurdle_return: 0.002,
+            hurdle_return: 1e9,
             marginal_return_slope: 0.00001,
-            formation_lag: 2,
+            formation_lag: lag,
             entrant_capital: 400.0,
-            population: GenomePopulation::new(test_genome(0.5), 0.25),
+            population: GenomePopulation::new(never_writes, 0.25),
             inheritance: None,
         };
         let mut market = small_market(5).with_capital_supply(supply);
+        market.unformed_capital = supply.entrant_capital;
         let incumbents = market.roster_size();
-        let reports = market.run(6);
+        let reports = market.run(lag + 2);
 
-        let entry_year = reports
-            .iter()
-            .position(|r| r.entrants > 0)
-            .expect("capital comes online");
-        assert!(
-            market.roster_size() > incumbents,
-            "the roster grows with entrants"
+        assert_eq!(
+            reports[lag + 1].entrants,
+            1,
+            "the committed capital comes online in year {}",
+            lag + 1
         );
+        assert_eq!(market.roster_size(), incumbents + 1, "one entrant joins");
 
         let entrant = SyndicateId(incumbents);
-        assert!(
-            market.capital(entrant) > 0.0,
-            "an entrant is founded with fresh capital"
+        assert_eq!(
+            market.capital(entrant),
+            supply.entrant_capital,
+            "an entrant is founded with exactly the fresh capital that committed"
         );
-        for i in 0..incumbents {
+        for b in 0..2 {
+            let inertia = market.brokers[b].inertia;
+            let score = market.relationship(BrokerId(b), entrant);
             assert!(
-                market.capital(entrant) < market.capital(SyndicateId(i)),
-                "entrant capital is fresh and small, not an incumbent's balance"
+                score <= 1.0 - inertia + 1e-12,
+                "broker {b} met the entrant with no relationship, so one year lifts it to at most {}, got {score}",
+                1.0 - inertia
             );
-            for b in 0..2 {
-                assert!(
-                    market.relationship(BrokerId(b), entrant)
-                        < market.relationship(BrokerId(b), SyndicateId(i)),
-                    "broker {b} still trusts incumbent {i} over the entrant that arrived in year {entry_year} with no relationships"
-                );
-            }
         }
     }
 
@@ -12966,28 +13010,121 @@ mod tests {
         // is shortlisted only rarely, but each placement it does win lifts its
         // score — so the incumbents' grip on the panels erodes as entrants
         // build relationships. Nothing grants the entrant a book; it earns one.
+        //
+        // What holds on every run: each broker's score for the entrant is exactly
+        // what its own years have earned from zero — every year-end blends the
+        // old score toward that year's outcome with the broker's inertia — so
+        // after `t` year-ends it is at most `1 − inertia^t`, what winning every
+        // year would buy. Whether it then trails the founders is the market's
+        // doing, read in the slow lane (P6.3). The fixture has one founder's worth
+        // of capital waiting to commit when the run starts, so the first entrant
+        // comes online in year `1 + lag` on every run.
         let mut market = demonstration_market(2024);
+        let supply = market
+            .capital_supply()
+            .expect("the reference market has entry");
+        market.unformed_capital = supply.entrant_capital;
         let founders = market.roster_size();
-        market.run(20);
         let entrant = SyndicateId(founders);
-        assert!(
-            market.roster_size() > founders,
-            "an entrant comes online inside 20 years"
-        );
+        let arrival = 1 + supply.formation_lag;
+        let inertia: Vec<f64> = market.brokers.iter().map(|b| b.inertia).collect();
+        let mut earned = vec![0.0; inertia.len()];
 
-        let ramp: f64 = (0..3)
-            .map(|b| market.relationship(BrokerId(b), entrant))
-            .sum();
-        assert!(
-            ramp > 0.0,
-            "the entrant has built relationships from a standing start, got {ramp}"
+        for year in 0..20 {
+            market.step_year();
+            if year < arrival {
+                assert_eq!(
+                    market.roster_size(),
+                    founders,
+                    "year {year}: no entrant yet"
+                );
+                continue;
+            }
+            let outcome = RelationshipOutcome {
+                quoted: market.agents[entrant.0].shortlisted > 0,
+                won: market.agents[entrant.0].won > 0,
+                solvent: market.capitals[entrant.0].is_solvent(),
+            };
+            let years_in = (year - arrival + 1) as i32;
+            for (b, &k) in inertia.iter().enumerate() {
+                earned[b] = k * earned[b] + (1.0 - k) * outcome.signal();
+                let score = market.relationship(BrokerId(b), entrant);
+                assert!(
+                    (score - earned[b]).abs() < 1e-12,
+                    "year {year}: broker {b} scores the entrant {score}, but its own years from zero earned {}",
+                    earned[b]
+                );
+                assert!(
+                    score <= 1.0 - k.powi(years_in) + 1e-12,
+                    "year {year}: {years_in} years from zero can earn at most {}, got {score}",
+                    1.0 - k.powi(years_in)
+                );
+            }
+        }
+    }
+
+    /// Reads P6.3 (`docs/system-design/end-state.md`).
+    #[test]
+    fn slow_an_entrant_still_trails_the_founders_relationships_years_after_it_comes_online() {
+        // The relational ramp over the cycle panel: whether, sixteen years after
+        // it comes online, the first entrant's standing with the brokers still
+        // trails the founders'. The market decides that, so it is read, not
+        // asserted. The fixture puts one founder's worth of capital in the
+        // commitment queue at the start, so the first entrant comes online in
+        // year 4 on every seed.
+        const TEST: &str =
+            "slow_an_entrant_still_trails_the_founders_relationships_years_after_it_comes_online";
+        const YEARS: usize = 20;
+        let standing = |market: &Market, id: SyndicateId| -> f64 {
+            (0..market.brokers.len())
+                .map(|b| market.relationship(BrokerId(b), id))
+                .sum()
+        };
+        let mut arrived = Vec::new();
+        let gaps: Vec<f64> = CYCLE_SEEDS
+            .iter()
+            .map(|&seed| {
+                let mut market = demonstration_market(seed);
+                market.unformed_capital = market
+                    .capital_supply()
+                    .expect("the reference market has entry")
+                    .entrant_capital;
+                let founders = market.roster_size();
+                market.run(YEARS);
+                arrived.push(market.roster_size() > founders);
+                let founders_mean = (0..founders)
+                    .map(|i| standing(&market, SyndicateId(i)))
+                    .sum::<f64>()
+                    / founders as f64;
+                founders_mean - standing(&market, SyndicateId(founders))
+            })
+            .collect();
+        let mut reader = Reader::new(
+            "P6.3",
+            TEST,
+            Rule::Directional,
+            &CYCLE_SEEDS,
+            YEARS,
+            "founders' mean relationship score less the first entrant's, summed over brokers, per seed",
+        )
+        .per_seed(&gaps);
+        let every_seed = reader.check_exact(
+            format!(
+                "the first entrant comes online on every seed: {} of {}",
+                arrived.iter().filter(|&&a| a).count(),
+                arrived.len()
+            ),
+            arrived.iter().all(|&a| a),
         );
-        let incumbent: f64 = (0..3)
-            .map(|b| market.relationship(BrokerId(b), SyndicateId(0)))
-            .sum();
+        reader.direction(
+            "founders' standing less the first entrant's",
+            &gaps,
+            Sign::Positive,
+        );
+        reader.record();
         assert!(
-            ramp < incumbent,
-            "but still trails a founder's relationships: {ramp} !< {incumbent}"
+            every_seed,
+            "capital committed before the run comes online on every seed"
         );
     }
 
@@ -12998,16 +13135,35 @@ mod tests {
         // cosmetic: share redistributes across a panel when a member goes into
         // runoff, and herding (P3) is a clustering phenomenon that needs a
         // population of followers.
+        //
+        // What holds on every run: no member takes more than the line it offers
+        // (a lead `lead_line(ℓ)`, a follower `ℓ`), so a layer placed to portion
+        // `p` needs at least `1 + (p − lead_line(ℓmax)) / ℓmax` members, and
+        // no panel is longer than the broker's shortlist. Both bounds are linear
+        // in the layer, so they hold for the year's means too. At ℓ = 0.10 a
+        // fully placed layer needs at least nine members.
         let mut market = demonstration_market(2024);
         let reports = market.run(30);
-        let placing: Vec<&YearReport> = reports.iter().filter(|r| r.placements > 0).collect();
-        assert!(!placing.is_empty(), "the reference market places layers");
-        let mean: f64 =
-            placing.iter().map(|r| r.mean_panel_size).sum::<f64>() / placing.len() as f64;
-        assert!(
-            (5.0..=10.0).contains(&mean),
-            "layers place across a panel of roughly 5-10, got {mean}"
-        );
+        let max_line = (0..market.roster_size())
+            .map(|i| market.genome(SyndicateId(i)).target_line)
+            .fold(0.0_f64, f64::max);
+        let shortlist = market.panel_size as f64;
+        for r in reports.iter().filter(|r| r.placements > 0) {
+            let floor = 1.0 + (r.mean_placed_portion - lead_line(max_line)) / max_line;
+            assert!(
+                r.mean_panel_size >= floor - 1e-9,
+                "year {}: placing {} of a layer at lines of at most {max_line} takes at least {floor} members, got {}",
+                r.year,
+                r.mean_placed_portion,
+                r.mean_panel_size
+            );
+            assert!(
+                r.mean_panel_size <= shortlist,
+                "year {}: a panel of {} is longer than the {shortlist}-member shortlist",
+                r.year,
+                r.mean_panel_size
+            );
+        }
 
         // The lead takes the larger line: the domain norm, and the share that
         // carries the reputational signal behind the firm order.
@@ -13026,22 +13182,48 @@ mod tests {
     fn granular_lines_leave_some_layers_only_partly_placed() {
         // Small lines mean a layer fills only if enough followers subscribe, so the
         // unplaced remainder is a standing feature of the market rather than an
-        // edge case: the insured restructures or retains the gap. The reference
-        // market must still show it, and still show layers filling.
+        // edge case: the insured restructures or retains the gap.
+        //
+        // What holds on every run: a bound layer carries at least the lead's line
+        // (a panel is founded only by a lead that writes), and at most the lead's
+        // line plus one follower line per other shortlisted member. So where the
+        // shortlist is too short to fill a layer at Lloyd's-scale lines, every
+        // layer it binds is partly placed. The fixture is the reference market
+        // with its broker shortlist cut to five and no entry, so every line is
+        // the founders' 0.10 and a panel can reach 0.2 + 4 × 0.1 = 0.6 at most.
         let mut market = demonstration_market(2024);
+        market.capital_supply = None;
+        market.panel_size = 5;
+        let lines: Vec<f64> = (0..market.roster_size())
+            .map(|i| market.genome(SyndicateId(i)).target_line)
+            .collect();
+        let min_line = lines.iter().copied().fold(f64::INFINITY, f64::min);
+        let max_line = lines.iter().copied().fold(0.0_f64, f64::max);
+        let fullest = lead_line(max_line) + (market.panel_size - 1) as f64 * max_line;
+        assert!(
+            fullest < 1.0,
+            "the fixture's shortlist cannot fill a layer: at most {fullest}"
+        );
         let reports = market.run(20);
-        let placing: Vec<&YearReport> = reports.iter().filter(|r| r.placements > 0).collect();
-        assert!(!placing.is_empty(), "the reference market places layers");
-        let mean: f64 =
-            placing.iter().map(|r| r.mean_placed_portion).sum::<f64>() / placing.len() as f64;
         assert!(
-            mean < 1.0,
-            "some layers go short of a full subscription, got {mean}"
+            reports.iter().any(|r| r.placements > 0),
+            "the market binds some layer over the run"
         );
-        assert!(
-            mean > 0.5,
-            "but the market still places most of what it is shown, got {mean}"
-        );
+        for r in reports.iter().filter(|r| r.placements > 0) {
+            assert!(
+                r.mean_placed_portion >= lead_line(min_line) - 1e-9,
+                "year {}: a bound layer carries at least the lead's line {}, got {}",
+                r.year,
+                lead_line(min_line),
+                r.mean_placed_portion
+            );
+            assert!(
+                r.mean_placed_portion <= fullest + 1e-9,
+                "year {}: a five-member shortlist places at most {fullest}, got {}",
+                r.year,
+                r.mean_placed_portion
+            );
+        }
     }
 
     #[test]

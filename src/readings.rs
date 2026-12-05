@@ -1713,7 +1713,7 @@ Coverage map **#10**. **P10.** Rate on line falls with attachment.
             .collect();
         assert_eq!(
             retired,
-            vec!["P2", "P7", "P11"],
+            vec!["P2", "P7", "P9.2", "P11"],
             "the retired ids keep their place"
         );
         let explorations: Vec<&str> = hs

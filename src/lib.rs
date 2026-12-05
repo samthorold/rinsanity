@@ -12853,8 +12853,8 @@ mod tests {
     /// Reads S10 (`docs/system-design/end-state.md`).
     #[test]
     fn slow_s10_the_insolvency_path_over_the_panel() {
-        // Read in P14's market, the homogeneous, biased arm: the one variant
-        // known to reach the floor on part of a panel. A seed whose market
+        // Read in P14's market, the homogeneous, biased arm: the variant meant
+        // to reach the floor on part of a panel. A seed whose market
         // never reaches it checks only the invariants, and counts as a miss
         // for each of the path's preconditions.
         let biased = belief_arm("homogeneous_biased", 0.02, -0.6, None);
@@ -12899,7 +12899,7 @@ mod tests {
             })
             .collect();
         let mut reader = reader.note(&format!(
-            "P14's market on each seed: the reference market at capital scale {FAILURE_CAPITAL_SCALE}, homogeneous optimistic cat belief (spread 0.02, bias -0.6), inheritance off, entry live, {SWEEP_YEARS} years. The exact clauses are checked on every seed; the path's preconditions are counted across the panel: {}",
+            "P14's market on each seed: the reference market with founders and entrants at {FAILURE_CAPITAL_SCALE} of their opening capital, homogeneous optimistic cat belief (spread 0.02, bias -0.6), inheritance off, entry live, {SWEEP_YEARS} years. The exact clauses are checked on every seed; the path's preconditions are counted across the panel: {}",
             counts.join("; ")
         ));
         let invariants_hold = check_on_each_seed(&mut reader, &lines);
@@ -13230,9 +13230,9 @@ mod tests {
     #[test]
     fn a_syndicate_driven_to_the_floor_runs_off_and_capacity_re_enters_through_entry() {
         // The reference market puts no syndicate on the floor, so the path runs
-        // only in a stressed market: the small market at a quarter of its
-        // capital, with a shared optimistic cat belief (P14's condition) and
-        // entry wired after the scale, so entrants arrive with full capital.
+        // only in a stressed market: the small market with its founders at
+        // half their opening capital, a shared optimistic cat belief (P14's
+        // condition) and entrants funded at full opening capital.
         // Each step has its own fast test (runoff writes nothing new, runoff
         // settles in-force layers, an entrant arrives fresh); this one checks
         // they still join up in a running market. Every settlement on the way
@@ -13241,28 +13241,60 @@ mod tests {
         assert_line(&s10_path(s10_stressed_market(1), 10).1);
     }
 
-    /// The fast S10 check's stressed market on `seed`: the small market at a
-    /// quarter of its capital, with a shared optimistic cat belief (P14's
-    /// condition) and entry wired after the scale, so entrants arrive with
-    /// full capital.
+    #[test]
+    fn the_fast_s10_market_opens_founders_at_half_their_opening_capital_and_entrants_at_theirs() {
+        // Stated on the basis P14's market is: a fraction of what founders
+        // open at under the calibrated belief, read before the belief is
+        // biased. Entrants are funded at the population centre's full opening
+        // capital, so entry can lift capacity after the shock.
+        let market = s10_stressed_market(1);
+        let truth = small_market(1);
+        for i in 0..market.roster_size() {
+            let genome = truth.genome(SyndicateId(i));
+            assert_eq!(
+                market.capital(SyndicateId(i)),
+                FAST_S10_SCALE * truth.opening_capital(&genome),
+                "founder {i}"
+            );
+        }
+        assert_eq!(
+            market.capital_supply().unwrap().entrant_capital,
+            truth.opening_capital(&test_genome(0.5))
+        );
+    }
+
+    /// The fast S10 check's capital scale: its founders open at half their
+    /// opening capital (in the small market the cat requirement sets it). The
+    /// check reads one chosen seed for 10 years, so its market has to put a
+    /// founder on the floor there: it checks the path joins up, it is not a
+    /// reading. Half is the position its old quarter of a fixed 1,000 held
+    /// (250, 0.53 of the small market's opening capital of 474).
+    const FAST_S10_SCALE: f64 = 0.5;
+
+    /// The fast S10 check's stressed market on `seed`: the small market with
+    /// its founders at [`FAST_S10_SCALE`] of their opening capital, a shared
+    /// optimistic cat belief (P14's condition), and entry wired after the
+    /// scale, so entrants arrive at the population centre's full opening
+    /// capital.
     fn s10_stressed_market(seed: u64) -> Market {
+        let market = small_market(seed)
+            .with_capital_at_opening_requirement()
+            .with_capital_scale(FAST_S10_SCALE);
+        let centre = test_genome(0.5);
         let supply = CapitalSupply {
             hurdle_return: 0.002,
             marginal_return_slope: 0.00001,
             formation_lag: 2,
-            entrant_capital: 400.0,
-            population: GenomePopulation::new(test_genome(0.5), 0.25),
+            entrant_capital: market.opening_capital(&centre),
+            population: GenomePopulation::new(centre, 0.25),
             inheritance: None,
         };
         let beliefs = CatBeliefPopulation {
-            centre: test_genome(0.5).cat_model,
+            centre: centre.cat_model,
             heterogeneity_spread: 0.02,
             shared_bias: -0.6,
         };
-        small_market(seed)
-            .with_capital_scale(0.25)
-            .with_capital_supply(supply)
-            .with_cat_beliefs(beliefs)
+        market.with_capital_supply(supply).with_cat_beliefs(beliefs)
     }
 
     /// S10's precondition that the path's case arose: on a panel it is read
@@ -16053,12 +16085,16 @@ mod tests {
     /// count — is about a population of runs.
     const HERDING_SEEDS: [u64; 5] = [1, 2, 3, 4, 5];
     const SWEEP_YEARS: usize = 25;
-    /// How thickly capitalised the market the belief experiment runs in is. Not
-    /// part of the experiment — it is applied identically to every arm, so the
-    /// contrast between them is untouched — but it sets whether a shared shock is
-    /// survivable at all. Granular panels spread each syndicate's book across many
-    /// layers and both zones, which diversifies it, so the market absorbs a good
-    /// deal of shared mispricing before thin capital puts it on the floor.
+    /// How thickly capitalised the market the belief experiment runs in is: a
+    /// scale of what founders and entrants open at (their opening capital,
+    /// under the calibrated belief, set before belief moves). Not part of the
+    /// experiment — it is applied identically to every arm, so the contrast
+    /// between them is untouched — but it sets whether a shared shock is
+    /// survivable at all. In the reference market the per-risk line sets the
+    /// opening capital (twice the cat requirement), so 0.65 of it is 1.3 of
+    /// the requirement. A scale of the requirement instead is no stress: below
+    /// the opening capital a founder cannot write its lead line, and well
+    /// below it the market places nothing (end state, P14).
     const FAILURE_CAPITAL_SCALE: f64 = 0.65;
     fn seeds_with_failure_over(seeds: &[u64], arm: &HomogeneityArm) -> usize {
         seeds
@@ -16262,7 +16298,7 @@ mod tests {
         )
         .per_seed(&moves)
         .note(&format!(
-            "the calibrated half reads seeds {SWEEP_SEEDS:?} at capital scale {FAILURE_CAPITAL_SCALE}"
+            "the calibrated half reads seeds {SWEEP_SEEDS:?} with founders and entrants at {FAILURE_CAPITAL_SCALE} of their opening capital"
         ));
         reader.check(format!("the median move {median:.4} > 0.05"), median > 0.05);
         let moved = moves.iter().filter(|&&m| m > 0.05).count();

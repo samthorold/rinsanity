@@ -11449,6 +11449,23 @@ mod tests {
         arose
     }
 
+    /// A precondition read across the panel against a line: takes clause
+    /// `name` off every seed's line ([`seeds_where_the_case_arose`]) and
+    /// records, as one precondition, how many seeds it held on against
+    /// `at_least`, naming those it missed ([`readings::on_enough_seeds`]).
+    /// Returns the seeds it held on.
+    fn check_across_the_panel(
+        reader: &mut Reader,
+        per_seed: &mut [Vec<Clause>],
+        name: &str,
+        at_least: usize,
+    ) -> Vec<u64> {
+        let held = seeds_where_the_case_arose(per_seed, name);
+        let (text, holds) = readings::on_enough_seeds(name, &CYCLE_SEEDS, &held, at_least);
+        reader.check_precondition(text, holds);
+        held
+    }
+
     #[test]
     fn a_case_precondition_is_taken_off_each_seed_and_names_the_seeds_it_arose_on() {
         let seed_line = |arose: bool| {
@@ -11478,6 +11495,43 @@ mod tests {
                 .all(|l| l.len() == 1 && l[0].name == "an invariant"),
             "the case clause is taken off every seed's line, the rest left"
         );
+    }
+
+    #[test]
+    fn a_precondition_read_across_the_panel_decides_against_its_line_and_invariants_per_seed() {
+        // S10: supported when every exact clause holds on every seed and each
+        // panel count reaches its line; a count short of it leaves the reading
+        // undecided, and a counterexample on one seed still refutes.
+        let read = |entry_on: usize, invariant_everywhere: bool| {
+            let mut per_seed: Vec<Vec<Clause>> = CYCLE_SEEDS
+                .iter()
+                .enumerate()
+                .map(|(k, _)| {
+                    vec![
+                        invariant("an invariant", invariant_everywhere || k > 0, String::new()),
+                        precondition("an entrant writes", k < entry_on, String::new()),
+                    ]
+                })
+                .collect();
+            let mut reader = Reader::new("S10", "slow_t", Rule::Exact, &CYCLE_SEEDS, 25, "q");
+            let held = check_across_the_panel(&mut reader, &mut per_seed, "an entrant writes", 9);
+            assert_eq!(held.len(), entry_on);
+            check_on_each_seed(&mut reader, &per_seed);
+            reader.reading("abc")
+        };
+        let supported = read(9, true);
+        assert_eq!(supported.outcome, readings::Outcome::Supported);
+        assert_eq!(
+            supported.lines[0],
+            "holds: (precondition) an entrant writes: on 9 of 12 seeds (line: at least 9); missed on [2033, 2034, 2035]"
+        );
+        assert_eq!(
+            supported.lines.len(),
+            2,
+            "the panel clause is read once, not again on each seed"
+        );
+        assert_eq!(read(8, true).outcome, readings::Outcome::Undecided);
+        assert_eq!(read(12, false).outcome, readings::Outcome::Refuted);
     }
 
     /// The natural log of a CV ratio, `ln(later / earlier)`: negative where the
@@ -12349,8 +12403,8 @@ mod tests {
     fn slow_s10_the_insolvency_path_over_the_panel() {
         // Read in P14's market, the homogeneous, biased arm: the one variant
         // known to reach the floor on part of a panel. A seed whose market
-        // never reaches it checks only the invariants; the path is read on the
-        // seeds that do, and the reading names them.
+        // never reaches it checks only the invariants, and counts as a miss
+        // for each of the path's preconditions.
         let biased = belief_arm("homogeneous_biased", 0.02, -0.6, None);
         let mut failed = Vec::new();
         let mut lines = Vec::new();
@@ -12364,7 +12418,6 @@ mod tests {
             }));
             failed.push(founders_down as f64);
         }
-        let exercised = seeds_where_the_case_arose(&mut lines, S10_FLOOR);
         let mut reader = Reader::new(
             "S10",
             "slow_s10_the_insolvency_path_over_the_panel",
@@ -12373,20 +12426,30 @@ mod tests {
             SWEEP_YEARS,
             "founders the first shock puts on the floor, per seed",
         )
-        .per_seed(&failed)
-        .note(&format!(
-            "P14's market on each seed: the reference market at capital scale {FAILURE_CAPITAL_SCALE}, homogeneous optimistic cat belief (spread 0.02, bias -0.6), inheritance off, entry live, {SWEEP_YEARS} years. The path is exercised on the {} of {} seeds where a founder reaches the floor; the invariants are checked on all",
-            exercised.len(),
-            CYCLE_SEEDS.len()
+        .per_seed(&failed);
+        // The path's preconditions are counted across the panel, each against
+        // its line; the exact clauses stay per seed, where one counterexample
+        // refutes.
+        let counts: Vec<String> = S10_ACROSS_THE_PANEL
+            .iter()
+            .map(|&(name, at_least)| {
+                let held = check_across_the_panel(&mut reader, &mut lines, name, at_least);
+                let missed: Vec<u64> = CYCLE_SEEDS
+                    .iter()
+                    .copied()
+                    .filter(|s| !held.contains(s))
+                    .collect();
+                format!(
+                    "{name} on {} of {} (line {at_least}, missed {missed:?})",
+                    held.len(),
+                    CYCLE_SEEDS.len()
+                )
+            })
+            .collect();
+        let mut reader = reader.note(&format!(
+            "P14's market on each seed: the reference market at capital scale {FAILURE_CAPITAL_SCALE}, homogeneous optimistic cat belief (spread 0.02, bias -0.6), inheritance off, entry live, {SWEEP_YEARS} years. The exact clauses are checked on every seed; the path's preconditions are counted across the panel: {}",
+            counts.join("; ")
         ));
-        reader.check_precondition(
-            format!(
-                "{S10_FLOOR}, exercising the path, on {} of {} seeds: {exercised:?}",
-                exercised.len(),
-                CYCLE_SEEDS.len()
-            ),
-            !exercised.is_empty(),
-        );
         let invariants_hold = check_on_each_seed(&mut reader, &lines);
         let reading = reader.record();
         assert!(invariants_hold, "S10 counterexample: {:?}", reading.lines);
@@ -12754,6 +12817,44 @@ mod tests {
     /// across the seeds ([`seeds_where_the_case_arose`]), not on each.
     const S10_FLOOR: &str = "a founder reaches the floor";
 
+    /// S10's line for a precondition of its path read across the panel: at
+    /// least 9 of the 12 seeds (#158).
+    const S10_PANEL_LINE: usize = 9;
+
+    /// S10's path preconditions, each counted across the panel against its
+    /// line (`docs/system-design/end-state.md`). That a founder reaches the
+    /// floor needs only some seed, its line before #158; the entry
+    /// preconditions need [`S10_PANEL_LINE`], and so, as they do, does some
+    /// capacity surviving the shock.
+    const S10_ACROSS_THE_PANEL: [(&str, usize); 5] = [
+        (S10_FLOOR, 1),
+        (S10_SURVIVES, S10_PANEL_LINE),
+        (S10_ENTRY, S10_PANEL_LINE),
+        (S10_LIFTS, S10_PANEL_LINE),
+        (S10_WRITES, S10_PANEL_LINE),
+    ];
+    const S10_SURVIVES: &str = "some capacity survives the shock";
+    const S10_ENTRY: &str = "capacity re-enters through entry after the shock";
+    const S10_LIFTS: &str = "entry lifts solvent capacity above the shock year's";
+    const S10_WRITES: &str = "an entrant writes business";
+
+    #[test]
+    fn every_s10_precondition_is_read_across_the_panel() {
+        // A precondition missing from the list would be read on each seed,
+        // where one seed's miss holds the reading back: the text says none is.
+        let (_, clauses) = s10_path(s10_stressed_market(1), 10);
+        let preconditions: Vec<&str> = clauses
+            .iter()
+            .filter(|c| c.kind == Kind::Precondition)
+            .map(|c| c.name.as_str())
+            .collect();
+        assert_eq!(
+            preconditions,
+            S10_ACROSS_THE_PANEL.map(|(name, _)| name),
+            "seed 1's run reaches every precondition, each in the list"
+        );
+    }
+
     /// S10's path in `market` over `years`. Exact clauses are what must hold
     /// on any run (the floor is absorbing, runoff writes nothing, each
     /// insolvency is counted once, the roster is founders plus entrants, the
@@ -12841,7 +12942,7 @@ mod tests {
             ),
         ));
         clauses.push(precondition(
-            "some capacity survives the shock",
+            S10_SURVIVES,
             failed < founders,
             format!("all {founders} founders failed in year {shock}"),
         ));
@@ -12850,7 +12951,7 @@ mod tests {
         // shock, lift the solvent count above what the shock left, and write.
         let entry = (shock + 1..years).find(|&y| reports[y].entrants > 0);
         clauses.push(precondition(
-            "capacity re-enters through entry after the shock",
+            S10_ENTRY,
             entry.is_some(),
             format!("no entrant after the shock in year {shock}"),
         ));
@@ -12858,7 +12959,7 @@ mod tests {
             return (failed, clauses);
         };
         clauses.push(precondition(
-            "entry lifts solvent capacity above the shock year's",
+            S10_LIFTS,
             reports[entry].solvent_count > reports[shock].solvent_count,
             format!(
                 "year {entry}'s {} solvent !> year {shock}'s {}",
@@ -12866,7 +12967,7 @@ mod tests {
             ),
         ));
         clauses.push(precondition(
-            "an entrant writes business",
+            S10_WRITES,
             (entry..years).any(|y| share[y].iter().skip(founders).sum::<f64>() > 0.0),
             format!("no entrant that came online in year {entry} writes"),
         ));

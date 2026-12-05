@@ -3865,7 +3865,20 @@ pub struct YearReport {
     /// reserve movements, recoveries, reinstatement premium). The floor is
     /// absorbing, so a syndicate in runoff keeps none of it.
     pub central_fund_releases: f64,
+    /// The **capital of the solvent syndicates** at year-end, summed: what they
+    /// hold after the year's losses, development and distributions. The
+    /// numerator of the market's solvency ratio (C11).
+    pub solvent_capital: f64,
+    /// Their **1-in-200 net loss**, summed: each solvent syndicate's own
+    /// believed one-year aggregate catastrophe loss at the [`SOLVENCY_RETURN_PERIOD`],
+    /// over its year-end book, net of its outward treaty: the model's
+    /// counterpart of a syndicate's one-year 99.5% SCR. The denominator of C11.
+    pub solvent_tail_loss: f64,
 }
+
+/// The return period of the tail loss the market's solvency ratio is read over
+/// (`solvent_tail_loss`): 1-in-200, the one-year 99.5% of Lloyd's SCR.
+pub const SOLVENCY_RETURN_PERIOD: f64 = 200.0;
 
 /// A bound tower for one insured, held through the loss phase: the asset it covers
 /// and the placed reinstatement layers (one per kept band).
@@ -4994,6 +5007,8 @@ impl Market {
         // --- Year-end: tally → distributions → AvT → relationships → roll ------
         let mut mean_headroom_acc = 0.0;
         let mut solvent_count = 0usize;
+        let mut solvent_capital = 0.0;
+        let mut solvent_tail_loss = 0.0;
         let mut insolvencies = 0usize;
         let mut avt_values: Vec<f64> = Vec::new();
         let mut total_premium = 0.0;
@@ -5088,6 +5103,12 @@ impl Market {
                 solvent_count += 1;
                 mean_headroom_acc += headroom;
                 avt_values.push(agent.avt);
+                solvent_capital += capitals[i].capital();
+                solvent_tail_loss += beliefs[i].exposure.net_portfolio_tail_loss(
+                    &agent.book,
+                    agent.treaty.as_ref().map(|t| &t.layer),
+                    SOLVENCY_RETURN_PERIOD,
+                );
             }
         }
 
@@ -5256,6 +5277,8 @@ impl Market {
             central_fund_payments: fund_paid,
             central_fund_unpaid: fund_unpaid,
             central_fund_releases: fund_released,
+            solvent_capital,
+            solvent_tail_loss,
         };
 
         *year += 1;
@@ -5281,14 +5304,14 @@ impl YearReport {
     }
 
     /// The CSV header matching [`csv_row`](Self::csv_row), column for column.
-    pub const CSV_HEADER: &'static str = "year,mean_avt,avt_spread,rate_index,combined_ratio,loss_ratio,solvent_count,entrants,insolvencies,mean_headroom,cat_events,placements,mean_panel_size,mean_placed_portion,concessive_subscriptions,insured_declines,limit_offered,limit_bound,offered_price_to_wtp,attritional_share,pool_burning_cost,premium_net_of_expenses,incurred_losses,gross_incurred_losses,ceded_premium,reinsurance_recoveries,reinsurance_shortfall,cedents_short,solvent_reinsurers,yield_rate,investment_income,reserve_development,outstanding_reserves,distributions,mean_hurdle_rate,hurdle_rate_spread,mean_share_appetite,mean_reserving_bias,mean_herding_susceptibility,tiv,written_premium,cat_losses,attritional_losses,attritional_loss_ratio,renewal_retention,band_renewal,central_fund_balance,central_fund_levy,central_fund_payments,central_fund_unpaid,central_fund_releases,net_earned_premium";
+    pub const CSV_HEADER: &'static str = "year,mean_avt,avt_spread,rate_index,combined_ratio,loss_ratio,solvent_count,entrants,insolvencies,mean_headroom,cat_events,placements,mean_panel_size,mean_placed_portion,concessive_subscriptions,insured_declines,limit_offered,limit_bound,offered_price_to_wtp,attritional_share,pool_burning_cost,premium_net_of_expenses,incurred_losses,gross_incurred_losses,ceded_premium,reinsurance_recoveries,reinsurance_shortfall,cedents_short,solvent_reinsurers,yield_rate,investment_income,reserve_development,outstanding_reserves,distributions,mean_hurdle_rate,hurdle_rate_spread,mean_share_appetite,mean_reserving_bias,mean_herding_susceptibility,tiv,written_premium,cat_losses,attritional_losses,attritional_loss_ratio,renewal_retention,band_renewal,central_fund_balance,central_fund_levy,central_fund_payments,central_fund_unpaid,central_fund_releases,net_earned_premium,solvent_capital,solvent_tail_loss";
 
     /// The year's diagnostics as ordered `(column, value)` pairs — the single
     /// source of truth for column order and per-field formatting that both
     /// [`csv_row`](Self::csv_row) and [`reports_to_json`] render from, so the CSV
     /// and JSON emissions can never drift out of sync. Every value is a bare JSON
     /// number (no quoting needed); the keys match [`CSV_HEADER`](Self::CSV_HEADER).
-    fn columns(&self) -> [(&'static str, String); 52] {
+    fn columns(&self) -> [(&'static str, String); 54] {
         [
             ("year", self.year.to_string()),
             ("mean_avt", format!("{:.6}", self.mean_avt)),
@@ -5416,6 +5439,11 @@ impl YearReport {
             (
                 "net_earned_premium",
                 format!("{:.6}", self.net_earned_premium),
+            ),
+            ("solvent_capital", format!("{:.6}", self.solvent_capital)),
+            (
+                "solvent_tail_loss",
+                format!("{:.6}", self.solvent_tail_loss),
             ),
         ]
     }
@@ -13691,6 +13719,37 @@ mod tests {
     }
 
     #[test]
+    fn the_emission_carries_the_solvent_syndicates_capital_and_their_one_in_two_hundred_net_loss() {
+        // C11 reads the market's solvency ratio: the solvent syndicates' capital
+        // over their 1-in-200 net loss, each summed across them. The capital is
+        // the roster's at the year end, after distributions; the tail loss is
+        // each syndicate's own believed one-year aggregate over its book.
+        let mut market = small_market(3);
+        let reports = market.run(8);
+        let last = reports.last().unwrap();
+        let capital: f64 = market
+            .capitals
+            .iter()
+            .filter(|c| c.is_solvent())
+            .map(|c| c.capital())
+            .sum();
+        assert!(capital > 0.0);
+        assert!(
+            (last.solvent_capital - capital).abs() < 1e-9,
+            "{} against the roster's {capital}",
+            last.solvent_capital
+        );
+        for r in &reports {
+            assert!(r.solvent_tail_loss.is_finite() && r.solvent_tail_loss >= 0.0);
+            if r.placements > 0 && r.solvent_count > 0 {
+                assert!(r.solvent_tail_loss > 0.0, "year {} wrote a book", r.year);
+            }
+        }
+        assert!(header_has("solvent_capital"));
+        assert!(header_has("solvent_tail_loss"));
+    }
+
+    #[test]
     fn the_emitted_combined_ratio_is_the_loss_ratio_plus_the_expense_ratio_over_nep() {
         // §6 defines the combined ratio as loss ratio + expense ratio, both over
         // net earned premium, and NEP as gross written premium less outward
@@ -14171,7 +14230,9 @@ mod tests {
         (amplitude, period)
     }
 
-    /// Reads P1.4 (`docs/system-design/end-state.md`).
+    /// Reads P1.4 (`docs/system-design/end-state.md`), an exploration: no source
+    /// shows the yield regime setting the cycle's period or swing at Lloyd's, so
+    /// it reads shown or not shown, never support for a Lloyd's phenomenon.
     #[test]
     fn slow_a_high_yield_regime_lengthens_and_damps_the_cycle_against_a_low_yield_one() {
         // The yield regime's effect on the cycle, CONTROLLED: the reference market,
@@ -14226,7 +14287,8 @@ mod tests {
             50,
             "mean AvT, 3% yield less 0%, per seed (period and amplitude are in the lines)",
         )
-        .per_seed(&avt);
+        .per_seed(&avt)
+        .exploration();
         reader.direction("mean AvT, 3% less 0%", &avt, Sign::Negative);
         reader.direction("period, 3% less 0%", &period, Sign::Positive);
         reader.direction("amplitude, 3% less 0%", &amplitude, Sign::Negative);

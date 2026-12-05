@@ -4575,8 +4575,21 @@ impl Market {
         // what the outward programme is quoted against. Reinsurance is bought at
         // renewal, ahead of the year's writing, so it can only be priced off the
         // exposure the primary is coming from — never off the book it has not
-        // written yet, which would be circular.
-        let prior_books: Vec<NetBook> = agents.iter().map(|a| a.book.clone()).collect();
+        // written yet, which would be circular. A primary with no prior book (a
+        // founder in year 0, an entrant in its first year) is quoted on its
+        // opening book instead: the book it sets out to write, fixed before the
+        // year's writing like a prior book. Quoted on nothing, its treaty would
+        // cost nothing and still recover on what it writes during the year.
+        let prior_books: Vec<NetBook> = agents
+            .iter()
+            .map(|a| {
+                if a.book.lines.is_empty() {
+                    opening_book_on(territories, &a.genome)
+                } else {
+                    a.book.clone()
+                }
+            })
+            .collect();
 
         for agent in agents.iter_mut() {
             agent.reset_year();
@@ -6422,6 +6435,22 @@ pub fn homogeneity_rows_to_json(rows: &[HomogeneityRow]) -> String {
     }
     out.push(']');
     out
+}
+
+/// A genome's **opening book** on the market's territories: its target line on
+/// every risk in them. See [`Market::opening_book`].
+fn opening_book_on(territories: &[TerritoryMarket], genome: &SyndicateGenome) -> NetBook {
+    NetBook {
+        lines: territories
+            .iter()
+            .flat_map(|tm| {
+                tm.insureds.iter().map(|insured| NetLine {
+                    territory: tm.territory,
+                    net_limit: genome.target_line * insured.asset.sum_insured,
+                })
+            })
+            .collect(),
+    }
 }
 
 /// Place every solvent primary's **outward reinsurance programme** for the year.
@@ -15586,6 +15615,35 @@ mod tests {
     }
 
     #[test]
+    fn a_treaty_bought_with_no_prior_book_is_priced_on_the_opening_book() {
+        // In year 0 no primary has a prior book, yet its treaty recovers on the
+        // book it writes during the year. The treaty is priced on the book the
+        // primary sets out to write, its opening book, so a treaty that can
+        // recover in a year costs something in that year.
+        let reinsurers: Vec<SyndicateAgent> = (0..3)
+            .map(|_| SyndicateAgent::new(900.0, demonstration_genome()))
+            .collect();
+        let programme = ReinsuranceProgramme {
+            retention_fraction: 0.15,
+            limit_fraction: 0.6,
+            panel_size: 2,
+            reinsurer_line: 0.5,
+        };
+        let mut market = demonstration_market(5).with_reinsurance(programme, reinsurers);
+        let first = market.step_year();
+        let held: Vec<usize> = (0..market.roster_size())
+            .filter(|&i| market.treaty(SyndicateId(i)).is_some())
+            .collect();
+        assert!(!held.is_empty(), "primaries buy treaties in year 0");
+        assert!(
+            first.ceded_premium > 0.0,
+            "year 0's treaties cost something: ceded {}, recovered {}",
+            first.ceded_premium,
+            first.reinsurance_recoveries
+        );
+    }
+
+    #[test]
     fn a_reinsured_market_cedes_premium_and_recovers_on_its_aggregate() {
         // The market engine places each primary's treaty at renewal, cedes the
         // reinsurance premium out of net earned premium, and settles recoveries on
@@ -15613,12 +15671,9 @@ mod tests {
             reports.iter().all(|r| r.solvent_reinsurers > 0),
             "well-capitalised reinsurers survive a benign run"
         );
-        // Every year after the first: in year 0 no primary has a prior book, so
-        // its treaty is priced over its own limit as the exposure, which no
-        // believed year penetrates at the reference hazard.
         assert!(
-            reports.iter().skip(1).all(|r| r.ceded_premium > 0.0),
-            "every year with a prior book cedes premium out"
+            reports.iter().all(|r| r.ceded_premium > 0.0),
+            "every year cedes premium out, the first included"
         );
         assert!(
             reports.iter().any(|r| r.reinsurance_recoveries > 0.0),

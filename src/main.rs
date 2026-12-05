@@ -15,6 +15,7 @@
 
 use std::process::ExitCode;
 
+use rinsanity::calibration::{CalibrationYear, combined_ratio_read};
 use rinsanity::{
     AttritionalPeril, BASELINE_YIELD, Broker, CatBeliefPopulation, CatastrophePeril,
     HomogeneitySweep, Inheritance, RelationshipOutcome, Rng, SyndicateId, YieldProcess,
@@ -504,11 +505,11 @@ fn cycle_demonstration() {
         .windows(2)
         .filter(|w| (w[0] - mean_rate) * (w[1] - mean_rate) < 0.0)
         .count();
-    let mut crs: Vec<f64> = reports.iter().map(|r| r.combined_ratio).collect();
-    crs.sort_by(|a, b| a.partial_cmp(b).unwrap());
-    let median_cr = crs[crs.len() / 2];
-    let max_cr = *crs.last().unwrap();
-    let cat_years = crs.iter().filter(|&&c| c > 1.0).count();
+    // P1.2's ordering, on the end state's major-cat split: the two kinds of
+    // year overlap, so the read gives each kind's mean, not two humps.
+    let calibration_years: Vec<CalibrationYear> =
+        reports.iter().map(CalibrationYear::from).collect();
+    let cr_read = combined_ratio_read(&calibration_years);
 
     let entrants: usize = reports.iter().map(|r| r.entrants).sum();
     let entry_years: Vec<usize> = reports
@@ -524,9 +525,7 @@ fn cycle_demonstration() {
         "  rate index swings {soft:.2} (soft, below TP) … {hard:.2} (hard, above TP), mean {mean_rate:.2}"
     );
     println!("  crossing its mean {crossings} times — a multi-year oscillation, not a drift");
-    println!(
-        "  combined ratio is bimodal: benign-year median {median_cr:.2}, {cat_years} cat years spiking to {max_cr:.2}"
-    );
+    println!("  {cr_read}");
     println!(
         "  capacity {first_capacity} -> {last_capacity} syndicates: {entrants} lagged entrants came online in years {entry_years:?}"
     );

@@ -147,7 +147,7 @@ impl Asset {
 /// The attritional peril: many small, statistically independent occurrences.
 /// Attritional occurrences are drawn **independently per asset**, so their
 /// aggregate pools (the heart of the risk-pooling diagnostic invariant).
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone, Copy, PartialEq)]
 pub struct AttritionalPeril {
     /// Probability that an attritional occurrence strikes a given asset in a period.
     pub occurrence_probability: f64,
@@ -403,6 +403,12 @@ impl Rng {
         z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
         z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
         z ^ (z >> 31)
+    }
+
+    /// A generator off this one's current state, salted, that leaves this one's
+    /// stream untouched: draws taken from the fork consume nothing here.
+    pub fn fork(&self, salt: u64) -> Rng {
+        Rng::seeded(self.state ^ salt)
     }
 
     /// A uniform draw in `[0, 1)`.
@@ -1014,10 +1020,82 @@ impl CatModel {
 /// A single **net retained line** the syndicate holds: the most it can lose on
 /// one risk after outward reinsurance, sitting in a `territory`. For a
 /// catastrophe the whole net line is exposed to the zone's shared occurrence.
+///
+/// The line also carries what the premium-risk requirement reads beside the cat
+/// exposure: the `net_premium` it brought in (net of expenses, what the
+/// syndicate's capital was credited), which pays claims before capital does, and
+/// its `attritional` exposure, the band of one insured asset it took a share of,
+/// which a large single loss strikes.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct NetLine {
     pub territory: Territory,
     pub net_limit: f64,
+    pub net_premium: f64,
+    pub attritional: Option<AttritionalLine>,
+}
+
+impl NetLine {
+    /// A line with catastrophe exposure only: no premium, no attritional exposure.
+    pub fn new(territory: Territory, net_limit: f64) -> Self {
+        NetLine {
+            territory,
+            net_limit,
+            net_premium: 0.0,
+            attritional: None,
+        }
+    }
+
+    /// The line with the premium it brought in, net of expenses.
+    pub fn with_premium(self, net_premium: f64) -> Self {
+        NetLine {
+            net_premium,
+            ..self
+        }
+    }
+
+    /// The line with its attritional exposure.
+    pub fn with_attritional(self, attritional: AttritionalLine) -> Self {
+        NetLine {
+            attritional: Some(attritional),
+            ..self
+        }
+    }
+}
+
+/// A line's **attritional exposure**: a `share` of a `layer` over one insured
+/// asset, identified by its index among the market's assets, so the tail
+/// sample's draws for that asset strike it. `scale` is the syndicate's view of
+/// the risk against the market attritional peril: its experience-updated
+/// attritional loss cost for the risk over the industry benchmark (its own
+/// book's credibility blend and the risk's loss-record modifier), the same view
+/// it prices with. A believed strike has the peril's occurrence probability ×
+/// `scale` (capped at certainty) and the peril's severity, as loss-proneness
+/// scales the truth.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct AttritionalLine {
+    pub asset: usize,
+    pub sum_insured: f64,
+    pub layer: Layer,
+    pub share: f64,
+    pub scale: f64,
+}
+
+impl AttritionalLine {
+    /// The line's loss in a believed year whose draws for its asset are
+    /// `(occurrence, severity)` uniforms, under the market attritional `peril`.
+    fn loss(&self, draw: (f64, f64), peril: &AttritionalPeril) -> f64 {
+        let (occurrence, severity) = draw;
+        let probability = (peril.occurrence_probability * self.scale).clamp(0.0, 1.0);
+        if occurrence < probability {
+            let gul = ground_up_loss(
+                severity * 2.0 * peril.mean_damage_fraction,
+                self.sum_insured,
+            );
+            self.share * self.layer.insured_loss(gul)
+        } else {
+            0.0
+        }
+    }
 }
 
 /// A syndicate's **net book**: the net retained lines it currently holds. The
@@ -1049,6 +1127,12 @@ impl NetBook {
             .map(|l| l.net_limit)
             .sum()
     }
+
+    /// The premium the book carries, net of expenses: what pays its claims
+    /// before capital does.
+    pub fn net_premium(&self) -> f64 {
+        self.lines.iter().map(|l| l.net_premium).sum()
+    }
 }
 
 /// A **tail sample**: one draw of `trials` believed catastrophe years from a
@@ -1074,6 +1158,12 @@ impl NetBook {
 /// Zones are addressed by [`Territory`], so nothing depends on the order a book
 /// happens to list its zones in, and a zone the sample was not drawn over
 /// contributes no believed loss.
+///
+/// The sample may also carry **believed attritional years** ([`AttritionalYears`]),
+/// read with the catastrophe years so the portfolio tail measure is premium
+/// risk: each believed year's catastrophe and attritional losses together, less
+/// the premium the book carries, with the return-period quantile taken of that
+/// joint loss.
 #[derive(Debug, Clone, PartialEq)]
 pub struct TailSample {
     zones: Vec<Territory>,
@@ -1097,9 +1187,157 @@ pub struct TailSample {
     /// skipping them is much of what makes the sample cheap enough to read per quote.
     active: Vec<u32>,
     active_in: Vec<Vec<u32>>,
+    /// The believed attritional years: for each believed year and each of the
+    /// market's `assets`, the `(occurrence, severity)` uniforms that say whether
+    /// the asset is struck and how hard, in trial-major asset-minor order. They
+    /// are exposure-free, as the cat draws are: a line reads its asset's draws
+    /// through the market attritional `peril` and its own view of the risk (see
+    /// [`AttritionalLine`]). Empty when the sample carries no attritional draws.
+    assets: usize,
+    attritional: std::sync::Arc<Vec<(f64, f64)>>,
+    peril: Option<AttritionalPeril>,
+    memo: AttritionalMemo,
+}
+
+/// **Believed attritional years**, exposure-free: for each of `trials` believed
+/// years and each of the market's `assets`, the `(occurrence, severity)`
+/// uniforms that say whether the asset is struck and how hard, trial-major
+/// asset-minor. A [`TailSample`] reads them under the market attritional peril
+/// and each line's view of its risk (see [`AttritionalLine`]).
+#[derive(Debug, Clone, PartialEq)]
+pub struct AttritionalYears {
+    trials: usize,
+    assets: usize,
+    draws: std::sync::Arc<Vec<(f64, f64)>>,
+}
+
+impl AttritionalYears {
+    /// Draw `trials` believed years over `assets` from `rng`, two uniforms per
+    /// asset per year (the order [`AttritionalPeril::strike`] consumes them in).
+    pub fn draw(trials: usize, assets: usize, rng: &mut Rng) -> Self {
+        let draws = (0..trials * assets)
+            .map(|_| {
+                let occurrence = rng.uniform();
+                let severity = rng.uniform();
+                (occurrence, severity)
+            })
+            .collect();
+        AttritionalYears {
+            trials,
+            assets,
+            draws: std::sync::Arc::new(draws),
+        }
+    }
+}
+
+/// The believed years' attritional losses over the lines a sample last read, so
+/// that a book growing a line at a time through the year (as a syndicate's does
+/// while it quotes) costs one pass over the believed years per line added, not
+/// one per line held at every read. A cache only: two samples holding the same
+/// believed years are equal whatever each has cached.
+#[derive(Debug, Clone, Default)]
+struct AttritionalMemo(std::cell::RefCell<(Vec<AttritionalLine>, Vec<f64>)>);
+
+impl PartialEq for AttritionalMemo {
+    fn eq(&self, _: &Self) -> bool {
+        true
+    }
 }
 
 impl TailSample {
+    /// Each believed year's attritional loss over a book's `lines`, extending
+    /// the memo when the lines it holds are where `lines` starts.
+    fn book_attritional(&self, lines: &[AttritionalLine]) -> Vec<f64> {
+        let mut memo = self.memo.0.borrow_mut();
+        let (seen, per_trial) = &mut *memo;
+        let extends = seen.len() <= lines.len()
+            && seen[..] == lines[..seen.len()]
+            && per_trial.len() == self.trials;
+        if !extends {
+            seen.clear();
+            *per_trial = vec![0.0; self.trials];
+        }
+        for line in &lines[seen.len()..] {
+            for (t, loss) in per_trial.iter_mut().enumerate() {
+                *loss += self.attritional_loss(t, std::slice::from_ref(line));
+            }
+        }
+        seen.extend_from_slice(&lines[seen.len()..]);
+        per_trial.clone()
+    }
+
+    /// [`draw`](Self::draw), followed by the believed attritional years off the
+    /// same stream (see [`with_attritional`](Self::with_attritional)).
+    pub fn draw_with_attritional(
+        model: &CatModel,
+        zones: &[Territory],
+        peril: &AttritionalPeril,
+        assets: usize,
+        trials: usize,
+        rng: &mut Rng,
+    ) -> Self {
+        Self::draw(model, zones, trials, rng).with_attritional(peril, assets, rng)
+    }
+
+    /// The sample with the believed attritional years added: for each of its
+    /// believed years, whether each of the market's `assets` is struck and how
+    /// hard, drawn from `rng` trial-major asset-minor, two uniforms each (the
+    /// order [`AttritionalPeril::strike`] consumes them in), and read under the
+    /// attritional `peril`'s shape.
+    pub fn with_attritional(self, peril: &AttritionalPeril, assets: usize, rng: &mut Rng) -> Self {
+        let draws = AttritionalYears::draw(self.trials, assets, rng);
+        self.with_attritional_years(peril, &draws)
+    }
+
+    /// The sample with believed attritional years already drawn: the first of
+    /// `years`' believed years, one per believed year of the sample. Drawn once
+    /// for the market's year and read by every syndicate's samples, they are the
+    /// same futures for every syndicate, as common random numbers, and a
+    /// syndicate's view of each risk is what differs between them.
+    pub fn with_attritional_years(
+        mut self,
+        peril: &AttritionalPeril,
+        years: &AttritionalYears,
+    ) -> Self {
+        assert!(
+            years.trials >= self.trials,
+            "{} believed attritional years for a sample of {}",
+            years.trials,
+            self.trials
+        );
+        self.attritional = std::sync::Arc::clone(&years.draws);
+        self.assets = years.assets;
+        self.peril = Some(*peril);
+        self
+    }
+
+    /// The believed year's attritional loss over `lines`: each line reads its
+    /// own asset's draws. A line on an asset the sample was not drawn over
+    /// contributes nothing.
+    fn attritional_loss(&self, trial: usize, lines: &[AttritionalLine]) -> f64 {
+        let Some(peril) = self.peril.as_ref() else {
+            return 0.0;
+        };
+        let row = trial * self.assets;
+        lines
+            .iter()
+            .filter(|l| l.asset < self.assets)
+            .map(|l| l.loss(self.attritional[row + l.asset], peril))
+            .sum()
+    }
+
+    /// The book's gross loss in believed year `trial`: its catastrophe loss and
+    /// its attritional loss together, before premium and any treaty.
+    pub fn believed_loss(&self, book: &NetBook, trial: usize) -> f64 {
+        let columns = self.columns_of(&book.zones(), book);
+        self.aggregate(trial, &columns) + self.attritional_loss(trial, &attritional_lines(book))
+    }
+
+    /// Whether any of `lines` can be struck by this sample's attritional draws.
+    fn reads_attritional(&self, lines: &[AttritionalLine]) -> bool {
+        self.peril.is_some() && lines.iter().any(|l| l.asset < self.assets)
+    }
+
     /// Draw `trials` believed years over `zones` from a syndicate's own cat model.
     ///
     /// The draw order — trial-major, zone-minor, a Poisson count then that many
@@ -1119,6 +1357,55 @@ impl TailSample {
             }
         }
         offsets.push(events.len());
+        Self::from_cells(zones, trials, offsets, events)
+    }
+
+    /// A sample holding the believed years given, not drawn: `cat_years[t][z]`
+    /// the damage fractions striking `zones[z]` in believed year `t`, and
+    /// `attritional_years[t][a]` the `(occurrence, severity)` uniforms for asset
+    /// `a` in it, read under `peril`. For constructing a sample whose worst years
+    /// are known.
+    pub fn from_years(
+        zones: &[Territory],
+        cat_years: Vec<Vec<Vec<f64>>>,
+        peril: &AttritionalPeril,
+        attritional_years: Vec<Vec<(f64, f64)>>,
+    ) -> Self {
+        let trials = cat_years.len();
+        assert_eq!(
+            attritional_years.len(),
+            trials,
+            "one attritional row per year"
+        );
+        let mut offsets = Vec::with_capacity(trials * zones.len() + 1);
+        let mut events = Vec::new();
+        for year in &cat_years {
+            assert_eq!(year.len(), zones.len(), "one cell per zone");
+            for cell in year {
+                offsets.push(events.len());
+                events.extend(cell);
+            }
+        }
+        offsets.push(events.len());
+        let mut sample = Self::from_cells(zones, trials, offsets, events);
+        sample.assets = attritional_years.first().map_or(0, Vec::len);
+        assert!(
+            attritional_years.iter().all(|r| r.len() == sample.assets),
+            "one draw per asset in every year"
+        );
+        sample.attritional = std::sync::Arc::new(attritional_years.into_iter().flatten().collect());
+        sample.peril = Some(*peril);
+        sample
+    }
+
+    /// The sample over cells already laid out (see the fields), with the totals
+    /// and active years the reads walk derived from them.
+    fn from_cells(
+        zones: &[Territory],
+        trials: usize,
+        offsets: Vec<usize>,
+        events: Vec<f64>,
+    ) -> Self {
         let totals: Vec<f64> = offsets
             .windows(2)
             .map(|w| events[w[0]..w[1]].iter().sum())
@@ -1146,6 +1433,10 @@ impl TailSample {
             totals,
             active,
             active_in,
+            assets: 0,
+            attritional: std::sync::Arc::new(Vec::new()),
+            peril: None,
+            memo: AttritionalMemo::default(),
         }
     }
 
@@ -1218,24 +1509,46 @@ impl TailSample {
                 }
             }
         }
-        self.quantile_over(&columns, treaty, return_period)
+        let extra: Vec<AttritionalLine> = candidate.attritional.into_iter().collect();
+        let loss = self.quantile_over(
+            &columns,
+            &attritional_lines(book),
+            &extra,
+            treaty,
+            return_period,
+        );
+        net_of_premium(loss, book.net_premium() + candidate.net_premium)
     }
 
     /// The return-period quantile of the believed years' aggregate loss over a
-    /// book already resolved to `(sample column, net exposure)` pairs.
+    /// book already resolved to `(sample column, net exposure)` pairs for its
+    /// catastrophe exposure and to its attritional lines (the `book`'s, and any
+    /// `extra` beside them): each believed year's catastrophe and attritional
+    /// losses together, ceded through the `treaty`, so the quantile is of the
+    /// year's combined loss, never a sum of tails.
     fn quantile_over(
         &self,
         columns: &[(usize, f64)],
+        book: &[AttritionalLine],
+        extra: &[AttritionalLine],
         treaty: Option<&Layer>,
         return_period: f64,
     ) -> f64 {
         let mut rank = TailRank::new(self.trials, return_period);
-        for &t in &self.active {
-            let gross = self.aggregate(t as usize, columns);
-            rank.observe(match treaty {
-                Some(layer) => gross - layer.insured_loss(gross),
-                None => gross,
-            });
+        // A quiet believed year has no catastrophe loss, but an attritional
+        // strike can still land in it: with attritional lines in view every
+        // year is read.
+        if self.reads_attritional(book) || self.reads_attritional(extra) {
+            let on_book = self.book_attritional(book);
+            for (t, attritional) in on_book.into_iter().enumerate() {
+                let gross =
+                    self.aggregate(t, columns) + attritional + self.attritional_loss(t, extra);
+                rank.observe(ceded(gross, treaty));
+            }
+        } else {
+            for &t in &self.active {
+                rank.observe(ceded(self.aggregate(t as usize, columns), treaty));
+            }
         }
         rank.value()
     }
@@ -1252,17 +1565,33 @@ impl TailSample {
         if zones.is_empty() || self.trials == 0 {
             return 0.0;
         }
-        self.quantile_over(&self.columns_of(&zones, book), treaty, return_period)
+        let loss = self.quantile_over(
+            &self.columns_of(&zones, book),
+            &attritional_lines(book),
+            &[],
+            treaty,
+            return_period,
+        );
+        net_of_premium(loss, book.net_premium())
     }
 
     /// The **marginal capital** a layer consumes, read off this sample — see
     /// [`marginal_capital`], of which this is the estimator. With and without the
     /// candidate are read off the same believed years, so the difference is the
     /// layer's contribution and not Monte-Carlo noise.
+    ///
+    /// Both sides are the premium-risk measure: each believed year's catastrophe
+    /// and attritional losses together, less the premium the book carries. The
+    /// layer's own attritional exposure is its whole band over its
+    /// [`asset`](LayerExposure::asset), struck at the market peril scaled by
+    /// `attritional_scale`, the syndicate's view of the risk (see
+    /// [`AttritionalLine`]). The layer's own premium is not netted: it is what
+    /// the loading is part of, so it is not known when the capital is read.
     pub fn marginal_capital(
         &self,
         book: &NetBook,
         risk: &LayerExposure,
+        attritional_scale: f64,
         return_period: f64,
     ) -> f64 {
         if self.trials == 0 {
@@ -1274,14 +1603,22 @@ impl TailSample {
         }
         let columns = self.columns_of(&zones, book);
         let candidate = self.column(risk.territory);
+        let book_lines = attritional_lines(book);
+        let layer_line = risk.asset.map(|asset| AttritionalLine {
+            asset,
+            sum_insured: risk.exposure,
+            layer: risk.layer,
+            share: 1.0,
+            scale: attritional_scale,
+        });
+        let layer_lines: Vec<AttritionalLine> = layer_line.into_iter().collect();
         // Both books are read off the SAME believed years — common random numbers
         // within the one measure, so the difference is the layer's contribution
         // and not the gap between two independent simulations.
         let mut base = TailRank::new(self.trials, return_period);
         let mut with_layer = TailRank::new(self.trials, return_period);
-        for &t in &self.active {
-            let t = t as usize;
-            let flat = self.aggregate(t, &columns);
+        let mut observe = |t: usize, on_book: f64| {
+            let flat = self.aggregate(t, &columns) + on_book;
             let layered: f64 = match candidate {
                 Some(c) => self
                     .year(t, c)
@@ -1289,11 +1626,21 @@ impl TailSample {
                     .map(|&d| risk.layer.insured_loss(d * risk.exposure))
                     .sum(),
                 None => 0.0,
-            };
+            } + self.attritional_loss(t, &layer_lines);
             base.observe(flat);
             with_layer.observe(flat + layered);
+        };
+        if self.reads_attritional(&book_lines) || self.reads_attritional(&layer_lines) {
+            let on_book = self.book_attritional(&book_lines);
+            for (t, attritional) in on_book.into_iter().enumerate() {
+                observe(t, attritional);
+            }
+        } else {
+            self.active.iter().for_each(|&t| observe(t as usize, 0.0));
         }
-        (with_layer.value() - base.value()).max(0.0)
+        let premium = book.net_premium();
+        (net_of_premium(with_layer.value(), premium) - net_of_premium(base.value(), premium))
+            .max(0.0)
     }
 
     /// The **catastrophe ELF** for a layer over an `exposure` in `territory`, read
@@ -1350,6 +1697,28 @@ impl TailSample {
     }
 }
 
+/// A believed year's gross loss ceded through the `treaty`, if any.
+fn ceded(gross: f64, treaty: Option<&Layer>) -> f64 {
+    match treaty {
+        Some(layer) => gross - layer.insured_loss(gross),
+        None => gross,
+    }
+}
+
+/// The attritional exposure of a book's lines.
+fn attritional_lines(book: &NetBook) -> Vec<AttritionalLine> {
+    book.lines.iter().filter_map(|l| l.attritional).collect()
+}
+
+/// A return-period loss less the premium that pays claims before capital does:
+/// the **net underwriting loss**. Premium is the same in every believed year, so
+/// the quantile of the year's loss less premium is the quantile of the loss,
+/// less premium. A book whose premium covers its tail needs no capital for it,
+/// never a negative amount.
+fn net_of_premium(loss: f64, net_premium: f64) -> f64 {
+    (loss - net_premium).max(0.0)
+}
+
 /// The believed catastrophe years a syndicate underwrites one year off: a
 /// [`TailSample`] for its exposure limits and one for its pricing, each drawn at
 /// the trial count its own genome asks for. Both are drawn once at renewal and
@@ -1361,18 +1730,38 @@ struct YearBeliefs {
 }
 
 impl YearBeliefs {
-    fn draw(genome: &SyndicateGenome, zones: &[Territory], rng: &mut Rng) -> Self {
-        YearBeliefs {
-            exposure: TailSample::draw(&genome.cat_model, zones, genome.exposure.tail_trials, rng),
-            pricing: TailSample::draw(&genome.cat_model, zones, genome.pricing.tail_trials, rng),
+    /// Both samples, each with the believed attritional years of the market's
+    /// `assets` under its attritional `peril`: the requirement and the marginal
+    /// capital the loading charges for both read premium risk.
+    /// The cat years come off `rng`; the attritional years, if any, are the
+    /// market's, drawn once for the year and read under its `peril`.
+    fn draw(
+        genome: &SyndicateGenome,
+        zones: &[Territory],
+        attritional: Option<(&AttritionalPeril, &AttritionalYears)>,
+        rng: &mut Rng,
+    ) -> Self {
+        let model = &genome.cat_model;
+        let exposure = TailSample::draw(model, zones, genome.exposure.tail_trials, rng);
+        let pricing = TailSample::draw(model, zones, genome.pricing.tail_trials, rng);
+        match attritional {
+            Some((peril, years)) => YearBeliefs {
+                exposure: exposure.with_attritional_years(peril, years),
+                pricing: pricing.with_attritional_years(peril, years),
+            },
+            None => YearBeliefs { exposure, pricing },
         }
     }
 }
 
-/// The syndicate's **portfolio tail measure**: its estimate of the net aggregate
-/// catastrophe loss at a chosen `return_period` (e.g. 200 for 1-in-200) over its
-/// current net `book`, computed from its OWN [`CatModel`] belief — never the true
-/// process — and accounting for **zone correlation**.
+/// The syndicate's **portfolio tail measure** read on catastrophe alone: its
+/// estimate of the net aggregate catastrophe loss at a chosen `return_period`
+/// (e.g. 200 for 1-in-200) over its current net `book`, less the premium the book
+/// carries, computed from its OWN [`CatModel`] belief — never the true process —
+/// and accounting for **zone correlation**. The measure the requirement reads is
+/// premium risk, with attritional losses beside the catastrophes: that is the
+/// same read off a sample carrying believed attritional years (see
+/// [`TailSample::draw_with_attritional`]).
 ///
 /// Within a zone a catastrophe is one shared occurrence, so the year's events
 /// each strike the zone's whole aggregate exposure and the losses **add**; across
@@ -1558,9 +1947,10 @@ pub struct ExposurePolicy {
 
 impl ExposurePolicy {
     /// The syndicate's **capital requirement** on a book whose return-period net
-    /// loss is `tail`: [`LLOYDS_UPLIFT`] × [`buffer`](Self::buffer) × `tail`. The
-    /// one figure the writing limit, capacity headroom and the distribution floor
-    /// all read.
+    /// underwriting loss (its premium risk: catastrophe and attritional losses
+    /// together, less the net premium the book carries) is `tail`:
+    /// [`LLOYDS_UPLIFT`] × [`buffer`](Self::buffer) × `tail`. The one figure the
+    /// writing limit, capacity headroom and the distribution floor all read.
     pub fn capital_requirement(&self, tail: f64) -> f64 {
         LLOYDS_UPLIFT * self.buffer * tail
     }
@@ -1766,6 +2156,11 @@ pub struct LayerExposure {
     /// [`LossRecord::UNRATED`] is a risk the market has never seen, and a treaty,
     /// whose subject is a portfolio rather than an insured asset.
     pub loss_record: LossRecord,
+    /// The insured asset under the layer, by its index among the market's
+    /// assets: whose believed attritional draws strike it in the marginal capital
+    /// it consumes. `None` for a treaty, whose subject is a portfolio, and for a
+    /// layer read on its catastrophe exposure alone.
+    pub asset: Option<usize>,
 }
 
 /// The **expected reinstatement fraction**: the model-anchored mean fraction of a
@@ -1920,7 +2315,7 @@ pub fn marginal_capital(
     if !zones.contains(&risk.territory) {
         zones.push(risk.territory);
     }
-    TailSample::draw(model, &zones, trials, rng).marginal_capital(book, risk, return_period)
+    TailSample::draw(model, &zones, trials, rng).marginal_capital(book, risk, 1.0, return_period)
 }
 
 /// A syndicate's **own book experience** in the attritional class: the running
@@ -2116,6 +2511,28 @@ pub fn technical_premium(
     )
 }
 
+/// A syndicate's **view of a risk's attritional hazard** against the market
+/// attritional peril: its experience-updated attritional loss cost for the risk
+/// over the industry benchmark, `modifier × (Z·relativity + 1 − Z)`. Its own
+/// book's credibility blend (P4) and the risk's broker-presented loss record (P9)
+/// both move it; a syndicate with no experience on an unrated risk holds the
+/// market's view, 1. It is what the premium-risk measure scales a risk's
+/// believed attritional strikes by (see [`AttritionalLine`]), so the requirement
+/// reads the risk as the price does.
+pub fn attritional_scale(
+    loss_record: &LossRecord,
+    experience: &AttritionalExperience,
+    credibility_k: f64,
+) -> f64 {
+    let relativity = if experience.benchmark > 0.0 {
+        experience.own_burning_cost / experience.benchmark
+    } else {
+        1.0
+    };
+    loss_record.modifier(credibility_k)
+        * attritional_elf(relativity, 1.0, experience.volume, credibility_k)
+}
+
 /// [`technical_premium`] read off believed years already drawn — see
 /// [`TailSample`]. The three model-anchored Monte-Carlo reads in a quote (the
 /// catastrophe ELF, the marginal capital, the expected reinstatement credit) all
@@ -2137,7 +2554,10 @@ pub fn technical_premium_from(
             params.credibility_k,
         );
     let catastrophe = sample.catastrophe_elf(&risk.layer, risk.exposure, risk.territory);
-    let marginal = sample.marginal_capital(book, risk, params.return_period);
+    // The capital the layer consumes is read under the same view of the risk the
+    // attritional loss cost just priced it at.
+    let scale = attritional_scale(&risk.loss_record, experience, params.credibility_k);
+    let marginal = sample.marginal_capital(book, risk, scale, params.return_period);
     let reinstatement_fraction = sample.expected_reinstatement_fraction(
         &risk.layer,
         risk.exposure,
@@ -3970,10 +4390,12 @@ pub struct YearReport {
     /// hold after the year's losses, development and distributions. The
     /// numerator of the market's solvency ratio (C11).
     pub solvent_capital: f64,
-    /// Their **1-in-200 net loss**, summed: each solvent syndicate's own
-    /// believed one-year aggregate catastrophe loss at the [`SOLVENCY_RETURN_PERIOD`],
-    /// over its year-end book, net of its outward treaty: the model's
-    /// counterpart of a syndicate's one-year 99.5% SCR. The denominator of C11.
+    /// Their **1-in-200 net underwriting loss**, summed: each solvent
+    /// syndicate's own believed one-year loss at the [`SOLVENCY_RETURN_PERIOD`]
+    /// over its year-end book, catastrophe and attritional together, net of its
+    /// outward treaty and less the net premium the book carries: its premium
+    /// risk, the model's counterpart of the premium-risk part of a syndicate's
+    /// SCR. The denominator of C11.
     pub solvent_tail_loss: f64,
     /// Their **capital requirement** on their year-end books, summed: each
     /// solvent syndicate's [`LLOYDS_UPLIFT`] × buffer × its 1-in-200, the one
@@ -4339,13 +4761,16 @@ impl Market {
     }
 
     /// The **capital requirement on a syndicate's opening book**: Lloyd's 1.35 ×
-    /// its buffer × the 1-in-200 of its [`opening_book`](Self::opening_book) under
-    /// its own cat-model belief, gross (no programme is bought before the first
-    /// renewal). Read off believed years drawn on a fixed generator of their own,
-    /// so it consumes nothing from the market stream and the same genome on the
-    /// same market always opens at the same figure.
+    /// its buffer × the 1-in-200 net underwriting loss of its
+    /// [`opening_book`](Self::opening_book) under its own beliefs (its cat model,
+    /// and the market attritional peril at the market's view of every risk, since
+    /// it has no experience yet), gross (no programme is bought before the first
+    /// renewal). The book carries no premium: none has been written. Read off
+    /// believed years drawn on a fixed generator of their own, so it consumes
+    /// nothing from the market stream and the same genome on the same market
+    /// always opens at the same figure.
     pub fn opening_requirement(&self, genome: &SyndicateGenome) -> f64 {
-        opening_requirement_on(&self.territories, genome)
+        opening_requirement_on(&self.territories, &self.attritional, genome)
     }
 
     /// The **capital a syndicate opens with**: what its
@@ -4593,7 +5018,8 @@ impl Market {
                     let mut entrant = SyndicateAgent::new(supply.entrant_capital, genome);
                     // A reading of what its own opening book requires (#172):
                     // drawn on its own generator, so it moves nothing.
-                    entrant.opening_requirement = opening_requirement_on(territories, &genome);
+                    entrant.opening_requirement =
+                        opening_requirement_on(territories, attritional, &genome);
                     agents.push(entrant);
                     capitals.push(Syndicate::with_capital(supply.entrant_capital));
                     entrants += 1;
@@ -4660,14 +5086,51 @@ impl Market {
         // roster order, before any quoting, so the stream does not depend on who
         // quotes what; and the sample addresses zones by territory, so it does not
         // depend on the order a book lists them in either.
+        //
+        // The believed attritional years are drawn once for the year, for every
+        // asset in the market whether or not anyone writes it, and every
+        // syndicate's samples read them: they are exposure-free and belief-free
+        // (a syndicate's view of a risk enters only when a line reads them), so
+        // one draw serves the market, fixed before any quoting, and the
+        // syndicates are compared on the same attritional futures. They come off
+        // a fork of the market's generator, which leaves its own stream where it
+        // was: the catastrophes, the routing and every other draw of the year are
+        // the same whatever the number of believed years or assets. A reinsurer's
+        // book is primaries' portfolios, never an insured asset, so its samples
+        // read none.
         let sample_zones: Vec<Territory> = territories.iter().map(|t| t.territory).collect();
+        let asset_offsets = asset_offsets(territories);
+        let assets: usize = territories.iter().map(|t| t.insureds.len()).sum();
+        let believed_years = agents
+            .iter()
+            .map(|a| {
+                a.genome
+                    .exposure
+                    .tail_trials
+                    .max(a.genome.pricing.tail_trials)
+            })
+            .max()
+            .unwrap_or(0);
+        let attritional_years = AttritionalYears::draw(
+            believed_years,
+            assets,
+            &mut rng.fork(ATTRITIONAL_BELIEF_SALT),
+        );
+        let peril: &AttritionalPeril = attritional;
         let beliefs: Vec<YearBeliefs> = agents
             .iter()
-            .map(|a| YearBeliefs::draw(&a.genome, &sample_zones, rng))
+            .map(|a| {
+                YearBeliefs::draw(
+                    &a.genome,
+                    &sample_zones,
+                    Some((peril, &attritional_years)),
+                    rng,
+                )
+            })
             .collect();
         let reinsurer_beliefs: Vec<YearBeliefs> = reinsurers
             .iter()
-            .map(|a| YearBeliefs::draw(&a.genome, &sample_zones, rng))
+            .map(|a| YearBeliefs::draw(&a.genome, &sample_zones, None, rng))
             .collect();
 
         // --- Outward reinsurance renews ---------------------------------------
@@ -4799,12 +5262,14 @@ impl Market {
                     // the lead and every follower quoting this band rate it off the
                     // SAME history (P9). What differs between them is their own
                     // credibility `k`, not their data.
+                    let asset = asset_offsets[ti] + insured_index;
                     let risk = LayerExposure {
                         layer: band,
                         exposure: si,
                         territory: tm.territory,
                         reinstatement: terms,
                         loss_record: insured.loss_record,
+                        asset: Some(asset),
                     };
 
                     // The insured's own expected loss on the band (it knows its own
@@ -4851,10 +5316,23 @@ impl Market {
                         } else {
                             agent.genome.target_line
                         };
-                        let candidate = NetLine {
-                            territory: tm.territory,
-                            net_limit: offered_share * band.limit,
-                        };
+                        // The line as it would sit on the book: its share of the
+                        // band's limit, the premium the firm order would bring in
+                        // on it, and the asset it covers, read at the syndicate's
+                        // own view of the risk.
+                        let candidate = written_line(
+                            tm.territory,
+                            asset,
+                            si,
+                            band,
+                            offered_share,
+                            offered_share * firm_order * (1.0 - expense_ratio),
+                            attritional_scale(
+                                &insured.loss_record,
+                                &agent.book_experience.against(attr_mean),
+                                agent.genome.pricing.credibility_k,
+                            ),
+                        );
                         let decision = agent.genome.exposure.assess_from(
                             &capitals[id.0],
                             &agent.book,
@@ -4996,10 +5474,24 @@ impl Market {
                             central_fund.levy(entry.share * bp.firm_order, CENTRAL_FUND_RATE);
                         capitals[i].settle(levy);
                         fund_levy += levy;
-                        agents[i].book.lines.push(NetLine {
-                            territory: tm.territory,
-                            net_limit: entry.share * bp.band.limit,
-                        });
+                        // The line goes on the book with the premium it brought
+                        // in and the asset it covers, at the view of the risk the
+                        // syndicate quoted it at (read before this line adds to
+                        // its experience).
+                        let scale = attritional_scale(
+                            &insured.loss_record,
+                            &agents[i].book_experience.against(bp.attritional_benchmark),
+                            agents[i].genome.pricing.credibility_k,
+                        );
+                        agents[i].book.lines.push(written_line(
+                            tm.territory,
+                            asset_offsets[ti] + insured_index,
+                            si,
+                            bp.band,
+                            entry.share,
+                            net_premium,
+                            scale,
+                        ));
                         agents[i].won += 1;
                         // The exposure-year this subscription buys the syndicate,
                         // and what the benchmark says the share should burn: the
@@ -5981,18 +6473,30 @@ pub const BASELINE_YIELD: YieldProcess = YieldProcess {
     seed: 0x59_49_45_4C_44,
 };
 
+/// The salt of the fork the year's believed attritional years are drawn off
+/// (see [`Rng::fork`]).
+const ATTRITIONAL_BELIEF_SALT: u64 = 0xA7_72_17_10_4A_15;
+
 /// The seed of the believed years an [opening requirement](Market::opening_requirement)
 /// is read off: fixed, so founding capital is a function of the genome and the
 /// market alone.
 const OPENING_BOOK_SEED: u64 = 0x0B_E2_B0_0C;
 
-/// [`Market::opening_requirement`] on the market's `territories`.
-fn opening_requirement_on(territories: &[TerritoryMarket], genome: &SyndicateGenome) -> f64 {
+/// [`Market::opening_requirement`] on the market's `territories` and its
+/// attritional `peril`.
+fn opening_requirement_on(
+    territories: &[TerritoryMarket],
+    peril: &AttritionalPeril,
+    genome: &SyndicateGenome,
+) -> f64 {
     let book = opening_book_on(territories, genome);
+    let assets: usize = territories.iter().map(|t| t.insureds.len()).sum();
     let mut rng = Rng::seeded(OPENING_BOOK_SEED);
-    let sample = TailSample::draw(
+    let sample = TailSample::draw_with_attritional(
         &genome.cat_model,
         &book.zones(),
+        peril,
+        assets,
         genome.exposure.tail_trials,
         &mut rng,
     );
@@ -6468,16 +6972,66 @@ pub fn homogeneity_rows_to_json(rows: &[HomogeneityRow]) -> String {
     out
 }
 
+/// A line written on a band of one insured's tower: a `share` of the band's
+/// limit exposed to the zone's catastrophes, the `net_premium` it brought in, and
+/// the same share of the band over the asset for its attritional strikes, at the
+/// syndicate's own view of the risk (`scale`, see [`attritional_scale`]).
+fn written_line(
+    territory: Territory,
+    asset: usize,
+    sum_insured: f64,
+    band: Layer,
+    share: f64,
+    net_premium: f64,
+    scale: f64,
+) -> NetLine {
+    NetLine::new(territory, share * band.limit)
+        .with_premium(net_premium)
+        .with_attritional(AttritionalLine {
+            asset,
+            sum_insured,
+            layer: band,
+            share,
+            scale,
+        })
+}
+
+/// Where each territory's insureds start among the market's assets: an insured's
+/// asset index is its territory's offset plus its place in the cohort, the index
+/// the believed attritional draws are addressed by.
+fn asset_offsets(territories: &[TerritoryMarket]) -> Vec<usize> {
+    territories
+        .iter()
+        .scan(0usize, |next, tm| {
+            let offset = *next;
+            *next += tm.insureds.len();
+            Some(offset)
+        })
+        .collect()
+}
+
 /// A genome's **opening book** on the market's territories: its target line on
-/// every risk in them. See [`Market::opening_book`].
+/// every risk in them, each over the whole of the asset's tower, at the market's
+/// view of the risk (a founder has no experience) and with no premium (none has
+/// been written). See [`Market::opening_book`].
 fn opening_book_on(territories: &[TerritoryMarket], genome: &SyndicateGenome) -> NetBook {
+    let offsets = asset_offsets(territories);
     NetBook {
         lines: territories
             .iter()
-            .flat_map(|tm| {
-                tm.insureds.iter().map(|insured| NetLine {
-                    territory: tm.territory,
-                    net_limit: genome.target_line * insured.asset.sum_insured,
+            .zip(offsets)
+            .flat_map(|(tm, offset)| {
+                tm.insureds.iter().enumerate().map(move |(i, insured)| {
+                    let si = insured.asset.sum_insured;
+                    written_line(
+                        tm.territory,
+                        offset + i,
+                        si,
+                        Layer::full_value(si),
+                        genome.target_line,
+                        0.0,
+                        1.0,
+                    )
                 })
             })
             .collect(),
@@ -6559,6 +7113,7 @@ fn place_outward_programmes(
             // A treaty's subject is a portfolio, not an insured asset: there is no
             // broker-presented loss record to rate it by.
             loss_record: LossRecord::UNRATED,
+            asset: None,
         };
         let experience = AttritionalExperience {
             own_burning_cost: 0.0,
@@ -6594,10 +7149,10 @@ fn place_outward_programmes(
             if total_exposure > 0.0 {
                 for &z in &zones {
                     let weight = prior_books[i].zone_exposure(z) / total_exposure;
-                    reinsurers[entry.syndicate.0].book.lines.push(NetLine {
-                        territory: z,
-                        net_limit: entry.share * layer.limit * weight,
-                    });
+                    reinsurers[entry.syndicate.0]
+                        .book
+                        .lines
+                        .push(NetLine::new(z, entry.share * layer.limit * weight));
                 }
             }
         }
@@ -6992,6 +7547,7 @@ mod tests {
             territory: t0,
             reinstatement: ReinstatementTerms::none(),
             loss_record: LossRecord::UNRATED,
+            asset: None,
         };
         let mut rng = Rng::seeded(2024);
         let mc = marginal_capital(&empty, &risk, &model, 200.0, 8_000, &mut rng);
@@ -7007,10 +7563,7 @@ mod tests {
 
         // Adding the layer to an existing book never lowers the tail (marginal ≥ 0).
         let book = NetBook {
-            lines: vec![NetLine {
-                territory: t0,
-                net_limit: 500.0,
-            }],
+            lines: vec![NetLine::new(t0, 500.0)],
         };
         let mut rng = Rng::seeded(11);
         let mc_on_book = marginal_capital(&book, &risk, &model, 200.0, 8_000, &mut rng);
@@ -7049,6 +7602,7 @@ mod tests {
             territory: t0,
             reinstatement: ReinstatementTerms::none(),
             loss_record: LossRecord::UNRATED,
+            asset: None,
         };
         let remote_risk = LayerExposure {
             layer: remote,
@@ -7056,6 +7610,7 @@ mod tests {
             territory: t0,
             reinstatement: ReinstatementTerms::none(),
             loss_record: LossRecord::UNRATED,
+            asset: None,
         };
         let mut rng = Rng::seeded(2024);
         let mc_working = marginal_capital(&empty, &working_risk, &model, 200.0, 8_000, &mut rng);
@@ -7098,6 +7653,7 @@ mod tests {
             territory: Territory(0),
             reinstatement: ReinstatementTerms::none(),
             loss_record: LossRecord::UNRATED,
+            asset: None,
         };
         let experience = AttritionalExperience {
             own_burning_cost: 30.0,
@@ -7182,6 +7738,7 @@ mod tests {
             territory: Territory(0),
             reinstatement: ReinstatementTerms::none(),
             loss_record: record,
+            asset: None,
         };
         let price = |record: LossRecord| {
             let mut rng = Rng::seeded(2024);
@@ -7269,6 +7826,7 @@ mod tests {
                     territory: Territory(0),
                     reinstatement: ReinstatementTerms::none(),
                     loss_record: LossRecord::UNRATED,
+                    asset: None,
                 };
                 // Common random numbers across layers: same seed isolates the
                 // layer-position effect from Monte-Carlo noise.
@@ -7347,10 +7905,7 @@ mod tests {
             tail_alpha: 1.4,
         };
         let book = NetBook {
-            lines: vec![NetLine {
-                territory: Territory(0),
-                net_limit: 16.0,
-            }],
+            lines: vec![NetLine::new(Territory(0), 16.0)],
         };
 
         let read_at = |return_period: f64, trials: usize| {
@@ -7387,14 +7942,8 @@ mod tests {
         };
         let book = NetBook {
             lines: vec![
-                NetLine {
-                    territory: Territory(0),
-                    net_limit: 9.0,
-                },
-                NetLine {
-                    territory: Territory(1),
-                    net_limit: 5.0,
-                },
+                NetLine::new(Territory(0), 9.0),
+                NetLine::new(Territory(1), 5.0),
             ],
         };
         let mut inline_rng = Rng::seeded(31);
@@ -7422,10 +7971,7 @@ mod tests {
             tail_alpha: 1.4,
         };
         let book = NetBook {
-            lines: vec![NetLine {
-                territory: Territory(0),
-                net_limit: 8.0,
-            }],
+            lines: vec![NetLine::new(Territory(0), 8.0)],
         };
         let risk = |limit: f64| LayerExposure {
             layer: Layer {
@@ -7436,12 +7982,13 @@ mod tests {
             territory: Territory(0),
             reinstatement: ReinstatementTerms::none(),
             loss_record: LossRecord::UNRATED,
+            asset: None,
         };
 
         let mut rng = Rng::seeded(5);
         let sample = TailSample::draw(&model, &[Territory(0)], 400, &mut rng);
-        let small = sample.marginal_capital(&book, &risk(4.0), 200.0);
-        let large = sample.marginal_capital(&book, &risk(12.0), 200.0);
+        let small = sample.marginal_capital(&book, &risk(4.0), 1.0, 200.0);
+        let large = sample.marginal_capital(&book, &risk(12.0), 1.0, 200.0);
         assert!(
             large > small,
             "on shared believed years the larger line consumes the larger marginal capital: {large} vs {small}"
@@ -7481,17 +8028,11 @@ mod tests {
         let trials = 8_000;
 
         let concentrated = NetBook {
-            lines: vec![NetLine {
-                territory: Territory(0),
-                net_limit: total,
-            }],
+            lines: vec![NetLine::new(Territory(0), total)],
         };
         let spread = NetBook {
             lines: (0..16)
-                .map(|z| NetLine {
-                    territory: Territory(z),
-                    net_limit: total / 16.0,
-                })
+                .map(|z| NetLine::new(Territory(z), total / 16.0))
                 .collect(),
         };
 
@@ -7545,23 +8086,260 @@ mod tests {
         let book = NetBook { lines: vec![] };
         let mut rng = Rng::seeded(1);
 
-        let too_big = NetLine {
-            territory: Territory(0),
-            net_limit: 150.0,
-        };
+        let too_big = NetLine::new(Territory(0), 150.0);
         assert_eq!(
             policy.assess(&syndicate, &book, &model, too_big, &mut rng),
             UnderwritingDecision::Decline(DeclineReason::PerRiskLine)
         );
 
-        let within = NetLine {
-            territory: Territory(0),
-            net_limit: 80.0,
-        };
+        let within = NetLine::new(Territory(0), 80.0);
         assert_eq!(
             policy.assess(&syndicate, &book, &model, within, &mut rng),
             UnderwritingDecision::Accept
         );
+    }
+
+    /// A cat model that never strikes: a book read under it carries no
+    /// catastrophe loss, so whatever its tail shows is attritional.
+    fn no_cat() -> CatModel {
+        CatModel {
+            annual_frequency: 0.0,
+            min_damage_fraction: 0.01,
+            tail_alpha: 2.0,
+        }
+    }
+
+    /// The reference market's attritional peril, the shape the believed
+    /// attritional draws follow.
+    const PREMIUM_RISK_PERIL: AttritionalPeril = AttritionalPeril {
+        occurrence_probability: 0.25,
+        mean_damage_fraction: 0.06,
+    };
+
+    /// A full share of the primary band `[0, si/2]` over asset `asset`, at the
+    /// market's own view of it, with no premium.
+    fn primary_line(asset: usize, sum_insured: f64) -> NetLine {
+        NetLine::new(Territory(0), sum_insured / 2.0).with_attritional(AttritionalLine {
+            asset,
+            sum_insured,
+            layer: Layer {
+                attachment: 0.0,
+                limit: sum_insured / 2.0,
+            },
+            share: 1.0,
+            scale: 1.0,
+        })
+    }
+
+    #[test]
+    fn a_large_single_loss_counts_in_the_requirement_on_a_book_with_no_cat_exposure() {
+        // Premium risk carries attritional losses with the cat tail: a large
+        // single loss is an attritional strike on one big asset. On a book no
+        // catastrophe can reach, the requirement is still there, and it grows
+        // with the largest line on the book.
+        let mut rng = Rng::seeded(11);
+        let sample = TailSample::draw_with_attritional(
+            &no_cat(),
+            &[Territory(0)],
+            &PREMIUM_RISK_PERIL,
+            4,
+            2_000,
+            &mut rng,
+        );
+        let policy = lenient_policy();
+        let small: Vec<NetLine> = (0..4).map(|a| primary_line(a, 100.0)).collect();
+        let mut large = small.clone();
+        large[3] = primary_line(3, 400.0);
+        let requirement = |lines: Vec<NetLine>| {
+            policy.capital_requirement_from(&NetBook { lines }, &sample, None)
+        };
+        let on_small = requirement(small);
+        let on_large = requirement(large);
+        assert!(
+            on_small > 0.0,
+            "no cat, and still a requirement: {on_small}"
+        );
+        assert!(
+            on_large > on_small,
+            "a larger single line needs more: {on_large} against {on_small}"
+        );
+    }
+
+    #[test]
+    fn premium_pays_claims_before_capital_so_it_is_netted_off_the_requirement() {
+        // The requirement is the tail of loss BEYOND premium: the same book with
+        // a risk's premium on it, and its losses unchanged, needs less.
+        let model = CatModel {
+            annual_frequency: 0.6,
+            min_damage_fraction: 0.02,
+            tail_alpha: 1.4,
+        };
+        let mut rng = Rng::seeded(5);
+        let sample = TailSample::draw_with_attritional(
+            &model,
+            &[Territory(0)],
+            &PREMIUM_RISK_PERIL,
+            3,
+            2_000,
+            &mut rng,
+        );
+        let policy = lenient_policy();
+        let unpaid: Vec<NetLine> = (0..3).map(|a| primary_line(a, 100.0)).collect();
+        let mut paid = unpaid.clone();
+        paid[1] = paid[1].with_premium(4.0);
+        let requirement = |lines: Vec<NetLine>| {
+            policy.capital_requirement_from(&NetBook { lines }, &sample, None)
+        };
+        let without = requirement(unpaid);
+        let with = requirement(paid);
+        assert!(
+            with < without,
+            "premium netted off: {with} against {without}"
+        );
+        assert!(
+            (without - with - LLOYDS_UPLIFT * policy.buffer * 4.0).abs() < 1e-9,
+            "by exactly the premium, while the tail sits above it"
+        );
+    }
+
+    #[test]
+    fn the_one_in_two_hundred_is_of_each_years_combined_loss_not_a_sum_of_tails() {
+        // Ten believed years read at a 1-in-10, so the read is the second worst.
+        // The two worst catastrophe years (0 and 1) and the two worst
+        // attritional years (2 and 3) differ: read jointly the book's worst
+        // years are each bad in one peril only, so the requirement on the whole
+        // book sits below the cat part's plus the attritional part's.
+        let peril = AttritionalPeril {
+            occurrence_probability: 0.5,
+            mean_damage_fraction: 0.25,
+        };
+        let cat_years: Vec<Vec<Vec<f64>>> = (0..10)
+            .map(|t| vec![if t < 2 { vec![0.5] } else { vec![] }])
+            .collect();
+        // Struck (occurrence 0) at full severity in years 2 and 3, missed
+        // (occurrence 1) in every other year.
+        let attritional_years: Vec<Vec<(f64, f64)>> = (0..10)
+            .map(|t| {
+                vec![if t == 2 || t == 3 {
+                    (0.0, 1.0)
+                } else {
+                    (1.0, 0.0)
+                }]
+            })
+            .collect();
+        let sample = TailSample::from_years(&[Territory(0)], cat_years, &peril, attritional_years);
+        let policy = ExposurePolicy {
+            return_period: 10.0,
+            ..lenient_policy()
+        };
+        let cat = NetLine::new(Territory(0), 100.0);
+        let attritional = NetLine::new(Territory(0), 0.0).with_attritional(AttritionalLine {
+            asset: 0,
+            sum_insured: 100.0,
+            layer: Layer::full_value(100.0),
+            share: 1.0,
+            scale: 1.0,
+        });
+        let requirement = |lines: Vec<NetLine>| {
+            policy.capital_requirement_from(&NetBook { lines }, &sample, None)
+        };
+        let cat_part = requirement(vec![cat]);
+        let attritional_part = requirement(vec![attritional]);
+        let whole = requirement(vec![cat, attritional]);
+        let uplift = LLOYDS_UPLIFT * policy.buffer;
+        assert!((cat_part - uplift * 50.0).abs() < 1e-9, "{cat_part}");
+        assert!(
+            (attritional_part - uplift * 50.0).abs() < 1e-9,
+            "{attritional_part}"
+        );
+        assert!(
+            whole < cat_part + attritional_part,
+            "{whole} against {cat_part} + {attritional_part}"
+        );
+        assert!((whole - uplift * 50.0).abs() < 1e-9, "{whole}");
+    }
+
+    #[test]
+    fn the_attritional_draws_are_the_assets_not_the_books() {
+        // The believed attritional years are drawn once per syndicate-year with
+        // no book in view, so a line reads its own asset's draws whatever else
+        // the book holds: in every believed year, two books' losses together are
+        // the loss of the book holding both.
+        let model = CatModel {
+            annual_frequency: 0.6,
+            min_damage_fraction: 0.02,
+            tail_alpha: 1.4,
+        };
+        let mut rng = Rng::seeded(9);
+        let sample = TailSample::draw_with_attritional(
+            &model,
+            &[Territory(0), Territory(1)],
+            &PREMIUM_RISK_PERIL,
+            4,
+            500,
+            &mut rng,
+        );
+        let a = NetBook {
+            lines: vec![primary_line(0, 100.0), primary_line(2, 150.0)],
+        };
+        let mut b_line = primary_line(3, 80.0);
+        b_line.territory = Territory(1);
+        let b = NetBook {
+            lines: vec![b_line, primary_line(2, 60.0)],
+        };
+        let both = NetBook {
+            lines: a.lines.iter().chain(&b.lines).copied().collect(),
+        };
+        let mut struck = 0;
+        for t in 0..sample.trials() {
+            let (on_a, on_b) = (sample.believed_loss(&a, t), sample.believed_loss(&b, t));
+            assert!((sample.believed_loss(&both, t) - (on_a + on_b)).abs() < 1e-9);
+            if on_a > 0.0 {
+                struck += 1;
+            }
+        }
+        assert!(
+            struck > 0,
+            "the draws strike the book in some believed years"
+        );
+    }
+
+    #[test]
+    fn the_marginal_capital_a_band_consumes_carries_its_attritional_tail() {
+        // The cost-of-capital loading reads the same premium-risk measure the
+        // requirement does: a primary band no catastrophe can reach still
+        // consumes capital for the large single loss it can take, and more the
+        // worse the syndicate believes the risk.
+        let mut rng = Rng::seeded(21);
+        let sample = TailSample::draw_with_attritional(
+            &no_cat(),
+            &[Territory(0)],
+            &PREMIUM_RISK_PERIL,
+            2,
+            2_000,
+            &mut rng,
+        );
+        let band = LayerExposure {
+            layer: Layer {
+                attachment: 0.0,
+                limit: 50.0,
+            },
+            exposure: 100.0,
+            territory: Territory(0),
+            reinstatement: ReinstatementTerms::none(),
+            loss_record: LossRecord::UNRATED,
+            asset: Some(1),
+        };
+        let empty = NetBook { lines: vec![] };
+        let at_market = sample.marginal_capital(&empty, &band, 1.0, 200.0);
+        let surcharged = sample.marginal_capital(&empty, &band, 2.0, 200.0);
+        assert!(at_market > 0.0, "{at_market}");
+        assert!(surcharged > at_market, "{surcharged} against {at_market}");
+        let unknown = LayerExposure {
+            asset: None,
+            ..band
+        };
+        assert_eq!(sample.marginal_capital(&empty, &unknown, 1.0, 200.0), 0.0);
     }
 
     #[test]
@@ -7576,10 +8354,7 @@ mod tests {
             tail_alpha: 1.4,
         };
         let book = NetBook { lines: vec![] };
-        let candidate = NetLine {
-            territory: Territory(0),
-            net_limit: 50.0,
-        };
+        let candidate = NetLine::new(Territory(0), 50.0);
         let mut rng = Rng::seeded(3);
         let sample = TailSample::draw(&model, &[Territory(0)], 2_000, &mut rng);
         let tail = sample.net_portfolio_tail_loss_with(&book, candidate, None, 200.0);
@@ -7638,10 +8413,7 @@ mod tests {
         let book = NetBook { lines: vec![] };
         let mut rng = Rng::seeded(1);
 
-        let tiny = NetLine {
-            territory: Territory(0),
-            net_limit: 0.001,
-        };
+        let tiny = NetLine::new(Territory(0), 0.001);
         assert_eq!(
             policy.assess(&syndicate, &book, &model, tiny, &mut rng),
             UnderwritingDecision::Decline(DeclineReason::Insolvent)
@@ -7676,10 +8448,7 @@ mod tests {
         let mut declined_at: Option<usize> = None;
         for i in 0..max_lines {
             let mut rng = Rng::seeded(100 + i as u64);
-            let candidate = NetLine {
-                territory: Territory(0),
-                net_limit: line_size,
-            };
+            let candidate = NetLine::new(Territory(0), line_size);
             match policy.assess(&syndicate, &book, &model, candidate, &mut rng) {
                 UnderwritingDecision::Accept => book.lines.push(candidate),
                 UnderwritingDecision::Decline(DeclineReason::CatAggregate) => {
@@ -7700,10 +8469,7 @@ mod tests {
         let mut spread = NetBook { lines: vec![] };
         for i in 0..concentrated_written {
             let mut rng = Rng::seeded(100 + i as u64);
-            let candidate = NetLine {
-                territory: Territory(i as u32 % zones),
-                net_limit: line_size,
-            };
+            let candidate = NetLine::new(Territory(i as u32 % zones), line_size);
             let decision = policy.assess(&syndicate, &spread, &model, candidate, &mut rng);
             assert_eq!(
                 decision,
@@ -7735,10 +8501,7 @@ mod tests {
         };
 
         let book = NetBook {
-            lines: vec![NetLine {
-                territory: Territory(0),
-                net_limit: 10.0,
-            }],
+            lines: vec![NetLine::new(Territory(0), 10.0)],
         };
         let optimistic = CatModel {
             annual_frequency: 0.3,
@@ -8728,6 +9491,7 @@ mod tests {
             territory: Territory(0),
             reinstatement: ReinstatementTerms::none(),
             loss_record: LossRecord::UNRATED,
+            asset: None,
         };
         let experience = AttritionalExperience {
             own_burning_cost: 30.0,
@@ -8829,6 +9593,7 @@ mod tests {
             territory: Territory(0),
             reinstatement: ReinstatementTerms::none(),
             loss_record: LossRecord::UNRATED,
+            asset: None,
         };
         let experience = AttritionalExperience {
             own_burning_cost: 30.0,
@@ -8874,17 +9639,9 @@ mod tests {
         let syndicate = Syndicate::with_capital(100.0);
         // A book already heavy in Territory(0): one more line trips the aggregate.
         let loaded = NetBook {
-            lines: (0..60)
-                .map(|_| NetLine {
-                    territory: Territory(0),
-                    net_limit: 1.0,
-                })
-                .collect(),
+            lines: (0..60).map(|_| NetLine::new(Territory(0), 1.0)).collect(),
         };
-        let candidate = NetLine {
-            territory: Territory(0),
-            net_limit: 1.0,
-        };
+        let candidate = NetLine::new(Territory(0), 1.0);
         let mut rng = Rng::seeded(5);
         let decision = policy.assess(&syndicate, &loaded, &model, candidate, &mut rng);
         assert!(
@@ -9538,6 +10295,7 @@ mod tests {
             territory: Territory(0),
             reinstatement: ReinstatementTerms::none(),
             loss_record: LossRecord::UNRATED,
+            asset: None,
         };
         let with_reinstatement = LayerExposure {
             layer,
@@ -9548,6 +10306,7 @@ mod tests {
                 factor: 1.0,
             },
             loss_record: LossRecord::UNRATED,
+            asset: None,
         };
 
         let mut rng = Rng::seeded(2024);
@@ -9604,6 +10363,7 @@ mod tests {
                 factor: 2.0,
             },
             loss_record: LossRecord::UNRATED,
+            asset: None,
         };
         let mut rng = Rng::seeded(2024);
         let tp_dearer = technical_premium(
@@ -9876,10 +10636,7 @@ mod tests {
             tail_trials: 4_000,
         };
         let book = NetBook {
-            lines: vec![NetLine {
-                territory: Territory(0),
-                net_limit: 40.0,
-            }],
+            lines: vec![NetLine::new(Territory(0), 40.0)],
         };
         let headroom_at = |capital: f64| {
             let mut rng = Rng::seeded(11);
@@ -10889,11 +11646,15 @@ mod tests {
             for a in &now {
                 for b in &now {
                     let (za, zb) = (credibility(a.volume(), 50.0), credibility(b.volume(), 50.0));
-                    assert_eq!(
-                        a.volume().partial_cmp(&b.volume()),
-                        za.partial_cmp(&zb),
-                        "year {year}: credibility at a common k ranks as the volume does"
-                    );
+                    // Weakly: two volumes a rounding apart can share a `Z`.
+                    if a.volume() == b.volume() {
+                        assert_eq!(za, zb, "year {year}: equal volumes, equal credibility");
+                    } else if a.volume() < b.volume() {
+                        assert!(
+                            za <= zb,
+                            "year {year}: credibility at a common k ranks as the volume does"
+                        );
+                    }
                 }
             }
             previous = now;
@@ -11031,10 +11792,14 @@ mod tests {
             }
             r
         };
+        // A budget of three times expected loss: a syndicate opens each year on
+        // an empty book, so its first band carries the whole 1-in-200 of one
+        // risk's attritional loss in its cost-of-capital loading, and a market
+        // whose budget can't pay that never writes the first band at all.
         let insureds: Vec<MarketInsured> = (0..16)
             .map(|i| MarketInsured {
                 asset: Asset::new(100.0, Territory(0)),
-                risk_aversion: 2.0,
+                risk_aversion: 3.0,
                 broker: BrokerId(0),
                 loss_record: if i % 2 == 0 { record(4.5) } else { record(0.3) },
             })
@@ -11525,10 +12290,7 @@ mod tests {
         };
         // Three syndicates, each holding the same book in the same zone.
         let book = NetBook {
-            lines: vec![NetLine {
-                territory: Territory(0),
-                net_limit: 30.0,
-            }],
+            lines: vec![NetLine::new(Territory(0), 30.0)],
         };
         let mut syndicates = vec![Syndicate::with_capital(200.0); 3];
 
@@ -13408,7 +14170,7 @@ mod tests {
     }
 
     /// The fast S10 check's capital scale: its founders open at half their
-    /// opening capital (in the small market the cat requirement sets it). The
+    /// opening capital (in the small market the requirement sets it). The
     /// check reads one chosen seed for 10 years, so its market has to put a
     /// founder on the floor there: it checks the path joins up, it is not a
     /// reading. Half is the position its old quarter of a fixed 1,000 held
@@ -14374,6 +15136,66 @@ mod tests {
     }
 
     #[test]
+    fn a_written_line_carries_its_premium_and_its_attritional_exposure_into_the_requirement() {
+        // The running market writes each subscription onto the book with the
+        // premium it brought in and the insured asset it covers, so the
+        // requirement, the headroom and the emission read premium risk. In a
+        // market no catastrophe can reach, believed or true, the books still
+        // carry a tail: the large single losses their lines can take.
+        let mut market = small_market(3);
+        for tm in market.territories.iter_mut() {
+            tm.peril.annual_frequency = 0.0;
+            // A budget that pays for the first band of the year, which carries
+            // one risk's whole attritional 1-in-200 in its loading.
+            for insured in tm.insureds.iter_mut() {
+                insured.risk_aversion = 3.0;
+            }
+        }
+        for agent in market.agents.iter_mut() {
+            agent.genome.cat_model.annual_frequency = 0.0;
+        }
+        let assets: Vec<Asset> = market
+            .territories
+            .iter()
+            .flat_map(|tm| tm.insureds.iter().map(|i| i.asset))
+            .collect();
+        let reports = market.run(3);
+        for agent in &market.agents {
+            assert!(
+                (agent.book.net_premium() - agent.premium).abs() <= 1e-9 * agent.premium.max(1.0),
+                "the book carries the premium the syndicate was credited"
+            );
+            for line in &agent.book.lines {
+                if let Some(a) = line.attritional {
+                    let asset = assets[a.asset];
+                    assert_eq!(asset.territory, line.territory, "the line's own asset");
+                    assert_eq!(a.sum_insured, asset.sum_insured);
+                    assert!((a.share * a.layer.limit - line.net_limit).abs() < 1e-9);
+                    assert!(a.scale > 0.0);
+                }
+            }
+            // With no catastrophe the excess band is free to write (nothing can
+            // reach it), so it is the primary bands that bring premium in.
+            if !agent.book.lines.is_empty() {
+                assert!(agent.book.net_premium() > 0.0);
+            }
+            assert!(
+                agent.book.lines.iter().all(|l| l.attritional.is_some()),
+                "every band written is a share of one asset's tower"
+            );
+        }
+        assert!(reports.iter().all(|r| r.cat_losses == 0.0));
+        assert!(
+            reports.iter().all(|r| r.solvent_tail_loss > 0.0),
+            "no catastrophe, and still a tail: {:?}",
+            reports
+                .iter()
+                .map(|r| r.solvent_tail_loss)
+                .collect::<Vec<_>>()
+        );
+    }
+
+    #[test]
     fn the_emission_carries_the_solvent_syndicates_capital_requirement_on_their_books() {
         // #172 reads how much of its capital a syndicate's book requires: the
         // requirement its writing limit and distribution floor read, 1.35 ×
@@ -15270,10 +16092,7 @@ mod tests {
             tail_alpha: 1.35,
         };
         let book = NetBook {
-            lines: vec![NetLine {
-                territory: Territory(0),
-                net_limit: 300.0,
-            }],
+            lines: vec![NetLine::new(Territory(0), 300.0)],
         };
         let mut rng = Rng::seeded(31);
         let headroom =
@@ -15346,7 +16165,9 @@ mod tests {
     fn the_market_carries_adverse_development_into_years_with_no_catastrophe() {
         // The same lagged shock as it shows up in the running market: years with no
         // catastrophe at all whose entire incurred loss is prior-year development.
-        let reports = demonstration_market(1).with_reserving_bias(-0.4).run(12);
+        // Long enough that a catastrophe-free year is all but certain (about one
+        // year in six is one, at the reference market's frequency).
+        let reports = demonstration_market(1).with_reserving_bias(-0.4).run(25);
         let quiet: Vec<&YearReport> = reports
             .iter()
             .filter(|r| r.cat_events == 0 && r.year > 0)
@@ -15538,10 +16359,7 @@ mod tests {
         // gross tail less the layer's recovery on it, and exhausting the treaty's
         // limit is exactly where the net figure stops improving.
         let book = NetBook {
-            lines: vec![NetLine {
-                territory: Territory(0),
-                net_limit: 500.0,
-            }],
+            lines: vec![NetLine::new(Territory(0), 500.0)],
         };
         let model = CatModel {
             annual_frequency: 0.8,
@@ -15595,15 +16413,9 @@ mod tests {
             tail_alpha: 1.3,
         };
         let book = NetBook {
-            lines: vec![NetLine {
-                territory: Territory(0),
-                net_limit: 400.0,
-            }],
+            lines: vec![NetLine::new(Territory(0), 400.0)],
         };
-        let candidate = NetLine {
-            territory: Territory(0),
-            net_limit: 300.0,
-        };
+        let candidate = NetLine::new(Territory(0), 300.0);
         let treaty = Layer {
             attachment: 120.0,
             limit: 800.0,
@@ -16441,11 +17253,11 @@ mod tests {
     /// under the calibrated belief, set before belief moves). Not part of the
     /// experiment — it is applied identically to every arm, so the contrast
     /// between them is untouched — but it sets whether a shared shock is
-    /// survivable at all. In the reference market the per-risk line sets the
-    /// opening capital (twice the cat requirement), so 0.65 of it is 1.3 of
-    /// the requirement. A scale of the requirement instead is no stress: below
-    /// the opening capital a founder cannot write its lead line, and well
-    /// below it the market places nothing (end state, P14).
+    /// survivable at all. Since the requirement became premium risk (#175) the
+    /// requirement, not the per-risk line, sets the reference market's opening
+    /// capital, so 0.65 of it is 0.65 of the requirement; the stressed market
+    /// still places business. The end state's P14 text describing the
+    /// per-risk line as setting it is from before, and is left for the owner.
     const FAILURE_CAPITAL_SCALE: f64 = 0.65;
     fn seeds_with_failure_over(seeds: &[u64], arm: &HomogeneityArm) -> usize {
         seeds
@@ -17183,6 +17995,31 @@ mod tests {
         let total: f64 = book.lines.iter().map(|l| l.net_limit).sum();
         let tiv: f64 = market.insureds().map(|i| i.asset.sum_insured).sum();
         assert!((total - base.target_line * tiv).abs() < 1e-9 * tiv);
+    }
+
+    #[test]
+    fn the_opening_requirement_is_premium_risk_on_the_opening_book() {
+        // The opening book's requirement reads the same premium-risk measure as
+        // the book written: with no catastrophe believed, the large single
+        // losses its lines can take still need capital. Each line is the
+        // founder's target line on the whole of one asset's tower, and the
+        // opening book carries no premium: none has been written.
+        let mut market = demonstration_market(3);
+        for tm in market.territories.iter_mut() {
+            tm.peril.annual_frequency = 0.0;
+        }
+        let mut genome = demonstration_genome();
+        genome.cat_model.annual_frequency = 0.0;
+        assert!(market.opening_requirement(&genome) > 0.0);
+        let book = market.opening_book(&genome);
+        let assets: Vec<Asset> = market.insureds().map(|i| i.asset).collect();
+        assert_eq!(book.lines.len(), assets.len());
+        for line in &book.lines {
+            let a = line.attritional.expect("each opening line covers an asset");
+            assert_eq!(a.layer, Layer::full_value(assets[a.asset].sum_insured));
+            assert_eq!(a.share, genome.target_line);
+            assert_eq!(line.net_premium, 0.0);
+        }
     }
 
     #[test]
